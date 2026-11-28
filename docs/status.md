@@ -2,6 +2,8 @@
 
 # Status Summary
 
+Android's Ethereum mainnet token catalogs, including the registry bundled with the app, identify XOR by the ERC-20 contract `0x1D03EbBd6bE00B805702dDe42313dcF44aC1a6Eb`. Hashi registered this token for SORA v2 withdrawals. [Ethereum registration transaction](https://etherscan.io/tx/0xe6f241e0ef2355c5c6906e54d6e71f6e0215bbb0d6115d8b223f71ad94ebe2fd)
+
 ## Local app instrumentation profiles — 26 October 2026
 
 The full local runner now distinguishes ordinary portable tests, mandatory
