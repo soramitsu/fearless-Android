@@ -2,6 +2,8 @@
 
 # Roadmap & Technical Debt
 
+After publishing the corrected Ethereum XOR entry on `master`, verify the address on a refreshed Android installation and include the updated bundled catalog in the next release.
+
 ## Local app instrumentation profiles — 26 October 2026
 
 The full local runner now distinguishes ordinary portable tests, mandatory

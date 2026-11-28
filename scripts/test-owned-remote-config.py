@@ -118,6 +118,23 @@ class OwnedConfigTest(unittest.TestCase):
     def test_imported_repository(self):
         self.assertGreater(VERIFY.verify(ROOT), 600)
 
+    def test_ethereum_xor_uses_current_hashi_token(self):
+        catalogs = (
+            'remote-config/production/chains/v13/chains.json',
+            'remote-config/development/chains/v13/chains_dev.json',
+            'remote-config/development/chains/v13/chains_dev_prod.json',
+            'runtime/src/main/assets/local_chains.json',
+        )
+        for path in catalogs:
+            with self.subTest(path=path):
+                chains = json.loads((ROOT / path).read_text())
+                ethereum, = (chain for chain in chains if chain['chainId'] == '1')
+                xor = [asset for asset in ethereum['assets'] if asset['symbol'].lower() == 'xor']
+                self.assertEqual(
+                    [(asset['id'], asset['ethereumType'], asset['precision']) for asset in xor],
+                    [('0x1D03EbBd6bE00B805702dDe42313dcF44aC1a6Eb', 'erc20', 18)],
+                )
+
     def test_lcdot_general_key_matches_five_byte_currency_id(self):
         for environment in ('production', 'development'):
             data = json.loads((ROOT / 'remote-config' / environment / 'xcm/v2/xcm_token_locations.json').read_text())
