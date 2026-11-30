@@ -1,9 +1,8 @@
 ## Android 4.3.10 (242)
 
-Qualify the signed bundle, rehearse 241→242 and 229→242 upgrades, open the launch clip on a foldable or a
-resized window, and read 242's Vitals after release. Still unexplained without a stack: single-user
-`MetaAccountDao.getJoinedMetaAccountInfo` (229), `StackOverflowError` in `formatTime` (235/236) and the
-caller of the 4.3.7 `ChainsRepository.getChain` timeout.
+Qualify the signed bundle, rehearse the 241 to 242 upgrade, and launch it on an unfolded foldable and a 2000 px wide
+tablet. Read 242's Vitals after release. Read the stack traces of the clusters `docs/releases/4.3.10.md` lists as not
+established before changing their code.
 
 ## Android 4.3.9 (241)
 

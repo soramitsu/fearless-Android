@@ -4,9 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## 4.3.10 (242)
 
-- The app no longer closes at start on some screen sizes and foldables while the launch animation plays.
-- The wallet home's sky card no longer closes the app on some card sizes.
-- An error that arrives while the app is in the background no longer closes the app; it shows when you return.
+- The app no longer closes at start on screens where the launch animation's size rounds down, such as an unfolded
+  Galaxy Z Fold3 (1768 px wide) and 2000 px wide tablets.
+- The wallet home's sky card can no longer hit the same rounding fault.
 
 ## 4.3.9 (241)
 

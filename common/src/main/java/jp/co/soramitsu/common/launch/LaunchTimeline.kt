@@ -83,8 +83,8 @@ fun launchClipPlacement(
         return floatArrayOf(1f, 1f, 0f, 0f, viewWidth * focusX, viewHeight * focusY)
     }
     val scale = maxOf(viewWidth / clipWidth, viewHeight / clipHeight)
-    // Float rounding can leave the filled side a hair short of the view (1080 - 1079.99997): the lower
-    // bound then sits above 0 and coerceIn throws, closing the app at start (Play 240). Never above 0.
+    // Float rounding can leave the filled side a hair short of the view (1768 px, an unfolded Fold3): the
+    // lower bound then sits above 0 and coerceIn throws, closing the app at start (Play 240). Never above 0.
     val width = maxOf(clipWidth * scale, viewWidth)
     val height = maxOf(clipHeight * scale, viewHeight)
     val left = (viewWidth / 2f - focusX * width).coerceIn(minOf(viewWidth - width, 0f), 0f)

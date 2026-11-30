@@ -231,9 +231,13 @@ class LaunchIgniteDirectorTest {
 
     @Test
     fun shouldPlaceTheClip_whenFloatRoundingLeavesTheFilledSideShort() {
-        // Play 240: IllegalArgumentException in launchClipPlacement. 200 x 455 is one of the sizes where
-        // 1560 * (455 / 1560) comes out a hair under 455, so the old lower bound was above 0.
-        launchClipPlacement(200f, 455f, 720f, 1560f, 0.5f, 0.3292f)
+        // Play 240: IllegalArgumentException in launchClipPlacement on a Galaxy Z Fold3. Unfolded it is 1768 px
+        // wide and 720 * (1768 / 720) comes out a hair under 1768, so the old lower bound for left was above 0 at
+        // every launch. 2000 px wide tablets do the same, and 455 px high views do it for top.
+        for ((w, h) in listOf(1768f to 2208f, 1768f to 2076f, 2000f to 1200f, 200f to 455f)) {
+            val p = launchClipPlacement(w, h, 720f, 1560f, 0.5f, 0.3292f)
+            assertTrue("covers $w x $h", p[0] * w >= w - 1e-2f && p[1] * h >= h - 1e-2f)
+        }
         for (w in 240..1600 step 7) {
             for (h in 320..3200 step 11) {
                 for ((fx, fy) in listOf(0f to 0f, 0.5f to 0.3292f, 1f to 1f)) {
