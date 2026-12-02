@@ -164,6 +164,16 @@ class WalletSecretMutationCoordinator private constructor(
         prototype: MetaAccountLocal,
         substrateSecretPlaintext: String?,
         ethereumSecretPlaintext: String?,
+        tonSecretPlaintext: String?
+    ): Long = commitCreate(prototype, substrateSecretPlaintext, ethereumSecretPlaintext, tonSecretPlaintext)
+
+    internal suspend fun restoreFile(wallet: WalletFileMaterial, requireAccess: suspend () -> Unit): Long =
+        commitCreate(wallet.prototype(), wallet.substrate, wallet.ethereum, wallet.ton, wallet.chains, wallet.chainSecrets, requireAccess)
+
+    private suspend fun commitCreate(
+        prototype: MetaAccountLocal,
+        substrateSecretPlaintext: String?,
+        ethereumSecretPlaintext: String?,
         tonSecretPlaintext: String?,
         restoredChains: List<RestoredChainAccount> = emptyList(),
         chainSecrets: Map<String, String> = emptyMap(),

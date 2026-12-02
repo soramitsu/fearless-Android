@@ -41,8 +41,7 @@ internal class AndroidFileWalletStore @Inject constructor(
         requireRestoreAccess()
         val wallet = WalletFileMaterial.decode(bytes)
         mutations.verifyFileMaterial(wallet)
-        mutations.create(wallet.prototype(), wallet.substrate, wallet.ethereum, wallet.ton, wallet.chains, wallet.chainSecrets,
-            requireFileRestoreAccess = ::requireRestoreAccess)
+        mutations.restoreFile(wallet, ::requireRestoreAccess)
     }
 
     private suspend fun requireRestoreAccess() {
