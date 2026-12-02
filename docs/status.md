@@ -1,3 +1,7 @@
+## Encrypted Android wallet files
+
+Wallet creation and wallet settings offer an encrypted file backup. Each enrolled NFC YubiKey or the optional backup passphrase can independently recover the wallet. Android Keystore protects an optional local copy of the passphrase. The backup reminder clears after the file is read back, any requested passphrase save succeeds, and the wallet still matches the file.
+
 ## Android 4.3.10 (242) crash fix
 
 A view 1768 px wide, such as an unfolded Galaxy Z Fold3, closed the app at every launch while the launch clip played

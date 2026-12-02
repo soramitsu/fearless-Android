@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="wallet_file_create_action">创建加密备份</string>
+    <string name="wallet_file_restore_action">恢复加密备份</string>
+    <string name="wallet_file_backup_pending">钱包已创建。您可以立即备份，也可以稍后在钱包设置中备份。</string>
+    <string name="wallet_file_resume">继续创建加密备份</string>
+    <string name="wallet_file_continue_without">暂不备份，继续</string>
+</resources>

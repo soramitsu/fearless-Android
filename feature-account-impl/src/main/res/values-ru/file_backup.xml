@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="file_backup_export">Создать зашифрованный файл кошелька</string>
+    <string name="file_backup_import">Восстановить кошелёк из зашифрованного файла</string>
+    <string name="file_backup_explanation">Храните файл там, где он останется доступным, даже если вы потеряете телефон. Открыть файл можно любым из добавленных ключей YubiKey или с помощью парольной фразы резервной копии.</string>
+    <string name="file_backup_choose">Выбрать зашифрованный файл</string>
+    <string name="file_backup_keys">Ключей безопасности в этой копии: %1$d</string>
+    <string name="file_backup_pin">PIN-код FIDO2 для YubiKey</string>
+    <string name="file_backup_add_key">Добавить YubiKey по NFC</string>
+    <string name="file_backup_restore_key">Восстановить с помощью YubiKey по NFC</string>
+    <string name="file_backup_nfc_off">Чтобы использовать ключ безопасности, включите NFC на телефоне с поддержкой NFC.</string>
+    <string name="file_backup_add_password">Добавить парольную фразу для копии</string>
+    <string name="file_backup_password">Парольная фраза (не менее 12 символов)</string>
+    <string name="file_backup_confirm">Подтвердите парольную фразу</string>
+    <string name="file_backup_remember">Безопасно сохранить парольную фразу на этом телефоне</string>
+    <string name="file_backup_use_password">Использовать парольную фразу</string>
+    <string name="file_backup_password_added">Парольная фраза для копии добавлена</string>
+    <string name="file_backup_enter_password">Парольная фраза резервной копии</string>
+    <string name="file_backup_restore_password">Восстановить по парольной фразе</string>
+    <string name="file_backup_use_saved">Использовать парольную фразу, сохранённую на этом телефоне</string>
+    <string name="file_backup_save">Сохранить зашифрованный файл</string>
+    <string name="file_backup_retry">Ещё раз попробовать завершить копирование</string>
+    <string name="file_backup_tap">Приложите ключ YubiKey с поддержкой NFC к задней панели телефона и удерживайте до завершения операции.</string>
+    <string name="file_backup_stop_scan">Отменить сканирование NFC</string>
+    <string name="file_backup_working">Обработка…</string>
+    <string name="file_backup_finish">Готово</string>
+    <string name="file_backup_cancel">Отмена</string>
+    <string name="file_backup_complete">Зашифрованная резервная копия кошелька сохранена и проверена.</string>
+    <string name="file_backup_restored">Кошелёк восстановлен.</string>
+    <string name="file_backup_read_error">Не удалось открыть этот файл как зашифрованную резервную копию кошелька.</string>
+    <string name="file_backup_password_error">Не удалось добавить парольную фразу для резервной копии. Попробуйте ещё раз.</string>
+    <string name="file_backup_key_error">Не удалось использовать этот ключ. Проверьте PIN-код FIDO2 и поддержку NFC. Если ключ уже добавлен, используйте другой.</string>
+    <string name="file_backup_unlock_error">Не удалось восстановить кошелёк. Проверьте парольную фразу и доступные сети. Убедитесь, что этого кошелька ещё нет в приложении.</string>
+    <string name="file_backup_saved_password_error">Не удалось восстановить кошелёк с помощью парольной фразы, сохранённой на этом телефоне. Введите парольную фразу или используйте добавленный ранее YubiKey.</string>
+    <string name="file_backup_write_error">Не удалось создать и проверить полную резервную копию кошелька. Проверьте кошелёк и место сохранения файла и попробуйте ещё раз.</string>
+    <string name="file_backup_keystore_error">Файл сохранён. Не удалось безопасно сохранить парольную фразу на этом телефоне. Попробуйте ещё раз, чтобы завершить резервное копирование.</string>
+    <string name="file_backup_update_error">Не удалось подтвердить текущее состояние резервной копии кошелька. Сохраните новую копию и попробуйте ещё раз.</string>
+    <string name="file_backup_add_spare">Добавить запасной YubiKey к этой копии</string>
+    <string name="file_backup_unlock_key">Разблокировать с помощью YubiKey по NFC</string>
+    <string name="file_backup_unlock_password">Разблокировать по парольной фразе</string>
+    <string name="file_backup_save_copy">Сохранить обновлённую копию</string>
+</resources>

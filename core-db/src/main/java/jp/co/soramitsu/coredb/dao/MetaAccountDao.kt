@@ -34,6 +34,9 @@ private const val FIND_BY_ADDRESS_QUERY = """
 @Dao
 interface MetaAccountDao {
 
+    @Query("SELECT id, ecosystem, isEthereumBased FROM chains WHERE id IN (:ids)")
+    suspend fun fileChainNetworks(ids: List<String>): List<FileChainNetwork>
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertMetaAccount(metaAccount: MetaAccountLocal): Long
 
@@ -311,3 +314,6 @@ interface MetaAccountDao {
     @Transaction
     fun observeNotInitializedMetaAccounts(): Flow<List<RelationJoinedMetaAccountInfo>>
 }
+
+/** Catalog identity used to bind private chain signers during wallet file recovery. */
+data class FileChainNetwork(val id: String, val ecosystem: String, val isEthereumBased: Boolean)

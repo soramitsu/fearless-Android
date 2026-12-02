@@ -84,6 +84,7 @@ class BackupMnemonicFragment : BaseFragment<BackupMnemonicViewModel>(R.layout.fr
     }
 
     override fun initViews() {
+        onBackPressed { viewModel.onBackClick() }
         with(binding) {
             toolbar.setHomeButtonListener {
                 viewModel.homeButtonClicked()
@@ -125,6 +126,13 @@ class BackupMnemonicFragment : BaseFragment<BackupMnemonicViewModel>(R.layout.fr
                     launcher
                 )
             }
+            encryptedFileButton.isVisible = viewModel.isFileBackupAvailable
+            encryptedFileButton.setOnClickListener {
+                viewModel.createEncryptedBackup(
+                    advancedBlockView.getSubstrateDerivationPath(),
+                    advancedBlockView.getEthereumDerivationPath()
+                )
+            }
             val isGoogleAvailable = context?.canOpenHttpsLinks() == true
             googleBackupLayout.isVisible = isGoogleAvailable && viewModel.isShowBackupWithGoogle
             googleBackupButton.setOnClickListener {
@@ -134,6 +142,7 @@ class BackupMnemonicFragment : BaseFragment<BackupMnemonicViewModel>(R.layout.fr
                     launcher
                 )
             }
+            continueWithoutFile.setOnClickListener { viewModel.finishWithoutFile() }
             confirmMnemonicSkip.isVisible = viewModel.isShowSkipButton
             confirmMnemonicSkip.setOnClickListener {
                 viewModel.skipClicked()
@@ -142,6 +151,21 @@ class BackupMnemonicFragment : BaseFragment<BackupMnemonicViewModel>(R.layout.fr
     }
 
     override fun subscribe(viewModel: BackupMnemonicViewModel) {
+        viewModel.committedFileWallet.observe { walletId ->
+            val pending = walletId != null
+            with(binding) {
+                toolbar.setTitle(if (pending) R.string.wallet_file_create_action else R.string.account_create_title)
+                toolbar.findViewById<View>(jp.co.soramitsu.common.R.id.rightImg).isVisible = !pending
+                backupMnemonicViewer.isVisible = !pending
+                advancedBlockView.isVisible = !pending && viewModel.isShowAdvancedBlock
+                nextBtn.isVisible = !pending
+                googleBackupLayout.isVisible = !pending && context?.canOpenHttpsLinks() == true && viewModel.isShowBackupWithGoogle
+                confirmMnemonicSkip.isVisible = !pending && viewModel.isShowSkipButton
+                filePendingMessage.isVisible = pending
+                continueWithoutFile.isVisible = pending
+                encryptedFileButton.setText(if (pending) R.string.wallet_file_resume else R.string.wallet_file_create_action)
+            }
+        }
         viewModel.mnemonic.observe {
             binding.backupMnemonicViewer.submitList(it)
         }

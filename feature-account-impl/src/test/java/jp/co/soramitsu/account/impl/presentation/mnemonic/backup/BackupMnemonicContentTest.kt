@@ -43,6 +43,8 @@ class BackupMnemonicContentTest {
             calls += "next"
             this@BackupMnemonicContentTest.launcher = launcher
         }
+        override fun onEncryptedFileClick() { calls += "encrypted" }
+        override fun finishWithoutFile() { calls += "finish" }
         override fun onBackClick() { calls += "back" }
         override fun onGoogleSignInFailed(result: GoogleSignInResult) {
             calls += "googleFailed"
@@ -64,13 +66,26 @@ class BackupMnemonicContentTest {
         accountTypes = listOf(WalletEcosystem.Substrate),
         substrateDerivationPath = "",
         ethereumDerivationPath = "",
-        isFromGoogleBackup = fromGoogle
+        isFromGoogleBackup = fromGoogle,
+        showFileBackup = !fromGoogle
     )
 
     private fun render(fromGoogle: Boolean, googleAvailable: Boolean) {
         compose.setContent {
             FearlessAppTheme { BackupMnemonicContent(state = state(fromGoogle), isGoogleAvailable = googleAvailable, callback = callback) }
         }
+    }
+
+    @Test
+    fun committedWalletReplacesWordsAndNormalCreationWithResumeAndFinish() {
+        compose.setContent {
+            FearlessAppTheme { BackupMnemonicContent(state(false).copy(fileWalletCommitted = true), true, callback) }
+        }
+        compose.onNodeWithText("alpha").assertDoesNotExist()
+        compose.onNodeWithText(string(R.string.btn_backup_with_google)).assertDoesNotExist()
+        compose.onNodeWithText(string(R.string.wallet_file_resume)).tap()
+        compose.onNodeWithText(string(R.string.wallet_file_continue_without)).tap()
+        assertEquals(listOf("encrypted", "finish"), calls)
     }
 
     @Test
@@ -82,11 +97,12 @@ class BackupMnemonicContentTest {
         compose.onNodeWithText("bravo").assertIsDisplayed()
         compose.onNodeWithText(string(R.string.btn_backup_with_google)).assertIsDisplayed()
 
+        compose.onNodeWithText(string(R.string.wallet_file_create_action)).tap()
         compose.onNodeWithText(string(R.string.account_confirmation_title)).tap()
         compose.onNodeWithText(string(R.string.btn_backup_with_google)).tap()
         compose.waitForIdle()
 
-        assertEquals(listOf("next", "google"), calls)
+        assertEquals(listOf("encrypted", "next", "google"), calls)
         assertNotNull(launcher)
     }
 

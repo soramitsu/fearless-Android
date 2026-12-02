@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="file_backup_export">Criar arquivo de carteira criptografado</string>
+    <string name="file_backup_import">Restaurar carteira de um arquivo criptografado</string>
+    <string name="file_backup_explanation">Guarde o arquivo em um local que você possa acessar se perder este celular. Você pode desbloqueá-lo com qualquer YubiKey que adicionar ou com a frase secreta do backup.</string>
+    <string name="file_backup_choose">Escolher arquivo criptografado</string>
+    <string name="file_backup_keys">Chaves de segurança neste backup: %1$d</string>
+    <string name="file_backup_pin">PIN FIDO2 da YubiKey</string>
+    <string name="file_backup_add_key">Adicionar YubiKey via NFC</string>
+    <string name="file_backup_restore_key">Restaurar com YubiKey via NFC</string>
+    <string name="file_backup_nfc_off">Para usar uma chave de segurança, ative o NFC em um celular compatível.</string>
+    <string name="file_backup_add_password">Adicionar frase secreta do backup</string>
+    <string name="file_backup_password">Frase secreta (pelo menos 12 caracteres)</string>
+    <string name="file_backup_confirm">Confirmar frase secreta</string>
+    <string name="file_backup_remember">Salvar a frase secreta com segurança neste celular</string>
+    <string name="file_backup_use_password">Usar frase secreta</string>
+    <string name="file_backup_password_added">Frase secreta do backup adicionada</string>
+    <string name="file_backup_enter_password">Frase secreta do backup</string>
+    <string name="file_backup_restore_password">Restaurar com a frase secreta</string>
+    <string name="file_backup_use_saved">Usar a frase secreta salva neste celular</string>
+    <string name="file_backup_save">Salvar arquivo criptografado</string>
+    <string name="file_backup_retry">Tentar concluir o backup novamente</string>
+    <string name="file_backup_tap">Mantenha a YubiKey NFC encostada na parte de trás do celular até a operação terminar.</string>
+    <string name="file_backup_stop_scan">Cancelar leitura NFC</string>
+    <string name="file_backup_working">Processando…</string>
+    <string name="file_backup_finish">Concluir</string>
+    <string name="file_backup_cancel">Cancelar</string>
+    <string name="file_backup_complete">O backup criptografado da carteira foi salvo e verificado.</string>
+    <string name="file_backup_restored">Carteira restaurada.</string>
+    <string name="file_backup_read_error">Não foi possível abrir este arquivo como um backup criptografado de carteira.</string>
+    <string name="file_backup_password_error">Não foi possível adicionar a frase secreta do backup. Tente novamente.</string>
+    <string name="file_backup_key_error">Não foi possível usar esta chave. Confira o PIN FIDO2 e se ela é compatível com NFC. Se a chave já estiver cadastrada, use outra.</string>
+    <string name="file_backup_unlock_error">Não foi possível restaurar esta carteira. Verifique a frase secreta, as redes disponíveis e se a carteira já existe.</string>
+    <string name="file_backup_saved_password_error">Não foi possível restaurar a carteira com a frase secreta salva neste celular. Digite a frase secreta ou use uma YubiKey cadastrada.</string>
+    <string name="file_backup_write_error">Não foi possível criar e verificar um backup completo desta carteira. Confira a carteira e o destino do arquivo e tente novamente.</string>
+    <string name="file_backup_keystore_error">O arquivo foi salvo. Não foi possível salvar a frase secreta com segurança neste celular. Tente novamente para concluir o backup.</string>
+    <string name="file_backup_update_error">Não foi possível confirmar o estado atual do backup da carteira. Salve uma nova cópia e tente novamente.</string>
+    <string name="file_backup_add_spare">Adicionar uma YubiKey reserva a este backup</string>
+    <string name="file_backup_unlock_key">Desbloquear com YubiKey via NFC</string>
+    <string name="file_backup_unlock_password">Desbloquear com a frase secreta</string>
+    <string name="file_backup_save_copy">Salvar cópia atualizada</string>
+</resources>

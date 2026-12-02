@@ -1,3 +1,7 @@
+## Encrypted wallet backup qualification
+
+Exercise NFC enrollment, duplicate-key rejection, cancellation, adding a spare to a saved file, and fresh-device recovery with two physical PRF-capable YubiKeys before release. Verify that each key can independently restore the Android wallet after the original phone is unavailable.
+
 ## Android 4.3.10 (242)
 
 Qualify the signed bundle, rehearse the 241 to 242 upgrade, and launch it on an unfolded foldable and a 2000 px wide

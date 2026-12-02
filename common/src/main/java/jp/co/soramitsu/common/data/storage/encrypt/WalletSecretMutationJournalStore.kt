@@ -78,7 +78,8 @@ class WalletSecretMutationJournalStore(
         val selectedMetaIdAfterDelete: Long?,
         val chainAccountIdsHex: Set<String>,
         val secretKeysToPut: Set<String>,
-        val secretKeysToRemove: Set<String>
+        val secretKeysToRemove: Set<String>,
+        val restoredChains: List<RestoredChainAccount> = emptyList()
     )
 
     data class StagedMutation(
@@ -771,6 +772,11 @@ class WalletSecretMutationJournalStore(
         if (journal.metaId <= 0) {
             fail(failureReason, "A wallet-secret mutation requires a positive wallet id")
         }
+        if (journal.restoredChains.isNotEmpty() && (journal.operation != Operation.CREATE ||
+                journal.restoredChains.size > RestoredChainAccount.MAX_ROWS ||
+                journal.restoredChains.distinctBy { it.chainId }.size != journal.restoredChains.size)) {
+            fail(failureReason, "Invalid restored wallet chain identities")
+        }
         if (journal.secretKeysToPut.size > MAX_SECRET_KEYS_TO_PUT) {
             fail(failureReason, "A wallet-secret mutation adds too many secret keys")
         }
@@ -823,7 +829,7 @@ class WalletSecretMutationJournalStore(
                 }
                 requireExactSecretKeys(
                     actual = journal.secretKeysToPut,
-                    expected = expectedSecretKeys,
+                    expected = expectedSecretKeys + journal.restoredChains.filter { it.hasSecret }.map { it.secretKey(journal.metaId) },
                     failureReason = failureReason
                 )
                 requireExactSecretKeys(
@@ -1463,6 +1469,11 @@ class WalletSecretMutationJournalStore(
             journal.afterImage?.let { writer.writePublicImage(it) } ?: writer.nullValue()
             writer.name(FIELD_SELECTED_META_ID_AFTER_DELETE)
             journal.selectedMetaIdAfterDelete?.let(writer::value) ?: writer.nullValue()
+            if (journal.restoredChains.isNotEmpty()) {
+                writer.name("restoredChains").beginArray()
+                journal.restoredChains.forEach { writer.value(it.encode()) }
+                writer.endArray()
+            }
             writer.name(FIELD_CHAIN_ACCOUNT_IDS_HEX)
             writer.beginArray()
             journal.chainAccountIdsHex.sorted().forEach(writer::value)
@@ -1526,6 +1537,7 @@ class WalletSecretMutationJournalStore(
                 var beforeImage: PublicAfterImage? = null
                 var afterImage: PublicAfterImage? = null
                 var selectedMetaIdAfterDelete: Long? = null
+                var restoredChains: List<RestoredChainAccount> = emptyList()
                 var chainAccountIdsHex: Set<String>? = null
                 var secretKeysToPut: Set<String>? = null
                 var secretKeysToRemove: Set<String>? = null
@@ -1561,6 +1573,8 @@ class WalletSecretMutationJournalStore(
                         FIELD_SELECTED_META_ID_AFTER_DELETE -> {
                             selectedMetaIdAfterDelete = reader.nextNullableCanonicalLong(field)
                         }
+                        "restoredChains" -> restoredChains = reader.readUniqueStrings(field, RestoredChainAccount.MAX_ROWS)
+                            .map(RestoredChainAccount::decode)
                         FIELD_CHAIN_ACCOUNT_IDS_HEX -> {
                             chainAccountIdsHex = reader.readUniqueStrings(
                                 field = field,
@@ -1584,7 +1598,7 @@ class WalletSecretMutationJournalStore(
                 }
                 reader.endObject()
                 reader.requireToken(JsonToken.END_DOCUMENT, "end of journal")
-                requireExactFields(seenFields, JOURNAL_FIELDS, "journal")
+                requireExactFields(seenFields - "restoredChains", JOURNAL_FIELDS, "journal")
 
                 return Journal(
                     version = requireNotNull(version),
@@ -1595,6 +1609,7 @@ class WalletSecretMutationJournalStore(
                     afterImage = afterImage,
                     selectedMetaIdAfterDelete = selectedMetaIdAfterDelete,
                     chainAccountIdsHex = requireNotNull(chainAccountIdsHex),
+                    restoredChains = restoredChains,
                     secretKeysToPut = requireNotNull(secretKeysToPut),
                     secretKeysToRemove = requireNotNull(secretKeysToRemove)
                 )
@@ -1852,7 +1867,7 @@ class WalletSecretMutationJournalStore(
         private const val MAX_JOURNAL_PLAINTEXT_CHARS = 262_144
         private const val MAX_SECRET_PLAINTEXT_CHARS = 1_048_576
         private const val MAX_CHAIN_ACCOUNT_IDS = 512
-        private const val MAX_SECRET_KEYS_TO_PUT = 3
+        private const val MAX_SECRET_KEYS_TO_PUT = 3 + RestoredChainAccount.MAX_ROWS
         private const val MAX_LEGACY_SECRET_CANDIDATES = 4_096
         private const val MAX_LEGACY_SECRET_KEY_BYTES = 256
         private const val MAX_LEGACY_SECRET_CANDIDATE_BYTES = 524_288

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="wallet_file_create_action">Create encrypted backup</string>
+    <string name="wallet_file_restore_action">Restore encrypted backup</string>
+    <string name="wallet_file_backup_pending">Your wallet has been created. You can back it up now or later in wallet settings.</string>
+    <string name="wallet_file_resume">Resume encrypted backup</string>
+    <string name="wallet_file_continue_without">Continue without backup</string>
+</resources>

@@ -74,11 +74,13 @@ class WelcomeViewModel @Inject constructor(
         WelcomeState(
             isLoading = it,
             isBackVisible = payload.displayBack,
+            allowWalletFileRestore = payload.createChainAccount == null,
             preinstalledFeatureEnabled = pendulumPreInstalledAccountsScenario.isFeatureEnabled()
         )
     }.stateIn(this, SharingStarted.Eagerly, WelcomeState(
         isLoading = false,
         isBackVisible = payload.displayBack,
+        allowWalletFileRestore = payload.createChainAccount == null,
         preinstalledFeatureEnabled = pendulumPreInstalledAccountsScenario.isFeatureEnabled()
     ))
 
@@ -129,6 +131,13 @@ class WelcomeViewModel @Inject constructor(
         when (accountType) {
             AccountType.SubstrateOrEvm -> router.openCreateAccountFromOnboarding(accountType)
             AccountType.Ton -> silentCreateTonAccount()
+        }
+    }
+
+    override fun encryptedFileRestoreClicked() {
+        if (payload.createChainAccount != null) return
+        viewModelScope.launch {
+            router.openWalletFileRestore(onboarding = !payload.displayBack, hasPin = interactor.isCodeSet())
         }
     }
 
@@ -315,20 +324,26 @@ class WelcomeViewModel @Inject constructor(
     }
 
     private fun silentCreateTonAccount() {
+        if (showLoading.value) return
         showLoading.value = true
         launch {
-            val mnemonic = interactor.generateMnemonic(Mnemonic.Length.TWENTY_FOUR)
-            val mnemonicWords = mnemonic.joinToString(" ")
-            val createTonAccountPayload = AddAccountPayload.Ton(
-                accountName = "Wallet",
-                mnemonic = mnemonicWords,
-                isBackedUp = false
-            )
-            val result = interactor.createAccount(createTonAccountPayload)
-            if (result.isSuccess) {
-                continueBasedOnCodeStatus()
-            } else {
-                showError(result.requireException())
+            try {
+                // Re-entering after a canceled PIN prompt resumes the wallet that was already created.
+                val id = savedStateHandle.get<Long>("created_ton_wallet_id") ?: run {
+                    val mnemonic = interactor.generateMnemonic(Mnemonic.Length.TWENTY_FOUR).joinToString(" ")
+                    interactor.createAccount(AddAccountPayload.Ton("Wallet", mnemonic, false)).getOrThrow()
+                        .also { savedStateHandle["created_ton_wallet_id"] = it }
+                }
+                if (payload.createChainAccount == null) {
+                    router.openWalletFileExport(id, onboarding = true, createPin = !interactor.isCodeSet())
+                } else {
+                    continueBasedOnCodeStatus()
+                }
+            } catch (failure: kotlinx.coroutines.CancellationException) {
+                throw failure
+            } catch (failure: Exception) {
+                showError(failure)
+            } finally {
                 showLoading.value = false
             }
         }

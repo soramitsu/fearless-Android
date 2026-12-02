@@ -63,6 +63,7 @@ import jp.co.soramitsu.app.root.presentation.main.navigateToMainTabDestination
 import jp.co.soramitsu.app.root.presentation.stories.StoryFragment
 import jp.co.soramitsu.common.AlertViewState
 import jp.co.soramitsu.common.model.WalletEcosystem
+import jp.co.soramitsu.account.impl.presentation.filebackup.WalletFileFragment
 import jp.co.soramitsu.common.navigation.DelayedNavigation
 import jp.co.soramitsu.common.data.storage.pin.WalletSessionLock
 import jp.co.soramitsu.common.navigation.payload.WalletSelectorPayload
@@ -1349,6 +1350,20 @@ class Navigator(private val savedEndpointAccess: jp.co.soramitsu.account.impl.do
     override fun openEcosystemAccountsFragment(walletId: Long, type: WalletEcosystem) {
         val bundle = ChainAccountsDialog.getBundle(walletId, type)
         navigateInMainTabOrRoot(R.id.chainAccountsDialog, bundle)
+    }
+
+    override fun openWalletFileExport(walletId: Long, onboarding: Boolean, createPin: Boolean) {
+        val destination = NavComponentDelayedNavigation(R.id.walletFileFragment, WalletFileFragment.args(walletId, onboarding))
+        withPinCodeCheckRequired(destination, createMode = createPin, pinCodeTitleRes = jp.co.soramitsu.common.R.string.account_export)
+    }
+
+    override fun openWalletFileRestore(onboarding: Boolean, hasPin: Boolean) {
+        val args = WalletFileFragment.args(null, onboarding)
+        if (hasPin) {
+            withPinCodeCheckRequired(NavComponentDelayedNavigation(R.id.walletFileFragment, args))
+        } else {
+            navController?.navigate(R.id.walletFileFragment, args)
+        }
     }
 
     override fun openBackupWalletScreen(metaAccountId: Long) {

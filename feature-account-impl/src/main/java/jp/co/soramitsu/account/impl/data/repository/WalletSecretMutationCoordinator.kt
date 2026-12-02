@@ -1,6 +1,8 @@
 package jp.co.soramitsu.account.impl.data.repository
 
 import androidx.room.withTransaction
+import jp.co.soramitsu.common.data.storage.encrypt.RestoredChainAccount
+import jp.co.soramitsu.coredb.model.ChainAccountLocal
 import java.security.SecureRandom
 import java.util.UUID
 import jp.co.soramitsu.common.data.Keypair
@@ -37,6 +39,7 @@ import jp.co.soramitsu.common.utils.deriveSeed32
 import jp.co.soramitsu.common.utils.ethereumAddressFromPublicKey
 import jp.co.soramitsu.common.utils.substrateAccountId
 import jp.co.soramitsu.core.crypto.SubstratePasswordRule
+import org.bouncycastle.util.encoders.Hex
 import jp.co.soramitsu.core.models.CryptoType
 import jp.co.soramitsu.coredb.AppDatabase
 import jp.co.soramitsu.coredb.dao.MetaAccountDao
@@ -161,20 +164,26 @@ class WalletSecretMutationCoordinator private constructor(
         prototype: MetaAccountLocal,
         substrateSecretPlaintext: String?,
         ethereumSecretPlaintext: String?,
-        tonSecretPlaintext: String?
+        tonSecretPlaintext: String?,
+        restoredChains: List<RestoredChainAccount> = emptyList(),
+        chainSecrets: Map<String, String> = emptyMap(),
+        requireFileRestoreAccess: (suspend () -> Unit)? = null
     ): Long = WalletCrossStoreMutationMutex.instance.withLock {
         reconcilePendingMutationLocked()
         requireArgument(prototype.id == 0L) {
             "A wallet creation prototype must not contain a database id"
         }
 
+        if (restoredChains.isNotEmpty()) {
+            database.inTransaction { requireFileChainsAvailable(restoredChains) }
+        }
         val prepared = prepareCreate(prototype)
         val secretPlaintexts = buildSecretPlaintexts(
             metaId = prepared.metaId,
             substrateSecretPlaintext = substrateSecretPlaintext,
             ethereumSecretPlaintext = ethereumSecretPlaintext,
             tonSecretPlaintext = tonSecretPlaintext
-        )
+        ) + chainSecrets.mapKeys { (accountId, _) -> "${prepared.metaId}:$accountId:ACCESS_SECRETS" }
         val journal = Journal(
             operationId = identifierSource.nextOperationId(),
             operation = Operation.CREATE,
@@ -184,11 +193,15 @@ class WalletSecretMutationCoordinator private constructor(
             selectedMetaIdAfterDelete = null,
             chainAccountIdsHex = emptySet(),
             secretKeysToPut = secretPlaintexts.keys,
-            secretKeysToRemove = emptySet()
+            secretKeysToRemove = emptySet(),
+            restoredChains = restoredChains
         )
 
         validateJournal(journal)
         validateSecretBindings(journal, secretPlaintexts)
+        // The wallet inventory or PIN session can change while an authenticated file is being verified.
+        requireFileRestoreAccess?.invoke()
+        currentCoroutineContext().ensureActive()
         stage(journal, secretPlaintexts)
         reconcileStagedMutation(
             StagedMutation(
@@ -715,6 +728,7 @@ class WalletSecretMutationCoordinator private constructor(
                     requireState(insertedId == journal.metaId) {
                         "Room did not preserve the staged wallet id"
                     }
+                    if (journal.restoredChains.isNotEmpty()) insertFileChains(journal.metaId, journal.restoredChains)
                     if (afterImage.isSelected) {
                         requireDurableStorageHealthy()
                         selectMetaAccount(journal.metaId)
@@ -722,6 +736,7 @@ class WalletSecretMutationCoordinator private constructor(
                 }
                 current.toPublicImage().cryptographicIdentity() ==
                     afterImage.cryptographicIdentity() -> {
+                    if (journal.restoredChains.isNotEmpty()) verifyFileChains(journal.metaId, journal.restoredChains)
                     requireNoIdentityConflict(journal.metaId, afterImage)
                 }
                 else -> {
@@ -1044,6 +1059,7 @@ class WalletSecretMutationCoordinator private constructor(
                             ethereumPlaintext = secretPlaintexts[secretKey(journal.metaId, ETHEREUM_SECRET_SUFFIX)]
                         )
                     )
+                    if (journal.restoredChains.isNotEmpty()) WalletFileMaterial.verifyChains(journal, secretPlaintexts)
                 }
                 Operation.ADD_EVM -> {
                     val afterImage = journal.afterImage
@@ -1522,6 +1538,19 @@ class WalletSecretMutationCoordinator private constructor(
         return decoded
     }
 
+    /** Prove an export with precisely the identity checks that will guard installation. */
+    internal fun verifyFileMaterial(material: WalletFileMaterial) {
+        val id = 1L // In-memory validation only. Installation reserves its own fresh ID.
+        val keys = buildSecretPlaintexts(id, material.substrate, material.ethereum, material.ton) +
+            material.chainSecrets.mapKeys { (account, _) -> "$id:$account:ACCESS_SECRETS" }
+        val journal = Journal(operationId = "00000000-0000-4000-8000-000000000001", operation = Operation.CREATE,
+            metaId = id, beforeImage = null, afterImage = material.prototype().toPublicImage(),
+            selectedMetaIdAfterDelete = null, chainAccountIdsHex = emptySet(), secretKeysToPut = keys.keys,
+            secretKeysToRemove = emptySet(), restoredChains = material.chains)
+        validateJournal(journal)
+        validateSecretBindings(journal, keys)
+    }
+
     private fun buildSecretPlaintexts(
         metaId: Long,
         substrateSecretPlaintext: String?,
@@ -1816,6 +1845,18 @@ internal interface WalletMutationDatabase {
 
     suspend fun <T> inTransaction(block: suspend WalletMutationDatabase.() -> T): T
 
+    suspend fun requireFileChainsAvailable(chains: List<RestoredChainAccount>) {
+        error("File restore requires the wallet chain catalog")
+    }
+
+    suspend fun insertFileChains(metaId: Long, chains: List<RestoredChainAccount>) {
+        error("File restore requires the wallet chain catalog")
+    }
+
+    suspend fun verifyFileChains(metaId: Long, chains: List<RestoredChainAccount>) {
+        error("File restore requires the wallet chain catalog")
+    }
+
     suspend fun getMetaAccounts(): List<MetaAccountLocal>
 
     suspend fun getMetaAccount(metaId: Long): MetaAccountLocal?
@@ -1872,6 +1913,29 @@ private class RoomWalletMutationDatabase(
         return appDatabase.withTransaction {
             block(this@RoomWalletMutationDatabase)
         }
+    }
+
+    override suspend fun requireFileChainsAvailable(chains: List<RestoredChainAccount>) {
+        WalletFileMaterial.verifyNetworks(chains, metaAccountDao.fileChainNetworks(chains.map { it.chainId }))
+    }
+
+    override suspend fun insertFileChains(metaId: Long, chains: List<RestoredChainAccount>) {
+        requireFileChainsAvailable(chains)
+        metaAccountDao.insertWatchChainAccounts(chains.map { row ->
+            ChainAccountLocal(metaId, row.chainId, Hex.decode(row.publicKey),
+                Hex.decode(row.accountId), CryptoType.valueOf(row.cryptoType), row.name, false)
+        })
+    }
+
+    override suspend fun verifyFileChains(metaId: Long, chains: List<RestoredChainAccount>) {
+        val rows = metaAccountDao.getJoinedMetaAccountInfo(metaId).chainAccounts.associateBy { it.chainId }
+        check(chains.all { expected ->
+            rows[expected.chainId]?.let { actual ->
+                actual.publicKey.contentEquals(Hex.decode(expected.publicKey)) &&
+                    actual.accountId.contentEquals(Hex.decode(expected.accountId)) &&
+                    actual.cryptoType.name == expected.cryptoType
+            } == true
+        }) { "A restored chain identity differs from its committed wallet file" }
     }
 
     override suspend fun getMetaAccounts(): List<MetaAccountLocal> {
