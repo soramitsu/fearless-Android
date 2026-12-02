@@ -60,7 +60,11 @@ class WalletBackupFile private constructor(
         }
     }
 
-    private inline fun <T> withContentKey(id: ByteArray, secret: ByteArray, use: (ByteArray) -> T): T {
+    private inline fun <T> withContentKey(
+        id: ByteArray,
+        secret: ByteArray,
+        use: (ByteArray) -> T
+    ): T {
         require(secret.size == KEY_BYTES)
         val recipient = requireNotNull(recipients.singleOrNull { it.id.contentEquals(id) })
         val context = context(fileSalt, id)
@@ -78,8 +82,10 @@ class WalletBackupFile private constructor(
         private val recipients = original?.recipients?.toMutableList() ?: mutableListOf()
         private var closed = false
         val salt get() = fileSalt.copyOf()
+
         @get:Synchronized
         val credentialIds get() = recipients.filter { it.isKey }.map { it.id.copyOf() }
+
         @get:Synchronized
         val hasPassphrase get() = recipients.any { !it.isKey }
 
@@ -91,7 +97,7 @@ class WalletBackupFile private constructor(
 
         @Synchronized
         fun addPassphrase(passphrase: CharArray) {
-            require(Character.codePointCount(passphrase, 0, passphrase.size) >= 12 && !hasPassphrase)
+            require(Character.codePointCount(passphrase, 0, passphrase.size) >= MIN_PASSPHRASE_CHARACTERS && !hasPassphrase)
             val secret = derivePassphrase(passphrase, fileSalt)
             try {
                 add(byteArrayOf(), secret)
@@ -126,7 +132,7 @@ class WalletBackupFile private constructor(
         @Synchronized
         fun seal(payload: ByteArray): ByteArray {
             check(!closed)
-            require(recipients.isNotEmpty() && payload.size in 1..(MAX_FILE_BYTES / 2))
+            require(recipients.isNotEmpty() && payload.size in 1..MAX_PAYLOAD_BYTES)
             val aad = header(fileSalt, recipients)
             val ciphertext = encrypt(key, aad, payload)
             val out = StringWriter()
@@ -159,10 +165,17 @@ class WalletBackupFile private constructor(
     companion object {
         const val MAX_FILE_BYTES = 2 * 1024 * 1024
         const val MAX_KEYS = 16
+        private const val MAX_PAYLOAD_BYTES = MAX_FILE_BYTES / 2
+        private const val MIN_PASSPHRASE_CHARACTERS = 12
+        private const val MAX_PASSPHRASE_BYTES = 1024
+        private const val PBKDF2_ITERATIONS = 600_000
+        private const val BASE64_INPUT_GROUP = 3
+        private const val BASE64_OUTPUT_GROUP = 4
         private const val KEY_BYTES = 32
         private const val MAX_ID_BYTES = 1023
         private const val NONCE_BYTES = 12
         private const val TAG_BYTES = 16
+        private const val MIN_CIPHERTEXT_BYTES = NONCE_BYTES + TAG_BYTES + 1
         private const val WRAPPED_BYTES = NONCE_BYTES + KEY_BYTES + TAG_BYTES
         private val domain = "Fearless Wallet backup v1".toByteArray()
         private val rng = SecureRandom()
@@ -184,7 +197,7 @@ class WalletBackupFile private constructor(
                         }
                         "salt" -> salt = readBytes(reader, KEY_BYTES..KEY_BYTES)
                         "recipients" -> recipients = readRecipients(reader)
-                        "ciphertext" -> ciphertext = readBytes(reader, (NONCE_BYTES + TAG_BYTES + 1)..MAX_FILE_BYTES)
+                        "ciphertext" -> ciphertext = readBytes(reader, MIN_CIPHERTEXT_BYTES..MAX_FILE_BYTES)
                         else -> throw IllegalArgumentException("Unknown backup field")
                     }
                 }
@@ -235,14 +248,15 @@ class WalletBackupFile private constructor(
         private fun readBytes(reader: JsonReader, bounds: IntRange): ByteArray {
             require(reader.peek() == JsonToken.STRING)
             val encoded = reader.nextString()
-            require(encoded.length <= ((bounds.last + 2) / 3) * 4)
+            val encodedGroups = (bounds.last + BASE64_INPUT_GROUP - 1) / BASE64_INPUT_GROUP
+            require(encoded.length <= encodedGroups * BASE64_OUTPUT_GROUP)
             return Base64.getDecoder().decode(encoded).also { require(it.size in bounds) }
         }
 
         private fun random(size: Int) = ByteArray(size).also(rng::nextBytes)
 
         private fun context(salt: ByteArray, id: ByteArray) =
-            domain + salt + byteArrayOf(if (id.isEmpty()) 2 else 1, (id.size ushr 8).toByte(), id.size.toByte()) + id
+            domain + salt + byteArrayOf(if (id.isEmpty()) 2 else 1, (id.size ushr Byte.SIZE_BITS).toByte(), id.size.toByte()) + id
 
         private fun header(salt: ByteArray, recipients: List<Recipient>) = ByteArrayOutputStream().apply {
             write(domain)
@@ -255,16 +269,16 @@ class WalletBackupFile private constructor(
         }.toByteArray()
 
         private fun derivePassphrase(chars: CharArray, salt: ByteArray): ByteArray {
-            require(chars.isNotEmpty() && chars.size <= 1024)
+            require(chars.isNotEmpty() && chars.size <= MAX_PASSPHRASE_BYTES)
             val normalized = Normalizer.normalize(java.nio.CharBuffer.wrap(chars), Normalizer.Form.NFC)
             val utf8 = normalized.toByteArray()
             try {
-                require(utf8.size <= 1024)
+                require(utf8.size <= MAX_PASSPHRASE_BYTES)
             } finally {
                 utf8.fill(0)
             }
             val password = normalized.toCharArray()
-            val spec = PBEKeySpec(password, domain + "/passphrase".toByteArray() + salt, 600_000, KEY_BYTES * 8)
+            val spec = PBEKeySpec(password, domain + "/passphrase".toByteArray() + salt, PBKDF2_ITERATIONS, KEY_BYTES * Byte.SIZE_BITS)
             return try {
                 SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
             } finally {
@@ -274,7 +288,11 @@ class WalletBackupFile private constructor(
         }
 
         // RFC 5869 HKDF-SHA256 with empty salt and one expansion block.
-        private inline fun <T> withWrappingKey(secret: ByteArray, context: ByteArray, use: (ByteArray) -> T): T {
+        private inline fun <T> withWrappingKey(
+            secret: ByteArray,
+            context: ByteArray,
+            use: (ByteArray) -> T
+        ): T {
             val mac = Mac.getInstance("HmacSHA256")
             mac.init(SecretKeySpec(ByteArray(KEY_BYTES), "HmacSHA256"))
             val prk = mac.doFinal(secret)
@@ -283,28 +301,48 @@ class WalletBackupFile private constructor(
                 mac.update(context)
                 mac.update(1.toByte())
                 val wrapping = mac.doFinal()
-                return try { use(wrapping) } finally { wrapping.fill(0) }
+                return try {
+                    use(wrapping)
+                } finally {
+                    wrapping.fill(0)
+                }
             } finally {
                 prk.fill(0)
             }
         }
 
-        private fun cipher(mode: Int, key: ByteArray, nonce: ByteArray, aad: ByteArray) =
-            Cipher.getInstance("AES/GCM/NoPadding").apply {
-                init(mode, SecretKeySpec(key, "AES"), GCMParameterSpec(TAG_BYTES * 8, nonce))
-                updateAAD(aad)
-            }
+        private fun cipher(
+            mode: Int,
+            key: ByteArray,
+            nonce: ByteArray,
+            aad: ByteArray
+        ) = Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(mode, SecretKeySpec(key, "AES"), GCMParameterSpec(TAG_BYTES * Byte.SIZE_BITS, nonce))
+            updateAAD(aad)
+        }
 
-        private fun encrypt(key: ByteArray, aad: ByteArray, plain: ByteArray): ByteArray {
+        private fun encrypt(
+            key: ByteArray,
+            aad: ByteArray,
+            plain: ByteArray
+        ): ByteArray {
             val nonce = random(NONCE_BYTES)
             return nonce + cipher(Cipher.ENCRYPT_MODE, key, nonce, aad).doFinal(plain)
         }
 
-        private fun open(key: ByteArray, aad: ByteArray, box: ByteArray): ByteArray =
-            cipher(Cipher.DECRYPT_MODE, key, box.copyOfRange(0, NONCE_BYTES), aad)
-                .doFinal(box, NONCE_BYTES, box.size - NONCE_BYTES)
+        private fun open(
+            key: ByteArray,
+            aad: ByteArray,
+            box: ByteArray
+        ): ByteArray = cipher(Cipher.DECRYPT_MODE, key, box.copyOfRange(0, NONCE_BYTES), aad)
+            .doFinal(box, NONCE_BYTES, box.size - NONCE_BYTES)
 
-        private fun verify(key: ByteArray, aad: ByteArray, box: ByteArray, expected: ByteArray) {
+        private fun verify(
+            key: ByteArray,
+            aad: ByteArray,
+            box: ByteArray,
+            expected: ByteArray
+        ) {
             val check = open(key, aad, box)
             try {
                 check(MessageDigest.isEqual(expected, check))

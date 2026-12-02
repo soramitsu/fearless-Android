@@ -41,81 +41,97 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resumeWithException
 
+private const val NFC_OPERATION_TIMEOUT_MS = 60_000L
+
 /** Direct NFC reader for a physical, PRF-capable FIDO2 authenticator with user verification. */
 object WalletBackupNfc {
+    private const val TRANSCEIVE_TIMEOUT_MS = 10_000
+    private val scanning = AtomicBoolean(false)
+
     class KeyResult(val credentialId: ByteArray, val secret: ByteArray) : Closeable {
         override fun close() = secret.fill(0)
     }
 
     fun isAvailable(context: Context): Boolean = NfcAdapter.getDefaultAdapter(context)?.isEnabled == true
 
-    suspend fun enroll(activity: Activity, salt: ByteArray, excluding: List<ByteArray>, pin: CharArray? = null): KeyResult =
+    suspend fun enroll(
+        activity: Activity,
+        salt: ByteArray,
+        excluding: List<ByteArray>,
+        pin: CharArray? = null
+    ): KeyResult =
         scan(activity, pin) { client, localPin -> WalletBackupFido.enroll(client, salt, excluding, localPin) }
 
-    suspend fun unlock(activity: Activity, salt: ByteArray, credentials: List<ByteArray>, pin: CharArray? = null): KeyResult =
+    suspend fun unlock(
+        activity: Activity,
+        salt: ByteArray,
+        credentials: List<ByteArray>,
+        pin: CharArray? = null
+    ): KeyResult =
         scan(activity, pin) { client, localPin -> WalletBackupFido.unlock(client, salt, credentials, localPin) }
 
-    private val scanning = AtomicBoolean(false)
-
     @OptIn(ExperimentalCoroutinesApi::class)
-    private suspend fun scan(activity: Activity, pin: CharArray?, operation: (WebAuthnClient, CharArray?) -> KeyResult): KeyResult =
-        withContext(Dispatchers.Main.immediate) {
-            val adapter = requireNotNull(NfcAdapter.getDefaultAdapter(activity)) { "NFC is unavailable" }
-            check(adapter.isEnabled) { "Turn on NFC" }
-            val lifecycle = (activity as LifecycleOwner).lifecycle
-            check(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
-            check(scanning.compareAndSet(false, true)) { "An NFC scan is in progress" }
-            val connection = AtomicReference<IsoDep?>()
-            var observer: LifecycleEventObserver? = null
-            try {
-                withTimeout(60_000) {
-                    suspendCancellableCoroutine { pending ->
-                        val stopped = LifecycleEventObserver { _, event ->
-                            if (event == Lifecycle.Event.ON_PAUSE) pending.cancel(CancellationException("NFC scan closed"))
-                        }
-                        observer = stopped
-                        lifecycle.addObserver(stopped)
-                        val claimed = AtomicBoolean(false)
-                        adapter.enableReaderMode(activity, { tag ->
-                            if (!pending.isActive || !claimed.compareAndSet(false, true)) return@enableReaderMode
-                            try {
-                                val card = requireNotNull(IsoDep.get(tag)) { "Use an NFC FIDO2 security key" }
-                                connection.set(card)
-                                // A cancellation can close the session while discovery is being delivered.
-                                card.use {
-                                    if (!pending.isActive) return@enableReaderMode
-                                    card.connect()
-                                    card.timeout = 10_000
-                                    Ctap2Session(NfcConnection(card)).use { session ->
-                                        require("hmac-secret" in session.cachedInfo.extensions) { "Key does not support PRF" }
-                                        Ctap2Client(session).use { client ->
-                                            val localPin = pin?.copyOf()
-                                            try {
-                                                if (!pending.isActive) return@enableReaderMode
-                                                val result = operation(client, localPin)
-                                                pending.resume(result) { _, cancelled, _ -> cancelled.close() }
-                                            } finally {
-                                                localPin?.fill('\u0000')
-                                            }
+    private suspend fun scan(
+        activity: Activity,
+        pin: CharArray?,
+        operation: (WebAuthnClient, CharArray?) -> KeyResult
+    ): KeyResult = withContext(Dispatchers.Main.immediate) {
+        val adapter = requireNotNull(NfcAdapter.getDefaultAdapter(activity)) { "NFC is unavailable" }
+        check(adapter.isEnabled) { "Turn on NFC" }
+        val lifecycle = (activity as LifecycleOwner).lifecycle
+        check(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+        check(scanning.compareAndSet(false, true)) { "An NFC scan is in progress" }
+        val connection = AtomicReference<IsoDep?>()
+        var observer: LifecycleEventObserver? = null
+        try {
+            withTimeout(NFC_OPERATION_TIMEOUT_MS) {
+                suspendCancellableCoroutine { pending ->
+                    val stopped = LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_PAUSE) pending.cancel(CancellationException("NFC scan closed"))
+                    }
+                    observer = stopped
+                    lifecycle.addObserver(stopped)
+                    val claimed = AtomicBoolean(false)
+                    adapter.enableReaderMode(activity, { tag ->
+                        if (!pending.isActive || !claimed.compareAndSet(false, true)) return@enableReaderMode
+                        try {
+                            val card = requireNotNull(IsoDep.get(tag)) { "Use an NFC FIDO2 security key" }
+                            connection.set(card)
+                            // A cancellation can close the session while discovery is being delivered.
+                            card.use {
+                                if (!pending.isActive) return@enableReaderMode
+                                card.connect()
+                                card.timeout = TRANSCEIVE_TIMEOUT_MS
+                                Ctap2Session(NfcConnection(card)).use { session ->
+                                    require("hmac-secret" in session.cachedInfo.extensions) { "Key does not support PRF" }
+                                    Ctap2Client(session).use { client ->
+                                        val localPin = pin?.copyOf()
+                                        try {
+                                            if (!pending.isActive) return@enableReaderMode
+                                            val result = operation(client, localPin)
+                                            pending.resume(result) { _, cancelled, _ -> cancelled.close() }
+                                        } finally {
+                                            localPin?.fill('\u0000')
                                         }
                                     }
                                 }
-                            } catch (error: Exception) {
-                                if (pending.isActive) pending.resumeWithException(error)
                             }
-                        }, NfcAdapter.FLAG_READER_NFC_A or NfcAdapter.FLAG_READER_NFC_B or NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK, null)
-                    }
-                }
-            } finally {
-                observer?.let(lifecycle::removeObserver)
-                try {
-                    adapter.disableReaderMode(activity)
-                } finally {
-                    runCatching { connection.getAndSet(null)?.close() }
-                    scanning.set(false)
+                        } catch (error: Exception) {
+                            if (pending.isActive) pending.resumeWithException(error)
+                        }
+                    }, NfcAdapter.FLAG_READER_NFC_A or NfcAdapter.FLAG_READER_NFC_B or NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK, null)
                 }
             }
+        } finally {
+            observer?.let(lifecycle::removeObserver)
+            try {
+                adapter.disableReaderMode(activity)
+            } finally {
+                runCatching { connection.getAndSet(null)?.close() }
+                scanning.set(false)
+            }
         }
+    }
 
     private class NfcConnection(private val card: IsoDep) : SmartCardConnection {
         override fun getTransport() = Transport.NFC
@@ -130,12 +146,16 @@ internal object WalletBackupFido {
     // Local-only relying party distinct from website logins. A backup file cannot specify its own RP or origin.
     private const val RP = "android-backup.fearlesswallet.invalid"
     private const val NAME = "Fearless Wallet Backup"
+    private const val CHALLENGE_BYTES = 32
+    private const val PRF_BYTES = 32
+    private const val MAX_CREDENTIAL_ID_BYTES = 1023
+    private const val COSE_ES256 = -7
     private val random = SecureRandom()
     private val rpHash = MessageDigest.getInstance("SHA-256").digest(RP.toByteArray())
-    private fun challenge() = ByteArray(32).also(random::nextBytes)
+    private fun challenge() = ByteArray(CHALLENGE_BYTES).also(random::nextBytes)
     private fun encode(value: ByteArray) = Base64.getUrlEncoder().withoutPadding().encodeToString(value)
     private fun descriptors(ids: List<ByteArray>) = ids.map {
-        require(it.size in 1..1023)
+        require(it.size in 1..MAX_CREDENTIAL_ID_BYTES)
         PublicKeyCredentialDescriptor("public-key", it, listOf("nfc"))
     }
 
@@ -144,13 +164,18 @@ internal object WalletBackupFido {
         return ClientDataProvider.fromClientDataJson(json.toByteArray())
     }
 
-    fun enroll(client: WebAuthnClient, salt: ByteArray, excluding: List<ByteArray>, pin: CharArray?): WalletBackupNfc.KeyResult {
-        require(salt.size == 32 && excluding.size < WalletBackupFile.MAX_KEYS)
+    fun enroll(
+        client: WebAuthnClient,
+        salt: ByteArray,
+        excluding: List<ByteArray>,
+        pin: CharArray?
+    ): WalletBackupNfc.KeyResult {
+        require(salt.size == PRF_BYTES && excluding.size < WalletBackupFile.MAX_KEYS)
         val challenge = challenge()
         val options = PublicKeyCredentialCreationOptions(
             PublicKeyCredentialRpEntity(NAME, RP),
             PublicKeyCredentialUserEntity(NAME, challenge(), NAME),
-            challenge, listOf(PublicKeyCredentialParameters("public-key", -7)), 60_000L, descriptors(excluding),
+            challenge, listOf(PublicKeyCredentialParameters("public-key", COSE_ES256)), NFC_OPERATION_TIMEOUT_MS, descriptors(excluding),
             AuthenticatorSelectionCriteria("cross-platform", "discouraged", "required"), "none",
             Extensions.fromMap(mapOf("prf" to emptyMap<String, Any>()))
         )
@@ -158,17 +183,22 @@ internal object WalletBackupFido {
         val auth = (registration.response as AuthenticatorAttestationResponse).authenticatorData
         verifyAuthenticator(auth)
         val id = registration.rawId
-        require(id.size in 1..1023 && excluding.none { it.contentEquals(id) })
+        require(id.size in 1..MAX_CREDENTIAL_ID_BYTES && excluding.none { it.contentEquals(id) })
         require(prf(registration)["enabled"] == true) { "Key did not enable PRF" }
         // Older authenticators can only evaluate the PRF in a separate assertion after registration.
         return unlock(client, salt, listOf(id), pin)
     }
 
-    fun unlock(client: WebAuthnClient, salt: ByteArray, credentials: List<ByteArray>, pin: CharArray?): WalletBackupNfc.KeyResult {
-        require(salt.size == 32 && credentials.size in 1..WalletBackupFile.MAX_KEYS)
+    fun unlock(
+        client: WebAuthnClient,
+        salt: ByteArray,
+        credentials: List<ByteArray>,
+        pin: CharArray?
+    ): WalletBackupNfc.KeyResult {
+        require(salt.size == PRF_BYTES && credentials.size in 1..WalletBackupFile.MAX_KEYS)
         val challenge = challenge()
         val options = PublicKeyCredentialRequestOptions(
-            challenge, 60_000L, RP, descriptors(credentials), "required",
+            challenge, NFC_OPERATION_TIMEOUT_MS, RP, descriptors(credentials), "required",
             Extensions.fromMap(mapOf("prf" to mapOf("eval" to mapOf("first" to encode(salt)))))
         )
         val assertion = client.getAssertion(clientData("get", challenge), options, RP, pin, null)
@@ -178,7 +208,7 @@ internal object WalletBackupFido {
         verifyAuthenticator(AuthenticatorData.parseFrom(ByteBuffer.wrap(authBytes)))
         val results = prf(assertion)["results"] as? Map<*, *>
         val secret = results?.get("first") as? ByteArray
-        require(secret != null && secret.size == 32) { "Key did not produce a PRF result" }
+        require(secret != null && secret.size == PRF_BYTES) { "Key did not produce a PRF result" }
         return WalletBackupNfc.KeyResult(id, secret)
     }
 

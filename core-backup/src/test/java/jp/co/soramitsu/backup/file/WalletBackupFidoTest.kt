@@ -31,7 +31,11 @@ class WalletBackupFidoTest {
     private val pin = "123456".toCharArray()
     private val secret = ByteArray(32) { 4 }
 
-    private fun assertion(rawId: ByteArray = id, flags: Byte = 5, result: ByteArray = secret): PublicKeyCredential {
+    private fun assertion(
+        rawId: ByteArray = id,
+        flags: Byte = 5,
+        result: ByteArray = secret
+    ): PublicKeyCredential {
         val data = rpHash + byteArrayOf(flags, 0, 0, 0, 0)
         val response = AuthenticatorAssertionResponse(byteArrayOf(), data, byteArrayOf(1), null)
         val outputs = ClientExtensionResults().apply {
