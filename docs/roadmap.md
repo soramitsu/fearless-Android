@@ -1,7 +1,6 @@
 ## Android 4.3.10 (242)
 
-Qualify the signed bundle, rehearse the 241 to 242 upgrade, and launch it on an unfolded foldable and a 2000 px wide
-tablet. Read 242's Vitals after release. Read the stack traces of the clusters `docs/releases/4.3.10.md` lists as not
+The signed bundle and local 241-to-242 upgrade have passed. Check 242's Vitals after Play publication. Read the stack traces of the clusters `docs/releases/4.3.10.md` lists as not
 established before changing their code.
 
 ## Android 4.3.9 (241)

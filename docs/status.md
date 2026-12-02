@@ -6,6 +6,11 @@ of `coerceIn` above 0. Widths of 2000 px do the same. The bound can no longer ri
 wallet home's sky card) had the same fault and the same fix; no field crash names it. The tests fail on 4.3.9's code.
 Play's 28-day crash read and the state of each of its 32 clusters are in `docs/releases/4.3.10.md`.
 
+The signed 242 artifact and the local 241-to-242 wallet upgrade passed. The first full Debug run
+exposed asynchronous assertions in the staking router and transaction detail tests. The regression
+tests now verify the captured navigation argument and wait for the address rows to bind.
+See [the release record](releases/4.3.10.md) for the artifact digest and device results.
+
 ## Android 4.3.9 (241)
 
 The app manifest explicitly marks portrait hardware optional so Google Play can offer the wallet to devices with a fixed landscape display.

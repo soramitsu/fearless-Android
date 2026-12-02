@@ -141,12 +141,11 @@ class StakingBalanceViewModelCoverageTest {
     @Test
     fun bondMoreForACollatorOpensTheOneScreenFlow() {
         val payload = slot<SelectBondMorePayload>()
-        every { router.openBondMore(capture(payload)) } returns Unit
         val vm = viewModel(collator)
 
         vm.bondMoreClicked()
 
-        verify(timeout = 5_000) { router.openBondMore(any()) }
+        verify(timeout = 5_000) { router.openBondMore(capture(payload)) }
         assertEquals(collator, payload.captured.collatorAddress)
         assertTrue(payload.captured.oneScreenConfirmation)
         assertNull(payload.captured.overrideFinishAction)
@@ -157,12 +156,11 @@ class StakingBalanceViewModelCoverageTest {
     @Test
     fun unbondWithoutACollatorOpensTheRegularFlow() {
         val payload = slot<SelectUnbondPayload>()
-        every { router.openSelectUnbond(capture(payload)) } returns Unit
         val vm = viewModel()
 
         vm.unbondClicked()
 
-        verify(timeout = 5_000) { router.openSelectUnbond(any()) }
+        verify(timeout = 5_000) { router.openSelectUnbond(capture(payload)) }
         assertNull(payload.captured.collatorAddress)
         assertFalse(payload.captured.oneScreenConfirmation)
         waitUntil { vm.pendingAction.value == false }
@@ -171,12 +169,11 @@ class StakingBalanceViewModelCoverageTest {
     @Test
     fun redeemOpensTheRedeemScreen() {
         val payload = slot<RedeemPayload>()
-        every { router.openRedeem(capture(payload)) } returns Unit
         val vm = viewModel(collator)
 
         vm.redeemClicked()
 
-        verify(timeout = 5_000) { router.openRedeem(any()) }
+        verify(timeout = 5_000) { router.openRedeem(capture(payload)) }
         assertEquals(collator, payload.captured.collatorAddress)
         assertNull(payload.captured.overrideFinishAction)
     }
