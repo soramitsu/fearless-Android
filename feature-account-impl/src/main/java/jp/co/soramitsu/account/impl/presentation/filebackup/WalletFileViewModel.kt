@@ -49,7 +49,7 @@ class WalletFileViewModel @Inject internal constructor(
     private var file: WalletBackupFile? = null
     private var sourceUri: Uri? = null
     private var pendingPassword: CharArray? = null
-    private data class SavedFile(val uri: Uri, val fileHash: ByteArray, val walletHash: ByteArray)
+    private data class SavedFile(val uri: Uri, val fileHash: ByteArray, val walletHash: ByteArray?)
     private var savedFile: SavedFile? = null
     private var job: Job? = null
     var keyCount by mutableStateOf(0)
@@ -60,12 +60,22 @@ class WalletFileViewModel @Inject internal constructor(
         private set
     var fileChosen by mutableStateOf(false)
         private set
+    var mayConfirmRestoreCopy by mutableStateOf(false)
+        private set
+    var confirmedRestoreCopy by mutableStateOf(false)
+        private set
     var addingSpare by mutableStateOf(false)
         private set
     var editingFile by mutableStateOf(false)
         private set
     val hasNewKey get() = editingFile && keyCount > (file?.credentialIds?.size ?: 0)
     var done by mutableStateOf(false)
+        private set
+    var awaitingOffDeviceCopy by mutableStateOf(false)
+        private set
+    var minimumNewPinLength by mutableStateOf<Int?>(null)
+        private set
+    var unavailableChainIds by mutableStateOf(emptyList<String>())
         private set
     var retrySave by mutableStateOf(false)
         private set
@@ -86,17 +96,21 @@ class WalletFileViewModel @Inject internal constructor(
     }
 
     fun readFile(uri: Uri) = action(R.string.file_backup_read_error) {
+        minimumNewPinLength = null
         addingSpare = false
         editingFile = false
         draft?.close()
         draft = null
         file = null
         fileChosen = false
+        mayConfirmRestoreCopy = false
+        confirmedRestoreCopy = false
         val parsed = withContext(Dispatchers.IO) {
             WalletBackupFile.parse(WalletFileDocuments.read(checkNotNull(context.contentResolver.openInputStream(uri))))
         }
         file = parsed
         sourceUri = uri
+        mayConfirmRestoreCopy = WalletFileDocuments.canBeOffDevice(uri)
         keyCount = parsed.credentialIds.size
         hasPassphrase = parsed.hasPassphrase
         savedPassphraseAvailable = parsed.hasPassphrase && withContext(Dispatchers.IO) {
@@ -105,6 +119,10 @@ class WalletFileViewModel @Inject internal constructor(
         }
         fileChosen = true
         inputGeneration++
+    }
+
+    fun confirmRestoreLocation(confirmed: Boolean) {
+        if (!busy && fileChosen && !editingFile) confirmedRestoreCopy = mayConfirmRestoreCopy && confirmed
     }
 
     fun chooseSpareMode(value: Boolean) {
@@ -119,13 +137,23 @@ class WalletFileViewModel @Inject internal constructor(
         hasPassphrase = true
     }
 
-    fun scan(activity: Activity, pin: CharArray) = withInput(pin, R.string.file_backup_key_error) {
+    fun cancelPinSetup() {
+        if (!busy) {
+            minimumNewPinLength = null
+            inputGeneration++
+        }
+    }
+
+    fun scan(activity: Activity, pin: CharArray, setNewPin: Boolean = false) = withInput(pin,
+        if (setNewPin) R.string.file_backup_pin_setup_error else R.string.file_backup_key_error) {
+        if (setNewPin) check(minimumNewPinLength != null && (exporting || editingFile))
+        minimumNewPinLength = null
         scanning = true
         val keyPin = pin.takeIf { it.isNotEmpty() }
         if (exporting || editingFile) {
             if (exporting) check(!WalletSessionLock.isLocked())
             val current = checkNotNull(draft)
-            WalletBackupNfc.enroll(activity, current.salt, current.credentialIds, keyPin).use { result ->
+            WalletBackupNfc.enroll(activity, current.salt, current.credentialIds, keyPin, setNewPin).use { result ->
                 if (exporting) check(!WalletSessionLock.isLocked())
                 current.addKey(result.credentialId, result.secret)
                 keyCount = current.credentialIds.size
@@ -134,7 +162,7 @@ class WalletFileViewModel @Inject internal constructor(
             val selected = checkNotNull(file)
             WalletBackupNfc.unlock(activity, selected.salt, selected.credentialIds, keyPin).use { result ->
                 if (addingSpare) {
-                    startEditing(selected.draftWithKey(result.credentialId, result.secret))
+                    editVerified { selected.draftWithKey(result.credentialId, result.secret, ::validateForSpare) }
                 } else restore(selected.unlockKey(result.credentialId, result.secret))
             }
         }
@@ -156,37 +184,57 @@ class WalletFileViewModel @Inject internal constructor(
 
     private suspend fun unlockWithPassword(selected: WalletBackupFile, password: CharArray) {
         if (addingSpare) {
-            var opened: WalletBackupFile.Draft? = null
-            try {
-                withContext(Dispatchers.Default) { opened = selected.draftWithPassphrase(password) }
-                startEditing(checkNotNull(opened))
-                opened = null
-            } finally { opened?.close() }
+            editVerified { selected.draftWithPassphrase(password, ::validateForSpare) }
         } else restore(withPortablePlaintextOnIo { selected.unlockPassphrase(password) })
     }
 
-    private fun startEditing(opened: WalletBackupFile.Draft) {
-        draft = opened
-        editingFile = true
+    private class UnsupportedWallet : Exception()
+
+    private fun validateForSpare(bytes: ByteArray) {
+        try { store.validateForSpare(bytes) } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { throw UnsupportedWallet() }
+    }
+
+    private suspend fun editVerified(open: () -> WalletBackupFile.Draft) {
+        var opened: WalletBackupFile.Draft? = null
+        try {
+            withContext(Dispatchers.Default) { opened = open() }
+            draft = checkNotNull(opened)
+            opened = null
+            editingFile = true
+        } finally { opened?.close() }
     }
 
     private suspend fun restore(bytes: ByteArray) {
         try {
-            store.restore(bytes)
+            val result = store.restoreWithStatus(bytes, confirmedRestoreCopy)
+            unavailableChainIds = result.unavailableChainIds
             done = true
             file = null
             inputGeneration++
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) {
+            message = R.string.file_backup_install_error
         } finally { bytes.fill(0) }
     }
 
     fun save(uri: Uri) = action(R.string.file_backup_write_error) {
         val current = checkNotNull(draft)
+        if (awaitingOffDeviceCopy) {
+            val saved = checkNotNull(savedFile)
+            check(uri != saved.uri && (!editingFile || uri != sourceUri))
+            withContext(Dispatchers.IO) { writeVerified(uri, readSavedCopy(saved.uri, saved)) }
+            return@action
+        }
+        check(!retrySave)
         if (editingFile) {
             check(hasNewKey && uri != sourceUri)
-            withContext(Dispatchers.IO) { writeVerified(uri, current.sealOriginal()) }
-            current.close()
-            draft = null
-            done = true
+            savedFile = withContext(Dispatchers.IO) {
+                val sealed = current.sealOriginal()
+                writeVerified(uri, sealed)
+                SavedFile(uri, MessageDigest.getInstance("SHA-256").digest(sealed), null)
+            }
+            awaitingOffDeviceCopy = true
             return@action
         }
         val id = checkNotNull(walletId)
@@ -199,8 +247,7 @@ class WalletFileViewModel @Inject internal constructor(
                 writeVerified(uri, sealed)
                 SavedFile(uri, MessageDigest.getInstance("SHA-256").digest(sealed), hash)
             }
-            retrySave = true
-            finishSave(id, current)
+            awaitingOffDeviceCopy = true
         } finally { bytes.fill(0) }
     }
 
@@ -209,13 +256,38 @@ class WalletFileViewModel @Inject internal constructor(
             { context.contentResolver.openOutputStream(uri, "wt") }, { context.contentResolver.openInputStream(uri) })
     }
 
+    private fun readSavedCopy(uri: Uri, saved: SavedFile): ByteArray {
+        val bytes = WalletFileDocuments.read(checkNotNull(context.contentResolver.openInputStream(uri)))
+        check(MessageDigest.isEqual(saved.fileHash, MessageDigest.getInstance("SHA-256").digest(bytes)))
+        return bytes
+    }
+
+    fun confirmOffDeviceCopy(uri: Uri) = action(R.string.file_backup_copy_mismatch) {
+        check(awaitingOffDeviceCopy)
+        if (!WalletFileDocuments.canBeOffDevice(uri)) {
+            message = R.string.file_backup_copy_on_phone
+            return@action
+        }
+        val saved = checkNotNull(savedFile)
+        withContext(Dispatchers.IO) { readSavedCopy(uri, saved) }
+        savedFile = saved.copy(uri = uri)
+        awaitingOffDeviceCopy = false
+        if (editingFile) {
+            draft?.close()
+            draft = null
+            savedFile = null
+            done = true
+        } else {
+            retrySave = true
+            finishSave(checkNotNull(walletId), checkNotNull(draft))
+        }
+    }
+
     fun retry() = action(R.string.file_backup_write_error) {
+        check(retrySave)
         val saved = checkNotNull(savedFile)
         try {
-            withContext(Dispatchers.IO) {
-                val bytes = WalletFileDocuments.read(checkNotNull(context.contentResolver.openInputStream(saved.uri)))
-                check(MessageDigest.isEqual(saved.fileHash, MessageDigest.getInstance("SHA-256").digest(bytes)))
-            }
+            withContext(Dispatchers.IO) { readSavedCopy(saved.uri, saved) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
@@ -227,7 +299,7 @@ class WalletFileViewModel @Inject internal constructor(
     }
 
     private suspend fun finishSave(id: Long, current: WalletBackupFile.Draft) {
-        val hash = checkNotNull(savedFile).walletHash
+        val hash = checkNotNull(savedFile?.walletHash)
         var verifyingWallet = false
         try {
             pendingPassword?.let { password ->
@@ -276,6 +348,8 @@ class WalletFileViewModel @Inject internal constructor(
         message = null
         job = viewModelScope.launch {
             try { block() }
+            catch (setup: WalletBackupNfc.PinSetupRequired) { minimumNewPinLength = setup.minimumLength }
+            catch (_: UnsupportedWallet) { message = R.string.file_backup_unsupported_wallet }
             catch (_: TimeoutCancellationException) { message = error }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { message = error }
@@ -291,7 +365,11 @@ class WalletFileViewModel @Inject internal constructor(
         pendingPassword = null
         savedFile = null
         file = null
+        mayConfirmRestoreCopy = false
+        confirmedRestoreCopy = false
         sourceUri = null
+        awaitingOffDeviceCopy = false
+        minimumNewPinLength = null
         retrySave = false
         hasPassphrase = false
         fileChosen = false

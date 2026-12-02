@@ -264,7 +264,7 @@ class AccountRepositoryImpl(
                 ethereumPublicKey = ethereumKeypair.publicKey,
                 ethereumAddress = ethereumKeypair.publicKey.ethereumAddressFromPublicKey(),
                 tonPublicKey = localMetaAccount.tonPublicKey,
-                isBackedUp = true,
+                isBackedUp = false,
                 googleBackupAddress = localMetaAccount.googleBackupAddress,
                 initialized = localMetaAccount.initialized
             )
@@ -415,7 +415,7 @@ class AccountRepositoryImpl(
                 ethereumAddress = ethereumKeypair.publicKey.ethereumAddressFromPublicKey(),
                 ethereumPublicKey = ethereumKeypair.publicKey,
                 tonPublicKey = localMetaAccount.tonPublicKey,
-                isBackedUp = true,
+                isBackedUp = false,
                 googleBackupAddress = localMetaAccount.googleBackupAddress,
                 initialized = localMetaAccount.initialized
             )

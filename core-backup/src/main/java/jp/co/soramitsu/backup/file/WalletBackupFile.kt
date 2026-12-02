@@ -35,18 +35,27 @@ class WalletBackupFile private constructor(
 
     fun unlockPassphrase(passphrase: CharArray) = withPassphraseKey(passphrase, ::plaintext)
 
-    fun draftWithKey(credentialId: ByteArray, secret: ByteArray): Draft {
+    fun draftWithKey(
+        credentialId: ByteArray,
+        secret: ByteArray,
+        validatePayload: (ByteArray) -> Unit = {}
+    ): Draft {
         require(credentialId.isNotEmpty())
-        return withContentKey(credentialId, secret, ::authenticatedDraft)
+        return withContentKey(credentialId, secret) { authenticatedDraft(it, validatePayload) }
     }
 
-    fun draftWithPassphrase(passphrase: CharArray) = withPassphraseKey(passphrase, ::authenticatedDraft)
+    fun draftWithPassphrase(passphrase: CharArray, validatePayload: (ByteArray) -> Unit = {}): Draft =
+        withPassphraseKey(passphrase) { authenticatedDraft(it, validatePayload) }
 
     private fun plaintext(key: ByteArray) = open(key, header(fileSalt, recipients), ciphertext)
 
-    private fun authenticatedDraft(key: ByteArray): Draft {
-        // Authenticate every existing recipient and the payload before accepting any edits.
-        plaintext(key).fill(0)
+    private fun authenticatedDraft(key: ByteArray, validatePayload: (ByteArray) -> Unit): Draft {
+        val bytes = plaintext(key)
+        try {
+            validatePayload(bytes)
+        } finally {
+            bytes.fill(0)
+        }
         return Draft(this, key.copyOf())
     }
 

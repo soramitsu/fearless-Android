@@ -1,11 +1,14 @@
 package jp.co.soramitsu.coredb.dao
 
 import androidx.room.Dao
+import androidx.room.Embedded
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
+import jp.co.soramitsu.coredb.model.chain.ChainLocal
+import jp.co.soramitsu.coredb.model.chain.OfflineFileChain
 import jp.co.soramitsu.coredb.model.ChainAccountLocal
 import jp.co.soramitsu.coredb.model.chain.FavoriteChainLocal
 import jp.co.soramitsu.coredb.model.MetaAccountLocal
@@ -36,6 +39,21 @@ interface MetaAccountDao {
 
     @Query("SELECT id, ecosystem, isEthereumBased FROM chains WHERE id IN (:ids)")
     suspend fun fileChainNetworks(ids: List<String>): List<FileChainNetwork>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertOfflineFileParent(parent: ChainLocal)
+
+    @Query("SELECT id FROM chains WHERE id = :id AND parentId = :originalId AND name = :binding AND identityChain = :family AND ecosystem = '" + OfflineFileChain.ECOSYSTEM + "'")
+    suspend fun verifiedOfflineFileParent(id: String, originalId: String, family: String, binding: String): String?
+
+    @Query("SELECT a.*, CASE WHEN c.ecosystem = '" + OfflineFileChain.ECOSYSTEM + "' THEN c.parentId END AS originalId, " +
+        "CASE WHEN c.ecosystem = '" + OfflineFileChain.ECOSYSTEM + "' THEN c.identityChain END AS offlineFamily " +
+        "FROM chain_accounts a LEFT JOIN chains c ON c.id = a.chainId WHERE a.metaId = :metaId")
+    suspend fun fileChainAccounts(metaId: Long): List<FileChainAccountRow>
+
+    @Query("SELECT DISTINCT parentId FROM chains WHERE parentId IS NOT NULL AND ecosystem = '" + OfflineFileChain.ECOSYSTEM +
+        "' AND EXISTS (SELECT 1 FROM chain_accounts WHERE chainId = chains.id)")
+    suspend fun offlineFileNetworkIds(): List<String>
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertMetaAccount(metaAccount: MetaAccountLocal): Long
@@ -155,7 +173,8 @@ interface MetaAccountDao {
     )
     suspend fun getChainAccountIds(metaId: Long): List<ByteArray>
 
-    @Query("SELECT chainId FROM chain_accounts WHERE metaId = :metaId")
+    @Query("SELECT CASE WHEN c.ecosystem = '" + OfflineFileChain.ECOSYSTEM + "' THEN c.parentId ELSE a.chainId END " +
+        "FROM chain_accounts a LEFT JOIN chains c ON c.id = a.chainId WHERE a.metaId = :metaId")
     suspend fun getAccountChainIds(metaId: Long): List<String>
 
     @Query("SELECT * FROM meta_accounts")
@@ -317,3 +336,5 @@ interface MetaAccountDao {
 
 /** Catalog identity used to bind private chain signers during wallet file recovery. */
 data class FileChainNetwork(val id: String, val ecosystem: String, val isEthereumBased: Boolean)
+
+data class FileChainAccountRow(@Embedded val account: ChainAccountLocal, val originalId: String?, val offlineFamily: String?)

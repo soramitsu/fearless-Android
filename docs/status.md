@@ -1,6 +1,6 @@
 ## Encrypted Android wallet files
 
-Wallet creation and wallet settings offer an encrypted file backup. Each enrolled NFC YubiKey or the optional backup passphrase can independently recover the wallet. Android Keystore protects an optional local copy of the passphrase. The backup reminder clears after the file is read back, any requested passphrase save succeeds, and the wallet still matches the file.
+Wallet creation and wallet settings offer an encrypted file backup. Each enrolled NFC YubiKey or the optional backup passphrase can independently recover the wallet. Android Keystore protects an optional local copy of the passphrase. To clear the backup reminder, reopen a matching copy outside phone storage. Any requested passphrase save must succeed and the wallet must still match the file. Importing an additional Ethereum signer prompts a fresh backup. Spare enrollment accepts verified Android wallets and offers first-time FIDO2 PIN setup on a compatible key. Recovery retains signing keys for unavailable networks and includes them in future file backups.
 
 ## Android 4.3.10 (242) crash fix
 

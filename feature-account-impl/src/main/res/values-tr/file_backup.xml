@@ -39,4 +39,18 @@
     <string name="file_backup_unlock_key">NFC üzerinden YubiKey ile kilidi aç</string>
     <string name="file_backup_unlock_password">Parolayla kilidi aç</string>
     <string name="file_backup_save_copy">Güncellenmiş kopyayı kaydet</string>
+    <string name="file_backup_copy_explanation">Dosya kaydedildi. Tamamlamak için telefonu kaybetseniz de erişebileceğiniz kopyayı bulut depolamadan veya çıkarılabilir bir USB sürücüden açın. Tek kopya telefondaysa önce başka bir kopya kaydedin.</string>
+    <string name="file_backup_open_off_device">Telefon dışındaki kopyamı doğrula</string>
+    <string name="file_backup_copy_mismatch">Dosya doğrulanamadı. Az önce kaydettiğiniz dosyanın birebir kopyasını açın.</string>
+    <string name="file_backup_copy_on_phone">Bu konum telefonda. Buluttaki veya çıkarılabilir sürücüdeki kopyayı seçin.</string>
+    <string name="file_backup_pin_setup">Bu YubiKey için FIDO2 PIN’i gerekiyor. %1$d ile 63 hane arasında bir PIN seçin ve unutmayın. Bu PIN, anahtarın tüm FIDO2 işlemlerinde kullanılır. PIN’i ayarlayıp anahtarı eklemek için anahtarı tekrar yaklaştırın.</string>
+    <string name="file_backup_new_pin">Yeni YubiKey PIN’i</string>
+    <string name="file_backup_confirm_pin">Yeni YubiKey PIN’ini doğrulayın</string>
+    <string name="file_backup_set_pin">PIN’i ayarla ve bu anahtarı ekle</string>
+    <string name="file_backup_pin_setup_error">Kurulum veya kayıt tamamlanamadı. PIN ayarlandıysa girin ve NFC YubiKey ekleme düğmesine tekrar dokunun.</string>
+    <string name="file_backup_unsupported_wallet">Dosyada desteklenen bir Android cüzdanı yok. Yedek anahtarı yedeğin oluşturulduğu platformda ekleyin.</string>
+    <string name="file_backup_install_error">Dosyanın kilidi açıldı ancak cüzdan geri yüklenemedi. Cüzdanın zaten mevcut olup olmadığını kontrol edip yeniden deneyin.</string>
+    <string name="file_backup_networks_pending">Kullanılamayan şu ağların anahtarları korundu. Ağlar tekrar kullanılabilir olduğunda hesaplar görünecek: %1$s</string>
+    <string name="file_backup_restore_location">Telefonumu kaybetsem de bu kopyaya erişebilirim.</string>
+    <string name="file_backup_save_another_copy">Başka bir kopya kaydet</string>
 </resources>

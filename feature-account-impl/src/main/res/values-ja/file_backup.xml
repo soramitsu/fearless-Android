@@ -39,4 +39,18 @@
     <string name="file_backup_unlock_key">NFC対応のYubiKeyでロックを解除</string>
     <string name="file_backup_unlock_password">パスフレーズでロックを解除</string>
     <string name="file_backup_save_copy">更新したコピーを保存</string>
+    <string name="file_backup_copy_explanation">ファイルを保存しました。この端末を紛失しても開けるコピーを、クラウドストレージや取り外し可能な USB ドライブから開いてください。端末内にしかない場合は、先に別の場所にコピーを保存してください。</string>
+    <string name="file_backup_open_off_device">端末外のコピーを確認</string>
+    <string name="file_backup_copy_mismatch">ファイルを確認できませんでした。保存したファイルと同じ内容のコピーを開いてください。</string>
+    <string name="file_backup_copy_on_phone">この場所は端末内です。クラウドまたは取り外し可能なドライブのコピーを選んでください。</string>
+    <string name="file_backup_pin_setup">この YubiKey には FIDO2 PIN が必要です。%1$d～63 桁の数字を決めて覚えておいてください。この PIN はこのキーのすべての FIDO2 操作に使用します。もう一度タッチして PIN を設定し、キーを追加してください。</string>
+    <string name="file_backup_new_pin">新しい YubiKey PIN</string>
+    <string name="file_backup_confirm_pin">新しい YubiKey PIN を確認</string>
+    <string name="file_backup_set_pin">PIN を設定してキーを追加</string>
+    <string name="file_backup_pin_setup_error">設定または登録を完了できませんでした。PIN を設定済みの場合は入力して、もう一度 NFC YubiKey を追加してください。</string>
+    <string name="file_backup_unsupported_wallet">このファイルには対応する Android ウォレットがありません。バックアップを作成したプラットフォームで予備のキーを追加してください。</string>
+    <string name="file_backup_install_error">ファイルのロックは解除されましたが、ウォレットを復元できませんでした。すでに存在するか確認して、もう一度お試しください。</string>
+    <string name="file_backup_networks_pending">現在利用できないネットワークのキーは保存されています。ネットワークの再開時にアカウントが表示されます：%1$s</string>
+    <string name="file_backup_restore_location">この端末を紛失しても、このコピーにアクセスできます。</string>
+    <string name="file_backup_save_another_copy">別の場所にコピーを保存</string>
 </resources>

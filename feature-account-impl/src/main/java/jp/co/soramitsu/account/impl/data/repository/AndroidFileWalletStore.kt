@@ -15,7 +15,10 @@ import jp.co.soramitsu.common.data.storage.envelope.WalletSecretEnvelopes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import jp.co.soramitsu.coredb.model.chain.OfflineFileChain
 import org.bouncycastle.util.encoders.Hex
+
+internal data class WalletFileRestoreResult(val walletId: Long, val unavailableChainIds: List<String>)
 
 internal class AndroidFileWalletStore @Inject constructor(
     private val accounts: AccountRepository,
@@ -37,11 +40,15 @@ internal class AndroidFileWalletStore @Inject constructor(
         }
     }
 
-    suspend fun restore(bytes: ByteArray): Long = withContext(Dispatchers.IO) {
+    fun validateForSpare(bytes: ByteArray) {
+        verifiedWallet(bytes)
+    }
+
+    private fun verifiedWallet(bytes: ByteArray) = WalletFileMaterial.decode(bytes).also(mutations::verifyFileMaterial)
+
+    suspend fun restoreWithStatus(bytes: ByteArray, hasOffDeviceCopy: Boolean = false): WalletFileRestoreResult = withContext(Dispatchers.IO) {
         requireRestoreAccess()
-        val wallet = WalletFileMaterial.decode(bytes)
-        mutations.verifyFileMaterial(wallet)
-        mutations.restoreFile(wallet, ::requireRestoreAccess)
+        mutations.restoreFile(verifiedWallet(bytes), hasOffDeviceCopy, ::requireRestoreAccess)
     }
 
     private suspend fun requireRestoreAccess() {
@@ -78,13 +85,22 @@ internal class AndroidFileWalletStore @Inject constructor(
             return preferences.getDecryptedString(key)?.let(WalletSecretEnvelopes::open)
         }
         val secrets = mutableMapOf<String, String>()
-        val rows = joined.chainAccounts.sortedBy { it.chainId }.map { row ->
+        val fileRows = dao.fileChainAccounts(id).sortedBy { it.originalId ?: it.account.chainId }
+        val rows = fileRows.map { stored ->
+            val row = stored.account
             val hexId = Hex.toHexString(row.accountId)
             val secret = readExact(WalletSecretScope.chainAccount(row.accountId), "$id:$hexId:ACCESS_SECRETS")
             if (secret != null) check(secrets.put(hexId, secret)?.let { it == secret } != false)
-            RestoredChainAccount(row.chainId, Hex.toHexString(row.publicKey), hexId, row.cryptoType.name, row.name, secret != null)
+            val original = RestoredChainAccount(stored.originalId ?: row.chainId, Hex.toHexString(row.publicKey), hexId, row.cryptoType.name, row.name, secret != null)
+            if (stored.originalId != null) {
+                val family = WalletFileMaterial.signingFamily(original)
+                check(stored.offlineFamily == family.name && row.chainId == OfflineFileChain.parentId(original.chainId, family, OfflineFileChain.signerBinding(id, hexId)))
+            }
+            original
         }
-        if (rows.isNotEmpty()) WalletFileMaterial.verifyNetworks(rows, dao.fileChainNetworks(rows.map { it.chainId }))
+        check(rows.map { it.chainId }.distinct().size == rows.size)
+        val activeRows = rows.filterIndexed { index, _ -> fileRows[index].originalId == null }
+        if (activeRows.isNotEmpty()) WalletFileMaterial.unavailableNetworks(activeRows, dao.fileChainNetworks(activeRows.map { it.chainId }))
         val material = WalletFileMaterial(account.name,
             account.substratePublicKey?.let(Hex::toHexString), account.substrateAccountId?.let(Hex::toHexString),
             account.substrateCryptoType?.name, readExact(WalletSecretScope.Substrate, "$id:SUBSTRATE_SECRETS"),

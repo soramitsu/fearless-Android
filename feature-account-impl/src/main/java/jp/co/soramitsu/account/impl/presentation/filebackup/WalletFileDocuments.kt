@@ -1,5 +1,6 @@
 package jp.co.soramitsu.account.impl.presentation.filebackup
 
+import android.net.Uri
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.OutputStream
@@ -7,6 +8,20 @@ import java.security.MessageDigest
 import jp.co.soramitsu.backup.file.WalletBackupFile
 
 internal object WalletFileDocuments {
+    // A cloud or removable provider can still be opened from this phone. The user
+    // confirms independent access when reopening the copy and we verify its exact bytes.
+    fun canBeOffDevice(uri: Uri): Boolean {
+        if (uri.scheme != "content") return false
+        // Android may qualify a provider with the numeric profile ID (e.g. 10@authority).
+        val provider = uri.authority?.substringAfterLast('@')?.lowercase()
+        return when (provider) {
+            null, "", "com.android.providers.downloads.documents", "com.android.providers.media.documents" -> false
+            "com.android.externalstorage.documents" ->
+                uri.lastPathSegment?.substringBefore(':')?.lowercase() !in setOf(null, "", "primary", "home")
+            else -> true
+        }
+    }
+
     fun read(input: InputStream): ByteArray = input.use {
         val result = ByteArrayOutputStream()
         val buffer = ByteArray(8192)

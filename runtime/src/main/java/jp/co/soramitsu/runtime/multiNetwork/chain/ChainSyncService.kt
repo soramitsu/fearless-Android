@@ -2,6 +2,7 @@ package jp.co.soramitsu.runtime.multiNetwork.chain
 
 import jp.co.soramitsu.common.resources.ContextManager
 import jp.co.soramitsu.runtime.BuildConfig
+import jp.co.soramitsu.coredb.model.chain.OfflineFileChain
 import jp.co.soramitsu.coredb.dao.AssetDao
 import jp.co.soramitsu.coredb.dao.ChainDao
 import jp.co.soramitsu.coredb.dao.MetaAccountDao
@@ -51,7 +52,7 @@ class ChainSyncService(
         val fetchedChains = try {
             val fetched = chainFetcher.getChains()
             require(fetched.map { it.chainId }.toSet().size == fetched.size) { "Remote catalog parent identity is ambiguous" }
-            val enabled = fetched.filter { !it.disabled }
+            val enabled = fetched.filter { !it.disabled && it.chainId?.startsWith(OfflineFileChain.PREFIX) != true && it.ecosystem != OfflineFileChain.ECOSYSTEM }
             val (supported, unsupported) = enabled.partition { operationalEcosystemOrNull(it.ecosystem) != null }
             // Retain unambiguous unsupported observations even if another supported entry cannot map.
             // The offline fallback then preserves cached rows but still quarantines these exact IDs.
@@ -65,6 +66,7 @@ class ChainSyncService(
         }
         val accountChainIds = metaAccountDao.getJoinedMetaAccountsInfo()
             .flatMap { account -> account.chainAccounts.map { it.chainId } }
+        val recoveryNetworkIds = if (accountChainIds.any { it.startsWith(OfflineFileChain.PREFIX) }) metaAccountDao.offlineFileNetworkIds() else emptyList()
         val operation = dao.endpointMutationLane.admitCatalogReplacement()
         var remoteChains: List<Chain> = emptyList()
         var nativeIds: Set<String> = emptySet()
@@ -72,7 +74,7 @@ class ChainSyncService(
         val assetsToAdd = dao.replaceCatalog(operation) { freshLocal ->
             // Both fallback data and removals come from this transaction's fresh snapshot.
             // Network fetch and account reads have already finished outside the writer lane.
-            val preservedIds = freshLocal.map { it.chain.id } + accountChainIds + fetchedChains.orEmpty().map(Chain::id) +
+            val preservedIds = freshLocal.map { it.chain.id } + accountChainIds + recoveryNetworkIds + fetchedChains.orEmpty().map(Chain::id) +
                 unsupportedEcosystems.keys + malformedIds
             val nativeChains = nativeWalletChains(preservedIds.toSet())
             nativeIds = nativeChains.map(Chain::id).toSet()

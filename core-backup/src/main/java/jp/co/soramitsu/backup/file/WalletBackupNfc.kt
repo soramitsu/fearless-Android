@@ -45,8 +45,11 @@ private const val NFC_OPERATION_TIMEOUT_MS = 60_000L
 
 /** Direct NFC reader for a physical, PRF-capable FIDO2 authenticator with user verification. */
 object WalletBackupNfc {
+    const val MAX_NEW_PIN_DIGITS = 63
     private const val TRANSCEIVE_TIMEOUT_MS = 10_000
     private val scanning = AtomicBoolean(false)
+
+    class PinSetupRequired(val minimumLength: Int) : Exception()
 
     class KeyResult(val credentialId: ByteArray, val secret: ByteArray) : Closeable {
         override fun close() = secret.fill(0)
@@ -58,9 +61,12 @@ object WalletBackupNfc {
         activity: Activity,
         salt: ByteArray,
         excluding: List<ByteArray>,
-        pin: CharArray? = null
-    ): KeyResult =
-        scan(activity, pin) { client, localPin -> WalletBackupFido.enroll(client, salt, excluding, localPin) }
+        pin: CharArray? = null,
+        setNewPin: Boolean = false
+    ): KeyResult = scan(activity, pin) { client, localPin, info ->
+        WalletBackupFido.prepareEnrollmentPin(info.options, info.minPinLength, localPin, setNewPin, client::setPin)
+        WalletBackupFido.enroll(client, salt, excluding, localPin)
+    }
 
     suspend fun unlock(
         activity: Activity,
@@ -68,13 +74,13 @@ object WalletBackupNfc {
         credentials: List<ByteArray>,
         pin: CharArray? = null
     ): KeyResult =
-        scan(activity, pin) { client, localPin -> WalletBackupFido.unlock(client, salt, credentials, localPin) }
+        scan(activity, pin) { client, localPin, _ -> WalletBackupFido.unlock(client, salt, credentials, localPin) }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private suspend fun scan(
         activity: Activity,
         pin: CharArray?,
-        operation: (WebAuthnClient, CharArray?) -> KeyResult
+        operation: (Ctap2Client, CharArray?, Ctap2Session.InfoData) -> KeyResult
     ): KeyResult = withContext(Dispatchers.Main.immediate) {
         val adapter = requireNotNull(NfcAdapter.getDefaultAdapter(activity)) { "NFC is unavailable" }
         check(adapter.isEnabled) { "Turn on NFC" }
@@ -108,7 +114,7 @@ object WalletBackupNfc {
                                         val localPin = pin?.copyOf()
                                         try {
                                             if (!pending.isActive) return@enableReaderMode
-                                            val result = operation(client, localPin)
+                                            val result = operation(client, localPin, session.cachedInfo)
                                             pending.resume(result) { _, cancelled, _ -> cancelled.close() }
                                         } finally {
                                             localPin?.fill('\u0000')
@@ -149,6 +155,7 @@ internal object WalletBackupFido {
     private const val CHALLENGE_BYTES = 32
     private const val PRF_BYTES = 32
     private const val MAX_CREDENTIAL_ID_BYTES = 1023
+    private const val MIN_NEW_PIN_DIGITS = 4
     private const val COSE_ES256 = -7
     private val random = SecureRandom()
     private val rpHash = MessageDigest.getInstance("SHA-256").digest(RP.toByteArray())
@@ -162,6 +169,24 @@ internal object WalletBackupFido {
     private fun clientData(type: String, challenge: ByteArray): ClientDataProvider {
         val json = """{"type":"webauthn.$type","challenge":"${encode(challenge)}","origin":"https://$RP","crossOrigin":false}"""
         return ClientDataProvider.fromClientDataJson(json.toByteArray())
+    }
+
+    fun prepareEnrollmentPin(
+        options: Map<String, *>,
+        minimumLength: Int,
+        pin: CharArray?,
+        setNewPin: Boolean,
+        setPin: (CharArray) -> Unit
+    ) {
+        val needsPin = options["clientPin"] == false && options["uv"] != true && options["bioEnroll"] != true
+        if (!needsPin) {
+            check(!setNewPin) { "This key does not need a new PIN" }
+            return
+        }
+        val minimum = maxOf(MIN_NEW_PIN_DIGITS, minimumLength)
+        if (!setNewPin) throw WalletBackupNfc.PinSetupRequired(minimum)
+        require(pin != null && pin.size in minimum..WalletBackupNfc.MAX_NEW_PIN_DIGITS && pin.all { it in '0'..'9' })
+        setPin(pin)
     }
 
     fun enroll(

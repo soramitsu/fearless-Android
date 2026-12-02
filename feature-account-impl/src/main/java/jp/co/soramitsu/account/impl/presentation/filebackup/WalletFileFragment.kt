@@ -26,6 +26,7 @@ class WalletFileFragment : BaseComposeFragment<WalletFileViewModel>() {
     private val secureScreen = SecureScreenGuard(this, warnAboutScreenReaders = true)
     private var nfcAvailable by mutableStateOf(false)
     private val choose = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(viewModel::readFile) }
+    private val confirmCopy = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(viewModel::confirmOffDeviceCopy) }
     private val create = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri -> uri?.let(viewModel::save) }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -60,7 +61,8 @@ class WalletFileFragment : BaseComposeFragment<WalletFileViewModel>() {
         WalletFileScreen(viewModel, scrollState, nfcAvailable,
             choose = { choose.launch(arrayOf("*/*")) },
             save = { create.launch("Fearless-wallet.fearlessbackup") },
-            scan = { viewModel.scan(requireActivity(), it) })
+            confirmCopy = { confirmCopy.launch(arrayOf("*/*")) },
+            scan = { pin, setup -> viewModel.scan(requireActivity(), pin, setup) })
     }
 
     companion object {

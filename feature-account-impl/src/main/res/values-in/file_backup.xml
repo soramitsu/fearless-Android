@@ -39,4 +39,18 @@
     <string name="file_backup_unlock_key">Buka kunci dengan YubiKey NFC</string>
     <string name="file_backup_unlock_password">Buka kunci dengan frasa sandi</string>
     <string name="file_backup_save_copy">Simpan salinan yang diperbarui</string>
+    <string name="file_backup_copy_explanation">File telah disimpan. Untuk menyelesaikan, buka salinan yang dapat diakses jika ponsel ini hilang, misalnya dari penyimpanan cloud atau drive USB lepas-pasang. Jika satu-satunya salinan ada di ponsel, simpan salinan lain terlebih dahulu.</string>
+    <string name="file_backup_open_off_device">Verifikasi salinan di luar ponsel</string>
+    <string name="file_backup_copy_mismatch">File tersebut tidak dapat diverifikasi. Buka salinan yang sama persis dengan file yang baru disimpan.</string>
+    <string name="file_backup_copy_on_phone">Lokasi ini ada di ponsel. Pilih salinan di cloud atau drive lepas-pasang.</string>
+    <string name="file_backup_pin_setup">YubiKey ini memerlukan PIN FIDO2. Pilih dan ingat PIN sepanjang %1$d hingga 63 digit. PIN ini berlaku untuk semua penggunaan FIDO2 pada kunci ini. Tempelkan kunci lagi untuk mengatur PIN dan menambahkannya.</string>
+    <string name="file_backup_new_pin">PIN YubiKey baru</string>
+    <string name="file_backup_confirm_pin">Konfirmasi PIN YubiKey baru</string>
+    <string name="file_backup_set_pin">Atur PIN dan tambahkan kunci ini</string>
+    <string name="file_backup_pin_setup_error">Penyiapan atau pendaftaran belum selesai. Jika PIN sudah diatur, masukkan PIN lalu ketuk kembali untuk menambahkan YubiKey NFC.</string>
+    <string name="file_backup_unsupported_wallet">File ini tidak berisi dompet Android yang didukung. Tambahkan kunci cadangan pada platform tempat cadangan dibuat.</string>
+    <string name="file_backup_install_error">File berhasil dibuka, tetapi dompet tidak dapat dipulihkan. Periksa apakah dompet sudah ada lalu coba lagi.</string>
+    <string name="file_backup_networks_pending">Kunci untuk jaringan yang tidak tersedia ini tetap tersimpan. Akun akan muncul saat jaringan kembali tersedia: %1$s</string>
+    <string name="file_backup_restore_location">Saya dapat mengakses salinan ini jika ponsel hilang.</string>
+    <string name="file_backup_save_another_copy">Simpan salinan lain</string>
 </resources>

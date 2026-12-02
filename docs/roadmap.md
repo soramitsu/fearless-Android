@@ -1,6 +1,6 @@
 ## Encrypted wallet backup qualification
 
-Exercise NFC enrollment, duplicate-key rejection, cancellation, adding a spare to a saved file, and fresh-device recovery with two physical PRF-capable YubiKeys before release. Verify that each key can independently restore the Android wallet after the original phone is unavailable.
+On a test phone, enroll one new and one previously configured NFC YubiKey, cancel a scan, and try a duplicate key. Save an off-device copy, add a spare to a saved Android file, then restore the same signing addresses independently with each key on a replacement Android phone. Use a disposable wallet and test keys for PIN setup.
 
 ## Android 4.3.10 (242)
 

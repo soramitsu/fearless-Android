@@ -19,6 +19,7 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import jp.co.soramitsu.account.api.domain.interfaces.AccountInteractor
 import jp.co.soramitsu.account.impl.data.repository.AndroidFileWalletStore
+import jp.co.soramitsu.account.impl.data.repository.WalletFileRestoreResult
 import jp.co.soramitsu.account.impl.presentation.AccountRouter
 import jp.co.soramitsu.backup.file.WalletBackupFile
 import jp.co.soramitsu.backup.file.WalletBackupNfc
@@ -49,6 +50,7 @@ class WalletFileViewModelTest {
     private val context = mockk<Context>()
     private val resolver = mockk<ContentResolver>()
     private val uri = mockk<Uri>()
+    private val remote = mockk<Uri>()
     private val destination = ByteArrayOutputStream()
     private val payload = "sample wallet payload".encodeToByteArray()
     private val password = "test-only passphrase".toCharArray()
@@ -60,6 +62,11 @@ class WalletFileViewModelTest {
         every { context.contentResolver } returns resolver
         every { resolver.openOutputStream(uri, "wt") } returns destination
         every { resolver.openInputStream(uri) } answers { destination.toByteArray().inputStream() }
+        every { uri.scheme } returns "content"
+        every { uri.authority } returns "com.android.providers.downloads.documents"
+        every { remote.scheme } returns "content"
+        every { remote.authority } returns "cloud.documents"
+        every { resolver.openInputStream(remote) } answers { destination.toByteArray().inputStream() }
         coEvery { store.capture(7L) } answers { payload.copyOf() }
         coEvery { interactor.getPinHealth() } returns PinHealth.ABSENT
     }
@@ -79,6 +86,16 @@ class WalletFileViewModelTest {
         waitForAction()
         assertTrue(typed.all { it == 0.toChar() })
         model.save(uri)
+        waitForAction()
+        assertTrue(model.awaitingOffDeviceCopy)
+        assertFalse(model.retrySave)
+        coVerify(exactly = 0) { store.markVerified(any(), any()) }
+        verify(exactly = 0) { store.savePassphrase(any(), any()) }
+        model.confirmOffDeviceCopy(uri)
+        waitForAction()
+        assertEquals(R.string.file_backup_copy_on_phone, model.message)
+        assertTrue(model.awaitingOffDeviceCopy)
+        model.confirmOffDeviceCopy(remote)
         waitForAction()
         assertEquals(R.string.file_backup_keystore_error, model.message)
         assertFalse(model.done)
@@ -103,6 +120,8 @@ class WalletFileViewModelTest {
         model.addPassphrase(password.copyOf(), remember = true)
         waitForAction()
         model.save(uri)
+        waitForAction()
+        model.confirmOffDeviceCopy(remote)
         waitForAction()
         assertTrue(model.retrySave)
         destination.reset()
@@ -136,7 +155,7 @@ class WalletFileViewModelTest {
         val activity = mockk<Activity>()
         mockkObject(WalletBackupNfc)
         try {
-            coEvery { WalletBackupNfc.enroll(activity, any(), any(), any()) } answers {
+            coEvery { WalletBackupNfc.enroll(activity, any(), any(), any(), false) } answers {
                 WalletBackupNfc.KeyResult(id, secret.copyOf())
             }
             model.scan(activity, charArrayOf())
@@ -152,8 +171,11 @@ class WalletFileViewModelTest {
         every { resolver.openInputStream(copy) } answers { destination.toByteArray().inputStream() }
         model.save(copy)
         waitForAction()
+        assertTrue(model.awaitingOffDeviceCopy)
+        model.confirmOffDeviceCopy(remote)
+        waitForAction()
         assertTrue(model.done)
-        coVerify(exactly = 0) { store.restore(any()) }
+        coVerify(exactly = 0) { store.restoreWithStatus(any(), any()) }
         val updated = WalletBackupFile.parse(destination.toByteArray())
         assertArrayEquals(payload, updated.unlockKey(id, secret))
         assertArrayEquals(payload, updated.unlockPassphrase(password))
@@ -165,17 +187,101 @@ class WalletFileViewModelTest {
         WalletBackupFile.create().use { it.addPassphrase(password); destination.write(it.seal(payload)) }
         every { store.hasSavedPassphrase(any()) } returns true
         every { store.readPassphrase(any()) } answers { password.copyOf() }
-        coEvery { store.restore(any()) } returns 7L
+        coEvery { store.restoreWithStatus(any(), any()) } returns WalletFileRestoreResult(7L, listOf("missing-network"))
         model = WalletFileViewModel(SavedStateHandle(), store, interactor, router, context)
         model.readFile(uri)
         waitForAction()
         assertTrue(model.savedPassphraseAvailable)
+        model.confirmRestoreLocation(true)
+        assertFalse(model.confirmedRestoreCopy)
         model.unlockSaved()
         waitForAction()
         assertTrue(model.done)
-        coVerify(exactly = 1) { store.restore(any()) }
+        assertEquals(listOf("missing-network"), model.unavailableChainIds)
+        coVerify(exactly = 1) { store.restoreWithStatus(any(), false) }
         model.finish()
         verify { router.openCreatePincode() }
+    }
+
+    @Test fun restoringFromCloudOnlyMarksAnExplicitlyConfirmedCopy() = runBlocking {
+        WalletBackupFile.create().use { it.addPassphrase(password); destination.write(it.seal(payload)) }
+        coEvery { store.restoreWithStatus(any(), true) } returns WalletFileRestoreResult(7L, emptyList())
+        model = WalletFileViewModel(SavedStateHandle(), store, interactor, router, context)
+        model.readFile(remote)
+        waitForAction()
+        assertTrue(model.mayConfirmRestoreCopy)
+        assertFalse(model.confirmedRestoreCopy)
+        model.confirmRestoreLocation(true)
+        model.unlock(password.copyOf())
+        waitForAction()
+        assertTrue(model.done)
+        coVerify(exactly = 1) { store.restoreWithStatus(any(), true) }
+    }
+
+    @Test fun wrongExternalFileCannotFinishAndAnExactExternalCopyCan() = runBlocking {
+        model = WalletFileViewModel(SavedStateHandle(mapOf(WalletFileFragment.WALLET_ID to 7L)),
+            store, interactor, router, context)
+        model.addPassphrase(password.copyOf(), remember = false)
+        waitForAction()
+        model.save(uri)
+        waitForAction()
+        val usbBytes = ByteArrayOutputStream()
+        every { resolver.openOutputStream(remote, "wt") } returns usbBytes
+        every { resolver.openInputStream(remote) } answers { usbBytes.toByteArray().inputStream() }
+        model.confirmOffDeviceCopy(remote)
+        waitForAction()
+        assertTrue(model.awaitingOffDeviceCopy)
+        assertEquals(R.string.file_backup_copy_mismatch, model.message)
+        model.save(remote)
+        waitForAction()
+        assertArrayEquals(destination.toByteArray(), usbBytes.toByteArray())
+        coVerify(exactly = 0) { store.markVerified(any(), any()) }
+        model.confirmOffDeviceCopy(remote)
+        waitForAction()
+        assertTrue(model.done)
+        coVerify(exactly = 1) { store.markVerified(7L, any()) }
+    }
+
+    @Test fun authenticatedForeignWalletCannotEnterSpareEnrollment() = runBlocking {
+        WalletBackupFile.create().use { it.addPassphrase(password); destination.write(it.seal(payload)) }
+        every { store.validateForSpare(any()) } throws IOException("unsupported format")
+        model = WalletFileViewModel(SavedStateHandle(), store, interactor, router, context)
+        model.readFile(uri)
+        waitForAction()
+        model.chooseSpareMode(true)
+        model.unlock(password.copyOf())
+        waitForAction()
+        assertFalse(model.editingFile)
+        assertFalse(model.hasNewKey)
+        assertEquals(R.string.file_backup_unsupported_wallet, model.message)
+        verify(exactly = 0) { resolver.openOutputStream(any(), any()) }
+    }
+
+    @Test fun setupOnlyWritesPinAfterExplicitEnrollmentAndCanBeCancelled() = runBlocking {
+        model = WalletFileViewModel(SavedStateHandle(mapOf(WalletFileFragment.WALLET_ID to 7L)),
+            store, interactor, router, context)
+        val activity = mockk<Activity>()
+        mockkObject(WalletBackupNfc)
+        try {
+            coEvery { WalletBackupNfc.enroll(activity, any(), any(), any(), false) } throws WalletBackupNfc.PinSetupRequired(6)
+            coEvery { WalletBackupNfc.enroll(activity, any(), any(), any(), true) } answers {
+                WalletBackupNfc.KeyResult(byteArrayOf(3), ByteArray(32) { 7 })
+            }
+            model.scan(activity, charArrayOf())
+            waitForAction()
+            assertEquals(6, model.minimumNewPinLength)
+            model.cancelPinSetup()
+            assertEquals(null, model.minimumNewPinLength)
+            model.scan(activity, charArrayOf())
+            waitForAction()
+            val newPin = "654321".toCharArray()
+            model.scan(activity, newPin, setNewPin = true)
+            waitForAction()
+            assertTrue(newPin.all { it == 0.toChar() })
+            assertEquals(1, model.keyCount)
+            assertEquals(null, model.minimumNewPinLength)
+            coVerify(exactly = 1) { WalletBackupNfc.enroll(activity, any(), any(), any(), true) }
+        } finally { unmockkObject(WalletBackupNfc) }
     }
 
     private suspend fun waitForAction() = withTimeout(15_000L) {

@@ -223,12 +223,12 @@ class UniversalWalletMnemonicRestoreDeviceTest {
                         val target = AndroidFileWalletStore(repository, targetDao, receiverPreferences, installer)
                         val recovered = file.unlockPassphrase(password)
                         try {
-                            val newId = target.restore(recovered)
+                            val newId = target.restoreWithStatus(recovered, hasOffDeviceCopy = true).walletId
                             val copy = readWallet(targetDao, newId)
                             assertEquals(addresses, assertAddresses(copy, vector.getAsJsonObject("expected")))
                             assertTrue(copy.isBackedUp)
                             assertFalse(receiverPreferences.hasKey(WalletSecretMutationJournalStore.JOURNAL_KEY))
-                            assertTrue(runCatching { target.restore(recovered) }.isFailure)
+                            assertTrue(runCatching { target.restoreWithStatus(recovered) }.isFailure)
                             assertEquals(1, targetDao.getMetaAccounts().size)
                         } finally { recovered.fill(0) }
                     } finally { receiver.close() }

@@ -39,4 +39,18 @@
     <string name="file_backup_unlock_key">Mở khóa bằng YubiKey qua NFC</string>
     <string name="file_backup_unlock_password">Mở khóa bằng cụm mật khẩu</string>
     <string name="file_backup_save_copy">Lưu bản sao đã cập nhật</string>
+    <string name="file_backup_copy_explanation">Đã lưu tệp. Để hoàn tất, hãy mở bản sao mà bạn vẫn truy cập được nếu mất điện thoại, chẳng hạn từ bộ nhớ đám mây hoặc ổ USB tháo rời. Nếu bản sao duy nhất nằm trên điện thoại, trước tiên hãy lưu thêm một bản.</string>
+    <string name="file_backup_open_off_device">Xác minh bản sao ngoài điện thoại</string>
+    <string name="file_backup_copy_mismatch">Không thể xác minh tệp này. Hãy mở bản sao giống hệt tệp vừa lưu.</string>
+    <string name="file_backup_copy_on_phone">Vị trí này nằm trên điện thoại. Hãy chọn bản sao trên đám mây hoặc ổ đĩa tháo rời.</string>
+    <string name="file_backup_pin_setup">YubiKey này cần mã PIN FIDO2. Hãy chọn và ghi nhớ mã PIN từ %1$d đến 63 chữ số. Mã này áp dụng cho mọi thao tác FIDO2 của khóa. Chạm khóa lần nữa để đặt mã PIN và thêm khóa.</string>
+    <string name="file_backup_new_pin">Mã PIN YubiKey mới</string>
+    <string name="file_backup_confirm_pin">Xác nhận mã PIN YubiKey mới</string>
+    <string name="file_backup_set_pin">Đặt mã PIN và thêm khóa này</string>
+    <string name="file_backup_pin_setup_error">Chưa hoàn tất thiết lập hoặc đăng ký. Nếu đã đặt mã PIN, hãy nhập mã rồi nhấn thêm YubiKey NFC lần nữa.</string>
+    <string name="file_backup_unsupported_wallet">Tệp này không chứa ví Android được hỗ trợ. Hãy thêm khóa dự phòng trên nền tảng đã tạo bản sao lưu.</string>
+    <string name="file_backup_install_error">Đã mở khóa tệp nhưng chưa thể khôi phục ví. Hãy kiểm tra xem ví đã tồn tại chưa rồi thử lại.</string>
+    <string name="file_backup_networks_pending">Khóa của những mạng sau đã được giữ lại. Tài khoản sẽ xuất hiện khi mạng hoạt động trở lại: %1$s</string>
+    <string name="file_backup_restore_location">Tôi vẫn có thể truy cập bản sao này nếu mất điện thoại.</string>
+    <string name="file_backup_save_another_copy">Lưu thêm một bản sao</string>
 </resources>

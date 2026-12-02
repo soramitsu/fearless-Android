@@ -39,4 +39,18 @@
     <string name="file_backup_unlock_key">Разблокировать с помощью YubiKey по NFC</string>
     <string name="file_backup_unlock_password">Разблокировать по парольной фразе</string>
     <string name="file_backup_save_copy">Сохранить обновлённую копию</string>
+    <string name="file_backup_copy_explanation">Файл сохранён. Для завершения откройте копию, доступную при потере телефона, например в облаке или на съёмном USB-накопителе. Если файл есть только на телефоне, сначала сохраните ещё одну копию.</string>
+    <string name="file_backup_open_off_device">Проверить копию вне телефона</string>
+    <string name="file_backup_copy_mismatch">Не удалось проверить файл. Откройте точную копию только что сохранённого файла.</string>
+    <string name="file_backup_copy_on_phone">Это хранилище телефона. Выберите копию в облаке или на съёмном накопителе.</string>
+    <string name="file_backup_pin_setup">Для этого YubiKey нужен PIN FIDO2. Задайте и запомните PIN длиной от %1$d до 63 цифр. Он будет использоваться для всех операций FIDO2 с этим ключом. Приложите ключ ещё раз, чтобы задать PIN и добавить ключ.</string>
+    <string name="file_backup_new_pin">Новый PIN YubiKey</string>
+    <string name="file_backup_confirm_pin">Подтвердите новый PIN YubiKey</string>
+    <string name="file_backup_set_pin">Задать PIN и добавить ключ</string>
+    <string name="file_backup_pin_setup_error">Настройка или регистрация не завершена. Если PIN уже задан, введите его и снова нажмите кнопку добавления NFC YubiKey.</string>
+    <string name="file_backup_unsupported_wallet">В файле нет поддерживаемого кошелька Android. Добавьте запасной ключ на платформе, где создана копия.</string>
+    <string name="file_backup_install_error">Файл разблокирован, но восстановить кошелёк не удалось. Проверьте, существует ли кошелёк, и повторите попытку.</string>
+    <string name="file_backup_networks_pending">Ключи для недоступных сетей сохранены. Когда сети станут доступны, появятся их аккаунты: %1$s</string>
+    <string name="file_backup_restore_location">У меня останется доступ к этой копии при потере телефона.</string>
+    <string name="file_backup_save_another_copy">Сохранить ещё одну копию</string>
 </resources>

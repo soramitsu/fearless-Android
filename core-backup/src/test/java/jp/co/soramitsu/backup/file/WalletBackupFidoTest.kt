@@ -55,6 +55,35 @@ class WalletBackupFidoTest {
         return PublicKeyCredential(id, response, outputs)
     }
 
+    @Test fun pinSetupRequiresAnUnconfiguredKeyExplicitConsentAndValidConfirmedInput() {
+        val fresh = mapOf("clientPin" to false)
+        val configured = mapOf("clientPin" to true)
+        val biometric = fresh + ("uv" to true)
+        var writes = 0
+        val setPin: (CharArray) -> Unit = {
+            assertArrayEquals(pin, it)
+            writes++
+        }
+        val required = assertThrows(WalletBackupNfc.PinSetupRequired::class.java) {
+            WalletBackupFido.prepareEnrollmentPin(fresh, 6, pin, false, setPin)
+        }
+        assertEquals(6, required.minimumLength)
+        for (options in listOf(configured, biometric, emptyMap())) {
+            WalletBackupFido.prepareEnrollmentPin(options, 4, pin, false, setPin)
+            assertThrows(IllegalStateException::class.java) {
+                WalletBackupFido.prepareEnrollmentPin(options, 4, pin, true, setPin)
+            }
+        }
+        for (invalid in listOf(null, charArrayOf('1'), "12x456".toCharArray(), CharArray(64) { '1' })) {
+            assertThrows(IllegalArgumentException::class.java) {
+                WalletBackupFido.prepareEnrollmentPin(fresh, 6, invalid, true, setPin)
+            }
+        }
+        assertEquals(0, writes)
+        WalletBackupFido.prepareEnrollmentPin(fresh, 6, pin, true, setPin)
+        assertEquals(1, writes)
+    }
+
     @Test fun enrollmentExcludesPriorKeyAndVerifiesResultWithNewChallenge() {
         val client = mock<WebAuthnClient>()
         val registered = registration(true)

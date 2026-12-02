@@ -13,9 +13,10 @@ import jp.co.soramitsu.common.data.secrets.v3.TonSecrets
 import jp.co.soramitsu.common.data.storage.encrypt.RestoredChainAccount
 import jp.co.soramitsu.common.data.storage.encrypt.WalletSecretMutationJournalStore.Journal
 import jp.co.soramitsu.common.utils.UniversalWalletPassphrase
-import jp.co.soramitsu.core.models.Ecosystem
 import jp.co.soramitsu.coredb.dao.FileChainNetwork
 import jp.co.soramitsu.core.models.CryptoType
+import jp.co.soramitsu.coredb.model.chain.OfflineFileChain
+import jp.co.soramitsu.core.models.Ecosystem
 import jp.co.soramitsu.coredb.model.MetaAccountLocal
 import jp.co.soramitsu.fearless_utils.encrypt.mnemonic.MnemonicCreator
 import org.bouncycastle.util.encoders.Hex
@@ -28,7 +29,7 @@ internal class WalletFileMaterial(
     val tonPublic: String?, val ton: String?,
     val chains: List<RestoredChainAccount>, val chainSecrets: Map<String, String>
 ) {
-    fun prototype() = MetaAccountLocal(
+    fun prototype(hasOffDeviceCopy: Boolean = false) = MetaAccountLocal(
         substratePublicKey = substratePublic?.let(Hex::decode),
         substrateCryptoType = substrateType?.let(CryptoType::valueOf),
         substrateAccountId = substrateAccount?.let(Hex::decode),
@@ -36,7 +37,7 @@ internal class WalletFileMaterial(
         ethereumAddress = ethereumAddress?.let(Hex::decode),
         tonPublicKey = tonPublic?.let(Hex::decode),
         name = name, isSelected = true, position = 0,
-        isBackedUp = true, googleBackupAddress = null, initialized = false
+        isBackedUp = hasOffDeviceCopy, googleBackupAddress = null, initialized = false
     )
 
     fun encode(): ByteArray {
@@ -82,17 +83,24 @@ internal class WalletFileMaterial(
             }
         }
 
-        fun verifyNetworks(rows: List<RestoredChainAccount>, networks: List<FileChainNetwork>) {
+        fun signingFamily(row: RestoredChainAccount): OfflineFileChain.SigningFamily {
+            require(!row.chainId.startsWith(OfflineFileChain.PREFIX))
+            return when {
+                !row.hasSecret || row.accountId.length == 64 -> OfflineFileChain.SigningFamily.Substrate
+                row.accountId.length == 40 && row.cryptoType == CryptoType.ECDSA.name -> OfflineFileChain.SigningFamily.Ethereum
+                else -> error("Unsupported chain-account signing scheme")
+            }
+        }
+
+        fun unavailableNetworks(rows: List<RestoredChainAccount>, networks: List<FileChainNetwork>, rejectMismatch: Boolean = true): List<String> {
             val catalog = networks.associateBy { it.id }
-            for (row in rows) {
-                val network = requireNotNull(catalog[row.chainId]) { "The wallet network is unavailable" }
-                if (!row.hasSecret) continue // The universal slot checks its chain ID and address independently.
-                when {
-                    network.isEthereumBased || network.ecosystem in setOf(Ecosystem.Ethereum.name, Ecosystem.EthereumBased.name) ->
-                        require(row.accountId.length == 40 && row.cryptoType == CryptoType.ECDSA.name)
-                    network.ecosystem == Ecosystem.Substrate.name -> require(row.accountId.length == 64)
-                    else -> error("Unsupported chain-account signing scheme")
-                }
+            return rows.mapNotNull { row ->
+                val family = signingFamily(row)
+                val network = catalog[row.chainId] ?: return@mapNotNull row.chainId
+                if (Ecosystem.entries.none { it.name.equals(network.ecosystem, ignoreCase = true) }) return@mapNotNull row.chainId
+                if (OfflineFileChain.accepts(family, network.ecosystem, network.isEthereumBased)) return@mapNotNull null
+                require(!rejectMismatch) { "The chain-account identity is incompatible with its network" }
+                row.chainId
             }
         }
 
@@ -111,6 +119,7 @@ internal class WalletFileMaterial(
                     ?: secrets["$id:TON_SECRETS"]?.let { TonSecrets.read(it)[TonSecrets.Seed]?.decodeToString()?.trim() }
             }
             journal.restoredChains.forEach { row ->
+                signingFamily(row)
                 val public = Hex.decode(row.publicKey)
                 val account = Hex.decode(row.accountId)
                 val type = CryptoType.valueOf(row.cryptoType)

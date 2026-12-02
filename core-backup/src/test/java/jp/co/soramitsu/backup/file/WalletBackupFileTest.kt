@@ -84,6 +84,26 @@ class WalletBackupFileTest {
         assertThrows(Exception::class.java) { tampered.draftWithKey(one, secret) }
     }
 
+    @Test fun spareValidationSeesAuthenticatedPlaintextAndErasesItEvenWhenItRejectsTheFile() {
+        val phrase = "Public test passphrase".toCharArray()
+        val file = WalletBackupFile.create().use {
+            it.addKey(one, secret)
+            it.addPassphrase(phrase)
+            WalletBackupFile.parse(it.seal(payload))
+        }
+        val inspected = mutableListOf<ByteArray>()
+        val reject: (ByteArray) -> Unit = {
+            assertArrayEquals(payload, it)
+            inspected.add(it)
+            throw IllegalArgumentException("Unsupported wallet")
+        }
+        assertThrows(IllegalArgumentException::class.java) { file.draftWithKey(one, secret, reject) }
+        assertThrows(IllegalArgumentException::class.java) { file.draftWithPassphrase(phrase, reject) }
+        assertEquals(2, inspected.size)
+        inspected.forEach { assertArrayEquals(ByteArray(payload.size), it) }
+        assertArrayEquals(payload, file.unlockPassphrase(phrase))
+    }
+
     @Test fun authenticatesAllRecipientsEvenWhenUsingSurvivingKey() {
         val file = WalletBackupFile.create().use {
             it.addKey(one, secret)

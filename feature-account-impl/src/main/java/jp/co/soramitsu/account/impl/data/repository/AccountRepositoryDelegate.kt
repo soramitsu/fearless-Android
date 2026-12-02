@@ -72,7 +72,7 @@ class SubstrateOrEvmAccountRepository(
             name = localMetaAccount.name,
             isSelected = localMetaAccount.isSelected,
             position = localMetaAccount.position,
-            isBackedUp = payload.isBackedUp,
+            isBackedUp = false,
             googleBackupAddress = localMetaAccount.googleBackupAddress,
             initialized = localMetaAccount.initialized,
         )

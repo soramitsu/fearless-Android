@@ -27,15 +27,18 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import jp.co.soramitsu.backup.file.WalletBackupFile
+import jp.co.soramitsu.backup.file.WalletBackupNfc
 import jp.co.soramitsu.feature_account_impl.R
 
 @Composable
 internal fun WalletFileScreen(
-    vm: WalletFileViewModel, scroll: ScrollState, nfc: Boolean, choose: () -> Unit, save: () -> Unit, scan: (CharArray) -> Unit
+    vm: WalletFileViewModel, scroll: ScrollState, nfc: Boolean, choose: () -> Unit, save: () -> Unit,
+    confirmCopy: () -> Unit, scan: (CharArray, Boolean) -> Unit
 ) {
     var password by remember(vm.inputGeneration) { mutableStateOf("") }
     var confirmation by remember(vm.inputGeneration) { mutableStateOf("") }
     var pin by remember(vm.inputGeneration) { mutableStateOf("") }
+    var confirmedPin by remember(vm.inputGeneration) { mutableStateOf("") }
     var rememberPassword by remember { mutableStateOf(false) }
     var addingPassword by remember(vm.inputGeneration) { mutableStateOf(false) }
     val enabled = !vm.busy
@@ -44,6 +47,13 @@ internal fun WalletFileScreen(
         Text(stringResource(when { vm.editingFile -> R.string.file_backup_add_spare; vm.exporting -> R.string.file_backup_export; else -> R.string.file_backup_import }), style = MaterialTheme.typography.h5)
         if (vm.done) {
             Text(stringResource(if (enrolling) R.string.file_backup_complete else R.string.file_backup_restored))
+            if (vm.unavailableChainIds.isNotEmpty()) {
+                Text(stringResource(R.string.file_backup_networks_pending, vm.unavailableChainIds.joinToString(", ")))
+            }
+        } else if (vm.awaitingOffDeviceCopy) {
+            Text(stringResource(R.string.file_backup_copy_explanation))
+            FileAction(R.string.file_backup_save_another_copy, enabled, save)
+            FileAction(R.string.file_backup_open_off_device, enabled, confirmCopy)
         } else {
             if (vm.exporting) Text(stringResource(R.string.file_backup_explanation))
             if (!enrolling) FileAction(R.string.file_backup_choose, enabled, choose)
@@ -55,13 +65,36 @@ internal fun WalletFileScreen(
                         Text(stringResource(R.string.file_backup_add_spare))
                     }
                 }
+                if (!enrolling && !vm.addingSpare && vm.mayConfirmRestoreCopy) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(vm.confirmedRestoreCopy, vm::confirmRestoreLocation, enabled = enabled)
+                        Text(stringResource(R.string.file_backup_restore_location))
+                    }
+                }
                 if (!vm.retrySave && (enrolling && vm.keyCount < WalletBackupFile.MAX_KEYS || !enrolling && vm.keyCount > 0)) {
                     if (nfc) {
-                        SecretField(R.string.file_backup_pin, pin, enabled) { pin = it }
-                        FileAction(when { enrolling -> R.string.file_backup_add_key; vm.addingSpare -> R.string.file_backup_unlock_key; else -> R.string.file_backup_restore_key }, enabled) {
-                            val input = pin.toCharArray()
-                            pin = ""
-                            scan(input)
+                        val minimum = vm.minimumNewPinLength
+                        if (minimum != null) {
+                            Text(stringResource(R.string.file_backup_pin_setup, minimum))
+                            SecretField(R.string.file_backup_new_pin, pin, enabled) { pin = it }
+                            SecretField(R.string.file_backup_confirm_pin, confirmedPin, enabled) { confirmedPin = it }
+                            FileAction(R.string.file_backup_set_pin,
+                                enabled && pin.length in minimum..WalletBackupNfc.MAX_NEW_PIN_DIGITS && pin.all { it in '0'..'9' } && pin == confirmedPin) {
+                                val input = pin.toCharArray()
+                                pin = ""
+                                confirmedPin = ""
+                                scan(input, true)
+                            }
+                            TextButton(onClick = vm::cancelPinSetup, enabled = enabled) {
+                                Text(stringResource(R.string.file_backup_cancel))
+                            }
+                        } else {
+                            SecretField(R.string.file_backup_pin, pin, enabled) { pin = it }
+                            FileAction(when { enrolling -> R.string.file_backup_add_key; vm.addingSpare -> R.string.file_backup_unlock_key; else -> R.string.file_backup_restore_key }, enabled) {
+                                val input = pin.toCharArray()
+                                pin = ""
+                                scan(input, false)
+                            }
                         }
                     } else Text(stringResource(R.string.file_backup_nfc_off))
                 }

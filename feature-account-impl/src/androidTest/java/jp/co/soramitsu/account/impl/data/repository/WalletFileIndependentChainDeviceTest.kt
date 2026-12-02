@@ -4,6 +4,7 @@ import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.lang.reflect.Proxy
+import java.util.UUID
 import jp.co.soramitsu.account.api.domain.interfaces.AccountRepository
 import jp.co.soramitsu.backup.file.WalletBackupFile
 import jp.co.soramitsu.common.data.secrets.v2.ChainAccountSecretValidator
@@ -15,8 +16,14 @@ import jp.co.soramitsu.common.data.secrets.v3.SubstrateSecrets
 import jp.co.soramitsu.common.data.storage.encrypt.PinHealth
 import jp.co.soramitsu.common.data.storage.encrypt.RestoredChainAccount
 import jp.co.soramitsu.common.data.storage.encrypt.WalletSecretMutationJournalStore
+import jp.co.soramitsu.common.data.storage.pin.WalletSessionLock
+import jp.co.soramitsu.coredb.migrations.WalletOrphanSecretInventory
+import jp.co.soramitsu.coredb.model.chain.OfflineFileChain
 import jp.co.soramitsu.core.models.CryptoType
 import jp.co.soramitsu.coredb.AppDatabase
+import jp.co.soramitsu.coredb.model.ChainAccountLocal
+import jp.co.soramitsu.coredb.model.MetaAccountLocal
+import jp.co.soramitsu.coredb.recovery.selection.EndpointCatalogSnapshot
 import jp.co.soramitsu.coredb.model.chain.ChainLocal
 import jp.co.soramitsu.fearless_utils.encrypt.Ed25519Crypto
 import jp.co.soramitsu.fearless_utils.encrypt.EncryptionType
@@ -46,7 +53,11 @@ class WalletFileIndependentChainDeviceTest {
     // Only fresh-install PIN state is queried during restoration. All persistence uses the real installer.
     private val accounts = Proxy.newProxyInstance(AccountRepository::class.java.classLoader, arrayOf(AccountRepository::class.java)) {
             _, method, _ ->
-        if (method.name == "getPinHealth") PinHealth.ABSENT else error("Unexpected read: ${method.name}")
+        when (method.name) {
+            "getPinHealth" -> PinHealth.ABSENT
+            "isWalletRecoveryRequired" -> false
+            else -> error("Unexpected read: ${method.name}")
+        }
     } as AccountRepository
 
     @Test fun restoresIndependentSignerAndRejectsAlteredBindingsBeforeAnyWrite() = runBlocking {
@@ -75,7 +86,7 @@ class WalletFileIndependentChainDeviceTest {
             for ((changed, secret) in cases) {
                 val plaintext = openFile(changed, secret)
                 try {
-                    assertTrue("Invalid binding installed", runCatching { store.restore(plaintext) }.isFailure)
+                    assertTrue("Invalid binding installed", runCatching { store.restoreWithStatus(plaintext).walletId }.isFailure)
                     assertTrue(dao.getMetaAccounts().isEmpty())
                     assertFalse(preferences.hasKeyWithPrefix("1:"))
                     assertFalse(preferences.hasKey(WalletSecretMutationJournalStore.JOURNAL_KEY))
@@ -83,7 +94,10 @@ class WalletFileIndependentChainDeviceTest {
             }
 
             val plaintext = openFile(row, encodedChild)
-            val id = try { store.restore(plaintext) } finally { plaintext.fill(0) }
+            store.validateForSpare(plaintext)
+            assertTrue(runCatching { store.validateForSpare("""{"mnemonic":"public fixture"}""".encodeToByteArray()) }.isFailure)
+            val id = try { store.restoreWithStatus(plaintext, hasOffDeviceCopy = true).walletId } finally { plaintext.fill(0) }
+            assertTrue(dao.getMetaAccount(id)!!.isBackedUp)
             val restored = dao.getJoinedMetaAccountInfo(id).chainAccounts.single()
             assertEquals(chainId, restored.chainId)
             assertEquals(CryptoType.ED25519, restored.cryptoType)
@@ -101,6 +115,76 @@ class WalletFileIndependentChainDeviceTest {
             assertFalse(Ed25519Crypto.verify(message, signature, root.publicKey))
             assertFalse(preferences.hasKey(WalletSecretMutationJournalStore.JOURNAL_KEY))
         } finally { database.close() }
+    }
+
+    @Test fun offlineSignerSurvivesReopenAndReexportUntilACompatibleCatalogReturns() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val databaseName = "offline-file-recovery-" + UUID.randomUUID()
+        val preferences = HashMapEncryptedPreferences()
+        fun openDatabase() = Room.databaseBuilder(context, AppDatabase::class.java, databaseName).build()
+        fun store(db: AppDatabase) = AndroidFileWalletStore(accounts, db.metaAccountDao(), preferences,
+            WalletSecretMutationCoordinator(db, db.metaAccountDao(), WalletSecretMutationJournalStore(preferences), preferences))
+
+        var database = openDatabase()
+        val plaintext = openFile(row, encodedChild)
+        try {
+            val restored = store(database).restoreWithStatus(plaintext)
+            assertEquals(listOf(chainId), restored.unavailableChainIds)
+            val id = restored.walletId
+            assertFalse(database.metaAccountDao().getMetaAccount(id)!!.isBackedUp)
+            database.close()
+            database = openDatabase()
+            val dao = database.metaAccountDao()
+            assertTrue(dao.fileChainNetworks(listOf(chainId)).isEmpty())
+            val pending = dao.fileChainAccounts(id).single()
+            assertEquals(chainId, pending.originalId)
+            assertEquals(OfflineFileChain.ECOSYSTEM, dao.fileChainNetworks(listOf(pending.account.chainId)).single().ecosystem)
+            WalletOrphanSecretInventory(preferences).reconcile(database.openHelper.writableDatabase)
+            assertEquals(encodedChild, preferences.getDecryptedString(row.secretKey(id)))
+
+            WalletSessionLock.unlock()
+            val foreignFamily = catalogRow().copy(ecosystem = "Ethereum", isEthereumChain = true, isEthereumBased = true)
+            database.chainDao().updateChains(listOf(foreignFamily), emptyList())
+            assertEquals(chainId, dao.fileChainAccounts(id).single().originalId)
+            val offlineExport = store(database).capture(id)
+            try { assertArrayEquals(plaintext, offlineExport) } finally { offlineExport.fill(0) }
+
+            database.chainDao().updateChains(emptyList(), listOf(catalogRow()))
+            val active = dao.fileChainAccounts(id).single()
+            assertEquals(null, active.originalId)
+            assertEquals(chainId, active.account.chainId)
+            val recovered = requireNotNull(SecretStoreV2(preferences).getChainAccountSecretsWithVerifiedRecovery(
+                id, active.account.accountId, active.account.publicKey, active.account.cryptoType))
+            assertArrayEquals(childSeed, recovered[ChainAccountSecrets.Seed])
+            // Another wallet can own the very same public signer independently of this file.
+            val otherId = dao.insertMetaAccount(MetaAccountLocal(child.publicKey, CryptoType.ED25519, child.publicKey,
+                null, null, null, "Unrelated wallet", false, 1, false, null, false))
+            dao.insertWatchChainAccounts(listOf(ChainAccountLocal(otherId, chainId, child.publicKey, child.publicKey,
+                CryptoType.ED25519, "Existing account", true)))
+            val catalog = database.chainDao()
+            catalog.replaceCatalog(catalog.endpointMutationLane.admitCatalogReplacement()) { visible ->
+                EndpointCatalogSnapshot(listOf(visible.single { it.chain.id == chainId }.copy(chain = foreignFamily)), emptySet())
+            }
+            val unrelated = dao.fileChainAccounts(otherId).single()
+            assertEquals(chainId, unrelated.account.chainId)
+            assertTrue(unrelated.account.initialized)
+            val parkedAgain = dao.fileChainAccounts(id).single()
+            assertEquals(chainId, parkedAgain.originalId)
+            assertEquals(pending.account.chainId, parkedAgain.account.chainId)
+            assertEquals(encodedChild, preferences.getDecryptedString(row.secretKey(id)))
+            val parkedExport = store(database).capture(id)
+            try { assertArrayEquals(plaintext, parkedExport) } finally { parkedExport.fill(0) }
+
+            database.chainDao().updateChains(emptyList(), listOf(catalogRow()))
+            assertEquals(chainId, dao.fileChainAccounts(id).single().account.chainId)
+            val activeExport = store(database).capture(id)
+            try { assertArrayEquals(plaintext, activeExport) } finally { activeExport.fill(0) }
+        } finally {
+            plaintext.fill(0)
+            WalletSessionLock.lock()
+            database.close()
+            context.deleteDatabase(databaseName)
+        }
     }
 
     private fun openFile(childRow: RestoredChainAccount, secret: String): ByteArray {

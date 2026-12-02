@@ -39,4 +39,18 @@
     <string name="file_backup_unlock_key">Desbloquear com YubiKey via NFC</string>
     <string name="file_backup_unlock_password">Desbloquear com a frase secreta</string>
     <string name="file_backup_save_copy">Salvar cópia atualizada</string>
+    <string name="file_backup_copy_explanation">Arquivo salvo. Para concluir, abra a cópia que você poderá acessar se perder o telefone, por exemplo na nuvem ou em uma unidade USB removível. Se a única cópia estiver no telefone, primeiro salve outra cópia.</string>
+    <string name="file_backup_open_off_device">Verificar minha cópia fora do telefone</string>
+    <string name="file_backup_copy_mismatch">Não foi possível verificar esse arquivo. Abra uma cópia idêntica ao arquivo que acabou de salvar.</string>
+    <string name="file_backup_copy_on_phone">Esse local fica no telefone. Escolha a cópia na nuvem ou em uma unidade removível.</string>
+    <string name="file_backup_pin_setup">Esta YubiKey precisa de um PIN FIDO2. Escolha e memorize um PIN de %1$d a 63 dígitos. Ele será usado em todas as operações FIDO2 da chave. Aproxime a chave novamente para definir o PIN e adicioná-la.</string>
+    <string name="file_backup_new_pin">Novo PIN da YubiKey</string>
+    <string name="file_backup_confirm_pin">Confirmar novo PIN da YubiKey</string>
+    <string name="file_backup_set_pin">Definir PIN e adicionar esta chave</string>
+    <string name="file_backup_pin_setup_error">A configuração ou o cadastro não foi concluído. Se o PIN foi definido, digite-o e toque novamente em adicionar YubiKey NFC.</string>
+    <string name="file_backup_unsupported_wallet">O arquivo não contém uma carteira Android compatível. Adicione a chave reserva na plataforma que criou o backup.</string>
+    <string name="file_backup_install_error">O arquivo foi desbloqueado, mas a carteira não pôde ser restaurada. Verifique se ela já existe e tente novamente.</string>
+    <string name="file_backup_networks_pending">As chaves destas redes indisponíveis foram preservadas. Suas contas aparecerão quando as redes retornarem: %1$s</string>
+    <string name="file_backup_restore_location">Posso acessar esta cópia se perder o telefone.</string>
+    <string name="file_backup_save_another_copy">Salvar outra cópia</string>
 </resources>

@@ -38,4 +38,18 @@
     <string name="file_backup_unlock_key">Unlock with NFC YubiKey</string>
     <string name="file_backup_unlock_password">Unlock with passphrase</string>
     <string name="file_backup_save_copy">Save updated copy</string>
+    <string name="file_backup_copy_explanation">Your file was saved. To finish, open the copy you can access if you lose this phone, for example from cloud storage or a removable USB drive. If your only copy is on this phone, save another copy first.</string>
+    <string name="file_backup_open_off_device">Verify my off-device copy</string>
+    <string name="file_backup_copy_mismatch">That file could not be verified. Open an exact copy of the file you just saved.</string>
+    <string name="file_backup_copy_on_phone">This location is on the phone. Choose your copy in cloud storage or on a removable drive.</string>
+    <string name="file_backup_pin_setup">This YubiKey needs a FIDO2 PIN. Choose %1$d to 63 digits and remember them. This PIN applies to all FIDO2 uses of the key. Tap the key again to set its PIN and add it.</string>
+    <string name="file_backup_new_pin">New YubiKey PIN</string>
+    <string name="file_backup_confirm_pin">Confirm new YubiKey PIN</string>
+    <string name="file_backup_set_pin">Set PIN and add this key</string>
+    <string name="file_backup_pin_setup_error">Setup or enrollment did not finish. If the PIN was set, enter it and tap Add NFC YubiKey again.</string>
+    <string name="file_backup_unsupported_wallet">This file does not contain a supported Android wallet. Add a spare on the platform that created the backup.</string>
+    <string name="file_backup_install_error">The file unlocked, but the wallet could not be installed. Check whether the wallet already exists and try again.</string>
+    <string name="file_backup_networks_pending">Keys are preserved for these unavailable networks. Their accounts will appear when the networks return: %1$s</string>
+    <string name="file_backup_restore_location">I can access this copy if I lose this phone.</string>
+    <string name="file_backup_save_another_copy">Save another copy</string>
 </resources>

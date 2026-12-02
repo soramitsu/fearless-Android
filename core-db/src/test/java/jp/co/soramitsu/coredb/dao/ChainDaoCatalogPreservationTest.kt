@@ -136,6 +136,7 @@ class ChainDaoCatalogPreservationTest {
                     writes.getOrPut(call.method.name) { mutableListOf() }.add(call.getArgument<String>(0) to call.getArgument<String>(1))
                     1
                 }
+                "offlineFileParents" -> emptyList<OfflineFileParent>()
                 "selectedNodeRowId" -> null
                 "deleteObsoleteCatalogNodes" -> { nodeReplacementIds += call.getArgument<String>(0); Unit }
                 else -> error("Unexpected DAO call: ${call.method.name}")

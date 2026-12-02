@@ -411,7 +411,7 @@ class ImportAccountViewModel @Inject constructor(
                             accountName = name,
                             mnemonic = sourceType.mnemonicContentLiveData.value!!,
                             ethereumDerivationPath = ethereumDerivationPath,
-                            isBackedUp = true
+                            isBackedUp = false
                         )
                     }
                 }
