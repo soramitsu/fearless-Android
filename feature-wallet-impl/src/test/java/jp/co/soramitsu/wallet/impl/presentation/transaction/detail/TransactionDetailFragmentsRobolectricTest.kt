@@ -94,6 +94,7 @@ class TransactionDetailFragmentsRobolectricTest {
         val fragment = TransferDetailFragment()
         host = HiltFragmentHost.host(fragment, mapOf(TransactionDetailViewModel::class.java to viewModel))
         val view = fragment.requireView()
+        awaitTransferAddressRows(view)
 
         assertEquals("1 DOT", view.text(R.id.transactionDetailAmount))
         assertEquals("0.01 DOT", view.text(R.id.transactionDetailFee))
@@ -120,6 +121,7 @@ class TransactionDetailFragmentsRobolectricTest {
         val fragment = TransferDetailFragment()
         host = HiltFragmentHost.host(fragment, mapOf(TransactionDetailViewModel::class.java to viewModel))
         val view = fragment.requireView()
+        awaitTransferAddressRows(view)
 
         assertEquals(View.GONE, view.findViewById<View>(R.id.transactionDetailFee).visibility)
         assertEquals(View.GONE, view.findViewById<View>(R.id.transactionDetailFeeLabel).visibility)
@@ -209,6 +211,21 @@ class TransactionDetailFragmentsRobolectricTest {
     }
 
     private fun names(name: String?) = mockk<AddressDisplayUseCase> { coEvery { this@mockk.invoke(any()) } returns name }
+
+    private fun awaitTransferAddressRows(view: View) {
+        // Address icon generation runs on Dispatchers.Default and publishes to the main looper.
+        val repeatTitle = view.findViewById<View>(R.id.transactionDetailRepeat)
+            .findViewById<TextView>(jp.co.soramitsu.common.R.id.accountTitle)
+        val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5)
+        while (System.nanoTime() < deadline) {
+            ShadowLooper.idleMainLooper()
+            if (view.labeled(R.id.transactionDetailFrom).isNotEmpty() &&
+                view.labeled(R.id.transactionDetailTo).isNotEmpty() && repeatTitle.text.isNotEmpty()
+            ) return
+            Thread.sleep(10)
+        }
+        throw AssertionError("Transfer address rows did not bind")
+    }
 
     private fun assertExternalSheetShown() {
         ShadowLooper.idleMainLooper()
