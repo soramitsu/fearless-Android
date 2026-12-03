@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="wallet_file_create_action">Criar backup criptografado</string>
+    <string name="wallet_file_restore_action">Restaurar backup criptografado</string>
+    <string name="wallet_file_backup_pending">Sua carteira foi criada. Você pode fazer o backup agora ou depois, nas configurações da carteira.</string>
+    <string name="wallet_file_resume">Retomar backup criptografado</string>
+    <string name="wallet_file_continue_without">Continuar sem backup</string>
+</resources>

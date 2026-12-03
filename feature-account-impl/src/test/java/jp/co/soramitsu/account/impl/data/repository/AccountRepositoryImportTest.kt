@@ -50,7 +50,7 @@ class AccountRepositoryImportTest {
 
     private fun existing() = MetaAccountLocal(
         ByteArray(32) { 1 }, CryptoType.ED25519, ByteArray(32) { 1 }, null, null,
-        ByteArray(32) { 2 }, "Existing", false, 4, false, "old-backup", true
+        ByteArray(32) { 2 }, "Existing", false, 4, true, "old-backup", true
     ).apply { id = 17 }
 
     private fun jsonData(ethereum: Boolean = false): ImportAccountData {
@@ -113,7 +113,7 @@ class AccountRepositoryImportTest {
         assertArrayEquals(before.substratePublicKey, row.captured.substratePublicKey)
         assertArrayEquals(before.tonPublicKey, row.captured.tonPublicKey)
         assertArrayEquals(ethSeed, EthereumSecrets.read(ethereum.captured)[EthereumSecrets.Seed])
-        assertTrue(row.captured.isBackedUp)
+        assertFalse(row.captured.isBackedUp)
     }
 
     @Test
@@ -166,6 +166,7 @@ class AccountRepositoryImportTest {
         coEvery { dao.getMetaAccount(17) } returns before
         coEvery { mutations.addEvm(before, capture(row), capture(ethereum)) } returns 17
         repository().importAdditionalFromJson(17, "json", "password")
+        assertFalse(row.captured.isBackedUp)
         assertEquals(17L, row.captured.id)
         assertEquals(before.name, row.captured.name)
         assertEquals(before.position, row.captured.position)

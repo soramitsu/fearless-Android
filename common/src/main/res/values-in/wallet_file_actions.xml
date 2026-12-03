@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="wallet_file_create_action">Buat cadangan terenkripsi</string>
+    <string name="wallet_file_restore_action">Pulihkan cadangan terenkripsi</string>
+    <string name="wallet_file_backup_pending">Dompet Anda telah dibuat. Anda dapat mencadangkannya sekarang atau nanti dari pengaturan dompet.</string>
+    <string name="wallet_file_resume">Lanjutkan pencadangan terenkripsi</string>
+    <string name="wallet_file_continue_without">Lanjutkan tanpa cadangan</string>
+</resources>

@@ -1,3 +1,7 @@
+## Encrypted wallet backup qualification
+
+On a test phone, enroll one new and one previously configured NFC YubiKey, cancel a scan, and try a duplicate key. Save an off-device copy, add a spare to a saved Android file, then restore the same signing addresses independently with each key on a replacement Android phone. Use a disposable wallet and test keys for PIN setup.
+
 ## Android 4.3.10 (242)
 
 The signed bundle and local 241-to-242 upgrade have passed. Check 242's Vitals after Play publication. Read the stack traces of the clusters `docs/releases/4.3.10.md` lists as not

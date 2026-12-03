@@ -28,6 +28,7 @@ import jp.co.soramitsu.backup.GoogleSignInResult
 import jp.co.soramitsu.common.base.BaseViewModel
 import jp.co.soramitsu.common.compose.component.MnemonicWordModel
 import jp.co.soramitsu.common.compose.component.mapMnemonicToMnemonicWords
+import jp.co.soramitsu.common.data.storage.pin.WalletSessionLock
 import jp.co.soramitsu.common.model.WalletEcosystem
 import jp.co.soramitsu.common.resources.ResourceManager
 import jp.co.soramitsu.common.utils.DEFAULT_DERIVATION_PATH
@@ -36,11 +37,12 @@ import jp.co.soramitsu.common.utils.requireException
 import jp.co.soramitsu.feature_account_impl.R
 import jp.co.soramitsu.fearless_utils.encrypt.junction.BIP32JunctionDecoder
 import jp.co.soramitsu.fearless_utils.encrypt.mnemonic.Mnemonic
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
@@ -52,7 +54,7 @@ class BackupMnemonicViewModel @Inject constructor(
     private val interactor: AccountInteractor,
     private val router: AccountRouter,
     private val cryptoTypeChooserMixin: CryptoTypeChooserMixin,
-    savedStateHandle: SavedStateHandle,
+    private val savedStateHandle: SavedStateHandle,
     private val backupService: BackupService,
     private val resourceManager: ResourceManager
 ) : BaseViewModel(),
@@ -62,6 +64,10 @@ class BackupMnemonicViewModel @Inject constructor(
     private val payload =
         savedStateHandle.get<BackupMnemonicPayload>(BackupMnemonicScreenKeys.PAYLOAD_KEY)!!
     val walletId = payload.walletId
+    val isFileBackupAvailable = walletId == null && !payload.isFromGoogleBackup
+    private var creatingForFile = false
+    val committedFileWallet = savedStateHandle.getStateFlow<Long?>("encrypted_backup_wallet_id", null)
+    private val committedFileWalletId get() = committedFileWallet.value
 
     val isEthereumAccount = payload.accountTypes.contains(WalletEcosystem.Ethereum)
     val isSubstrateAccount = payload.accountTypes.contains(WalletEcosystem.Substrate)
@@ -75,9 +81,8 @@ class BackupMnemonicViewModel @Inject constructor(
         !payload.isFromGoogleBackup && walletId == null && isSubstrateOrEthereumAccount && backupService.isAvailable
     val isShowSkipButton = isTonAccount
 
-    val mnemonic = flow {
-        val mnemonicLength = BackupMnemonicDefaults.mnemonicLengthForNewWallet(payload.accountTypes)
-        emit(generateMnemonic(mnemonicLength))
+    val mnemonic = committedFileWallet.map { id ->
+        if (id == null) generateMnemonic(BackupMnemonicDefaults.mnemonicLengthForNewWallet(payload.accountTypes)) else emptyList()
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val selectedEncryptionType = selectedEncryptionTypeLiveData.asFlow()
@@ -88,20 +93,24 @@ class BackupMnemonicViewModel @Inject constructor(
         mnemonic,
         selectedEncryptionType,
         substrateDerivationPath,
-        ethereumDerivationPath
+        ethereumDerivationPath,
+        committedFileWallet
     ) { mnemonic,
         selectedEncryptionType,
         substrateDerivationPath,
-        ethereumDerivationPath ->
+        ethereumDerivationPath,
+        committed ->
         BackupMnemonicState(
-            mnemonicWords = mnemonic,
+            mnemonicWords = if (committed == null) mnemonic else emptyList(),
             selectedEncryptionType = selectedEncryptionType.name,
             accountTypes = payload.accountTypes,
             substrateDerivationPath = substrateDerivationPath,
             ethereumDerivationPath = ethereumDerivationPath,
-            isFromGoogleBackup = payload.isFromGoogleBackup
+            isFromGoogleBackup = payload.isFromGoogleBackup,
+            showFileBackup = isFileBackupAvailable,
+            fileWalletCommitted = committed != null
         )
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, BackupMnemonicState.Empty)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, BackupMnemonicState.Empty.copy(fileWalletCommitted = committedFileWalletId != null))
 
     private val substrateDerivationPathRegex = Regex("(//?[^/]+)*(///[^/]+)?")
 
@@ -113,7 +122,8 @@ class BackupMnemonicViewModel @Inject constructor(
     private var pendingGoogleBackup: AddAccountPayload? = null
 
     fun homeButtonClicked() {
-        router.backToCreateAccountScreen()
+        if (creatingForFile) return
+        if (committedFileWalletId != null) finishWithoutFile() else router.backToCreateAccountScreen()
     }
 
     fun infoClicked() {
@@ -132,6 +142,34 @@ class BackupMnemonicViewModel @Inject constructor(
             }
 
             openConfirmMnemonicOnCreate(substrateDerivationPath, ethereumDerivationPath)
+        }
+    }
+
+    override fun onEncryptedFileClick() {
+        createEncryptedBackup(substrateDerivationPath.value, ethereumDerivationPath.value)
+    }
+
+    fun createEncryptedBackup(substratePath: String, ethereumPath: String) {
+        if (!isFileBackupAvailable || creatingForFile) return
+        if (committedFileWalletId == null && !substratePath.matches(substrateDerivationPathRegex)) {
+            showError(NotValidDerivationPath(resourceManager))
+            return
+        }
+        creatingForFile = true
+        viewModelScope.launch {
+            try {
+                val id = committedFileWalletId ?: run {
+                    val account = getAddAccountPayload(substratePath, ethereumPath) ?: return@launch
+                    interactor.createAccount(account).getOrThrow().also { savedStateHandle["encrypted_backup_wallet_id"] = it }
+                }
+                router.openWalletFileExport(id, onboarding = true, createPin = !interactor.isCodeSet())
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (failure: Exception) {
+                showError(failure)
+            } finally {
+                creatingForFile = false
+            }
         }
     }
 
@@ -170,12 +208,12 @@ class BackupMnemonicViewModel @Inject constructor(
         substrateDerivationPath: String,
         ethereumDerivationPath: String
     ) {
+        if (creatingForFile || committedFileWalletId != null) return
         val cryptoTypeModel = selectedEncryptionTypeLiveData.value ?: return
 
         val mnemonicWords = mnemonic.value
 
         val mnemonic = mnemonicWords.map(MnemonicWordModel::word)
-
         val isSubstrateDerivationPathValid =
             substrateDerivationPath.matches(substrateDerivationPathRegex)
         if (isSubstrateDerivationPathValid.not()) {
@@ -215,6 +253,7 @@ class BackupMnemonicViewModel @Inject constructor(
         ethereumDerivationPath: String,
         launcher: ActivityResultLauncher<Intent>
     ) {
+        if (creatingForFile || committedFileWalletId != null) return
         val isSubstrateDerivationPathValid =
             substrateDerivationPath.matches(substrateDerivationPathRegex)
         if (isSubstrateDerivationPathValid.not()) {
@@ -244,6 +283,7 @@ class BackupMnemonicViewModel @Inject constructor(
     }
 
     private fun openCreateBackupPasswordDialog() {
+        if (creatingForFile || committedFileWalletId != null) return
         // A repeated or unrequested sign-in result finds nothing pending and opens nothing.
         val wallet = pendingGoogleBackup ?: return
         pendingGoogleBackup = null
@@ -276,10 +316,32 @@ class BackupMnemonicViewModel @Inject constructor(
     }
 
     override fun onBackClick() {
-        router.back()
+        if (creatingForFile) return
+        if (committedFileWalletId != null) finishWithoutFile() else router.back()
+    }
+
+    override fun finishWithoutFile() {
+        if (committedFileWalletId == null || creatingForFile) return
+        creatingForFile = true
+        viewModelScope.launch {
+            try {
+                when {
+                    !interactor.isCodeSet() -> router.openCreatePincode()
+                    WalletSessionLock.isLocked() -> router.openInitialCheckPincode()
+                    else -> router.openMain()
+                }
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (failure: Exception) {
+                showError(failure)
+            } finally {
+                creatingForFile = false
+            }
+        }
     }
 
     fun skipClicked() {
+        if (creatingForFile || committedFileWalletId != null) return
         showError(
             title = resourceManager.getString(R.string.backup_not_backed_up_title),
             message = resourceManager.getString(R.string.backup_not_backed_up_message),
@@ -293,6 +355,7 @@ class BackupMnemonicViewModel @Inject constructor(
     }
 
     private fun proceed() {
+        if (creatingForFile || committedFileWalletId != null) return
         viewModelScope.launch {
             val result = createAccount()
             if (result.isSuccess) {

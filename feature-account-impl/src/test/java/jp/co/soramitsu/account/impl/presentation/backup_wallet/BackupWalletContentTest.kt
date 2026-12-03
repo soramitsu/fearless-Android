@@ -26,6 +26,7 @@ class BackupWalletContentTest {
 
     private val calls = mutableListOf<String>()
     private val callback = object : BackupWalletCallback {
+        override fun onEncryptedFileClick() { calls += "encrypted" }
         override fun onBackClick() { calls += "back" }
         override fun onShowMnemonicPhraseClick() { calls += "mnemonic" }
         override fun onShowRawSeedClick() { calls += "seed" }
@@ -56,6 +57,7 @@ class BackupWalletContentTest {
         compose.onNodeWithText(string(R.string.backup_wallet_warning_about_lose_phrase)).assertIsDisplayed()
         compose.onNodeWithText(string(R.string.backup_wallet_delete_google_backup)).assertDoesNotExist()
 
+        compose.onNodeWithText(string(R.string.wallet_file_create_action)).tap()
         compose.onNodeWithText(string(R.string.backup_wallet_show_mnemonic_phrase)).tap()
         compose.onNodeWithText(string(R.string.backup_wallet_show_raw_seed)).tap()
         compose.onNodeWithText(string(R.string.backup_wallet_export_json)).tap()
@@ -63,7 +65,7 @@ class BackupWalletContentTest {
         compose.onAllNodes(iconClickables())[0].tap()
         compose.waitForIdle()
 
-        assertEquals(listOf("mnemonic", "seed", "json", "google", "back"), calls)
+        assertEquals(listOf("encrypted", "mnemonic", "seed", "json", "google", "back"), calls)
     }
 
     @Test

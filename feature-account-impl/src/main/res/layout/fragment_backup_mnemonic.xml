@@ -29,6 +29,15 @@
             android:layout_height="wrap_content"
             android:orientation="vertical">
 
+            <TextView
+                android:id="@+id/filePendingMessage"
+                style="@style/TextAppearance.Soramitsu.Body1"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_margin="@dimen/x2"
+                android:text="@string/wallet_file_backup_pending"
+                android:visibility="gone" />
+
             <jp.co.soramitsu.account.impl.presentation.view.mnemonic.MnemonicViewer
                 android:id="@+id/backupMnemonicViewer"
                 android:layout_width="match_parent"
@@ -66,6 +75,26 @@
         android:layout_marginTop="@dimen/x1"
         android:layout_marginEnd="@dimen/x2"
         android:text="@string/common_next" />
+
+    <jp.co.soramitsu.common.view.PrimaryButton
+        android:id="@+id/encryptedFileButton"
+        style="@style/Widget.Fearless.Button.Outline"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="@dimen/x2"
+        android:layout_marginTop="@dimen/x1"
+        android:layout_marginEnd="@dimen/x2"
+        android:text="@string/wallet_file_create_action" />
+
+    <jp.co.soramitsu.common.view.PrimaryButton
+        android:id="@+id/continueWithoutFile"
+        style="@style/Widget.Fearless.Button.Outline"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="@dimen/x2"
+        android:layout_marginBottom="@dimen/x2"
+        android:text="@string/wallet_file_continue_without"
+        android:visibility="gone" />
 
     <FrameLayout
         android:id="@+id/googleBackupLayout"

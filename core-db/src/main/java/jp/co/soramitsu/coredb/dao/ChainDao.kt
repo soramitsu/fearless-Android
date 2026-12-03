@@ -11,6 +11,7 @@ import jp.co.soramitsu.core.models.Ecosystem
 import jp.co.soramitsu.core.utils.removedXcPrefix
 import jp.co.soramitsu.coredb.dao.AssetDao.Companion.xcPrefix
 import jp.co.soramitsu.coredb.model.AssetWithToken
+import jp.co.soramitsu.coredb.model.chain.OfflineFileChain
 import jp.co.soramitsu.coredb.model.chain.BoundedRuntimeNodes
 import jp.co.soramitsu.coredb.model.chain.ChainAssetLocal
 import jp.co.soramitsu.coredb.model.chain.ChainExplorerLocal
@@ -74,7 +75,8 @@ abstract class ChainDao {
     ): List<ChainAssetLocal> {
         endpointMutationLane.requireOwnedCatalog(operation)
         val local = readRuntimeCatalog(null, includeNodes = false)
-        val input = plan(local)
+        // Local recovery parents must never be replaced by, or advertised to, a remote registry.
+        val input = plan(local.filterNot { it.chain.id.startsWith(OfflineFileChain.PREFIX) })
         val remote = input.chains
         val remoteIds = remote.map { it.chain.id }.toSet()
         check(remoteIds.size == remote.size) { "Catalog parent identity is ambiguous" }
@@ -103,6 +105,8 @@ abstract class ChainDao {
         for ((chainId, ecosystem) in input.unsupportedEcosystemOverrides) {
             check(updateUnsupportedCatalogEcosystem(chainId, ecosystem) == 1) { "Unsupported ecosystem parent disappeared" }
         }
+        val unavailableIds = retainedIds + input.unsupportedEcosystemOverrides.keys
+        if (unavailableIds.isNotEmpty()) updateFileAccountLocations(emptyMap(), unavailableIds)
         replaceCatalogNodes(input)
         val addedAssets = replaceCatalogAssets(replaceableLocal, input)
         replaceCatalogExplorers(replaceableLocal.filter { it.chain.id !in input.preservedCatalogChains }, replacements)
@@ -117,7 +121,9 @@ abstract class ChainDao {
     @Query("SELECT id FROM chains WHERE id IN (:chainIds) AND (" +
         "EXISTS(SELECT 1 FROM assets WHERE assets.chainId = chains.id) OR " +
         "EXISTS(SELECT 1 FROM favorite_chains WHERE favorite_chains.chainId = chains.id) OR " +
-        "EXISTS(SELECT 1 FROM chain_accounts WHERE chain_accounts.chainId = chains.id))")
+        "EXISTS(SELECT 1 FROM chain_accounts WHERE chain_accounts.chainId = chains.id) OR " +
+        "(chains.ecosystem = '" + OfflineFileChain.ECOSYSTEM + "' AND EXISTS (SELECT 1 FROM chain_accounts a " +
+        "WHERE a.chainId = chains.parentId AND a.metaId || ':' || lower(hex(a.accountId)) = chains.name)))")
     protected abstract suspend fun referencedCatalogChainIds(chainIds: List<String>): List<String>
 
     private suspend fun replaceCatalogNodes(input: EndpointCatalogSnapshot) {
@@ -185,8 +191,7 @@ abstract class ChainDao {
         }
         deleteChainsInside(removed)
         val chains = newOrUpdated.map(JoinedChainInfo::chain)
-        insertChains(chains)
-        updateChainsProjection(chains)
+        updateChainsInside(chains, emptyList())
         for (info in newOrUpdated) {
             // This entry also seeds custom rows in existing callers. Only a genuinely new key
             // can establish ownership here; a catalog replay never revives a pending/tombstone key.
@@ -228,8 +233,25 @@ abstract class ChainDao {
     private suspend fun updateChainsInside(chainsToAdd: List<ChainLocal>, chainsToUpdate: List<ChainLocal>) {
         // INSERT OR REPLACE deletes the old parent, cascading every custom projection.
         // IGNORE + UPDATE retains the parent identity and the current selection.
+        val incoming = chainsToAdd + chainsToUpdate
+        require(incoming.none { it.id.startsWith(OfflineFileChain.PREFIX) || it.ecosystem == OfflineFileChain.ECOSYSTEM })
         insertChains(chainsToAdd)
-        updateChainsProjection(chainsToAdd + chainsToUpdate)
+        updateChainsProjection(incoming)
+        if (incoming.isNotEmpty()) updateFileAccountLocations(incoming.associateBy { it.id }, emptySet())
+    }
+
+    private suspend fun updateFileAccountLocations(available: Map<String, ChainLocal>, unavailable: Set<String>) {
+        for (parent in offlineFileParents()) {
+            val network = available[parent.originalId]
+            if (network == null && parent.originalId !in unavailable) continue
+            val family = OfflineFileChain.SigningFamily.valueOf(parent.family)
+            check(parent.id == OfflineFileChain.parentId(parent.originalId, family, parent.binding))
+            if (network != null && OfflineFileChain.accepts(family, network.ecosystem, network.isEthereumBased)) {
+                moveFileAccounts(parent.id, network.id, parent.binding)
+            } else {
+                moveFileAccounts(parent.originalId, parent.id, parent.binding)
+            }
+        }
     }
 
     @Transaction
@@ -354,6 +376,16 @@ abstract class ChainDao {
 
     @Delete
     protected abstract suspend fun deleteChainsProjection(chains: List<ChainLocal>)
+
+    @Query("SELECT id, parentId AS originalId, identityChain AS family, name AS binding FROM chains " +
+        "WHERE ecosystem = '" + OfflineFileChain.ECOSYSTEM + "' AND parentId IS NOT NULL AND identityChain IS NOT NULL")
+    protected abstract suspend fun offlineFileParents(): List<OfflineFileParent>
+
+    // On return, a newer chain account may already own the original slot. Keep both signers intact.
+    @Query("UPDATE chain_accounts SET chainId = :destination, initialized = 0 WHERE chainId = :source " +
+        "AND metaId || ':' || lower(hex(accountId)) = :binding AND EXISTS (SELECT 1 FROM chains WHERE id = :destination) AND " +
+        "NOT EXISTS (SELECT 1 FROM chain_accounts existing WHERE existing.metaId = chain_accounts.metaId AND existing.chainId = :destination)")
+    protected abstract suspend fun moveFileAccounts(source: String, destination: String, binding: String)
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     protected abstract suspend fun insertChains(chains: List<ChainLocal>)
@@ -909,3 +941,5 @@ abstract class ChainDao {
     ): List<FundedCatalogAssetRow>
 
 }
+
+data class OfflineFileParent(val id: String, val originalId: String, val family: String, val binding: String)

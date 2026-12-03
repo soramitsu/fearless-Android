@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="wallet_file_create_action">Tạo bản sao lưu được mã hóa</string>
+    <string name="wallet_file_restore_action">Khôi phục từ bản sao lưu được mã hóa</string>
+    <string name="wallet_file_backup_pending">Ví đã được tạo. Bạn có thể sao lưu ngay hoặc sao lưu sau trong phần cài đặt ví.</string>
+    <string name="wallet_file_resume">Tiếp tục tạo bản sao lưu được mã hóa</string>
+    <string name="wallet_file_continue_without">Tiếp tục mà không sao lưu</string>
+</resources>

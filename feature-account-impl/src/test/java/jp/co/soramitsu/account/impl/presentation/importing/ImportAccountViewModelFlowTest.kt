@@ -213,7 +213,7 @@ class ImportAccountViewModelFlowTest {
         runCurrent()
         coVerify {
             interactor.createAccount(
-                match { it is AddAccountPayload.AdditionalEvm && it.walletId == 5L && it.ethereumDerivationPath == "m/44'/60'/0'/0/3" }
+                match { it is AddAccountPayload.AdditionalEvm && it.walletId == 5L && !it.isBackedUp && it.ethereumDerivationPath == "m/44'/60'/0'/0/3" }
             )
         }
     }

@@ -28,5 +28,9 @@ interface OnboardingRouter {
     /** Saved endpoint recovery is reachable without a selected wallet. */
     fun openSavedEndpoints()
 
+    fun openWalletFileExport(walletId: Long, onboarding: Boolean, createPin: Boolean)
+
+    fun openWalletFileRestore(onboarding: Boolean, hasPin: Boolean)
+
     fun openMain()
 }

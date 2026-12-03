@@ -44,6 +44,7 @@ dependencies {
     api libs.credentials
     implementation libs.coroutines.core
     implementation libs.gson
+    implementation libs.yubikit.fido
     implementation libs.okhttp
     api project(':core-api')
 

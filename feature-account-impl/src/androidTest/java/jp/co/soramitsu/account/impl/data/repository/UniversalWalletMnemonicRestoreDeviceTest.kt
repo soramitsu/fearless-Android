@@ -14,6 +14,11 @@ import jp.co.soramitsu.account.api.domain.model.address
 import jp.co.soramitsu.account.impl.data.mappers.mapMetaAccountLocalToMetaAccount
 import jp.co.soramitsu.account.impl.domain.LegacyNetworkAccountUpgrade
 import jp.co.soramitsu.account.impl.domain.account.details.offlineNexusAccount
+import jp.co.soramitsu.backup.file.WalletBackupFile
+import jp.co.soramitsu.common.data.storage.PreferencesImpl
+import jp.co.soramitsu.common.data.storage.encrypt.EncryptedPreferencesImpl
+import jp.co.soramitsu.common.data.storage.encrypt.EncryptionUtil
+import jp.co.soramitsu.common.data.storage.pin.WalletSessionLock
 import jp.co.soramitsu.common.data.secrets.v2.SecretStoreV2
 import jp.co.soramitsu.common.data.secrets.v3.EthereumSecretStore
 import jp.co.soramitsu.common.data.secrets.v3.EthereumSecrets
@@ -78,6 +83,22 @@ class UniversalWalletMnemonicRestoreDeviceTest {
         assertFreshRestores("default24")
     }
 
+    @Test
+    fun encryptedFileRestoresAllWalletAddressesWithEitherNfcKeyOrPassphrase() = runBlocking {
+        val assets = InstrumentationRegistry.getInstrumentation().context.assets
+        val vector = assets.open("universal-wallet-v2-vectors.json").bufferedReader().use { reader ->
+            JsonParser.parseReader(reader).asJsonObject.getAsJsonArray("vectors")
+                .single { it.asJsonObject["id"].asString == "default24" }.asJsonObject
+        }
+        WalletSessionLock.unlock()
+        try {
+            restore(vector, "Public encrypted-backup fixture", testFile = true)
+        } finally {
+            WalletSessionLock.lock()
+        }
+        Unit
+    }
+
     private suspend fun assertFreshRestores(vectorId: String) {
         val assets = InstrumentationRegistry.getInstrumentation().context.assets
         val vector = assets.open("universal-wallet-v2-vectors.json").bufferedReader().use { reader ->
@@ -91,7 +112,7 @@ class UniversalWalletMnemonicRestoreDeviceTest {
         assertEquals(first, replacement)
     }
 
-    private suspend fun restore(vector: JsonObject, name: String): Map<String, String> {
+    private suspend fun restore(vector: JsonObject, name: String, testFile: Boolean = false): Map<String, String> {
         val preferences = HashMapEncryptedPreferences()
         val database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
         try {
@@ -109,7 +130,7 @@ class UniversalWalletMnemonicRestoreDeviceTest {
                     substrateDerivationPath = UniversalWalletDerivationPaths.SUBSTRATE_ROOT,
                     ethereumDerivationPath = BIP32JunctionDecoder.DEFAULT_DERIVATION_PATH,
                     googleBackupAddress = null,
-                    isBackedUp = true
+                    isBackedUp = !testFile
                 )
             )
             val root = requireNotNull(dao.getMetaAccount(id))
@@ -133,6 +154,11 @@ class UniversalWalletMnemonicRestoreDeviceTest {
                     "allMetaAccounts" -> dao.getJoinedMetaAccountsInfo()
                         .map { mapMetaAccountLocalToMetaAccount(chains, it) }
                     "getMetaAccount" -> readWallet(dao, args[0] as Long)
+                    "isWalletRecoveryRequired" -> false
+                    "updateMetaAccountBackedUp" -> runBlocking { dao.updateBackedUp(args[0] as Long) }
+                    "getChainAccountSecrets" -> null // The four universal rows derive from the captured phrase.
+                    "getEthereumSecrets" -> EthereumSecretStore(preferences).get(id, root.ethereumPublicKey, root.ethereumAddress)
+                    "getTonSecrets" -> TonSecretStore(preferences).get(id, readWallet(dao, id).tonPublicKey)
                     "getSubstrateSecrets" -> SubstrateSecretStore(preferences).get(
                         id, root.substratePublicKey, root.substrateCryptoType, root.substrateAccountId
                     )
@@ -157,6 +183,57 @@ class UniversalWalletMnemonicRestoreDeviceTest {
             val signer = PrivateKeyEd25519(signingKey.privateKey)
             assertTrue(SolanaSigner.verifyMessage(signingKey.publicKey, challenge, signer.sign(challenge)))
             val addresses = assertAddresses(restored, vector.getAsJsonObject("expected"))
+            if (testFile) {
+                val source = AndroidFileWalletStore(repository, dao, preferences, coordinator)
+                val material = source.capture(id)
+                try {
+                    val password = "deterministic fixture password".toCharArray()
+                    val keys = listOf(ByteArray(32) { 7 }, ByteArray(32) { 9 })
+                    val file = WalletBackupFile.create().use { draft ->
+                        keys.forEachIndexed { index, key -> draft.addKey(byteArrayOf(index.toByte()), key) }
+                        draft.addPassphrase(password)
+                        WalletBackupFile.parse(draft.seal(material))
+                    }
+                    assertFalse(readWallet(dao, id).isBackedUp)
+                    assertTrue(runCatching { source.markVerified(id, ByteArray(32)) }.isFailure)
+                    assertFalse(readWallet(dao, id).isBackedUp)
+                    val shared = context.getSharedPreferences("encrypted_file_password_test", Context.MODE_PRIVATE)
+                    fun phoneStore() = AndroidFileWalletStore(repository, dao,
+                        EncryptedPreferencesImpl(PreferencesImpl(shared), EncryptionUtil(context)), coordinator)
+                    phoneStore().savePassphrase(file.salt, password)
+                    try {
+                        assertTrue(shared.all.values.all { it != String(password) })
+                        val saved = phoneStore().readPassphrase(file.salt)
+                        try { assertTrue(password.contentEquals(saved)) } finally { saved.fill(0.toChar()) }
+                        assertTrue(runCatching { phoneStore().readPassphrase(ByteArray(32)) }.isFailure)
+                    } finally { shared.edit().clear().commit() }
+                    source.markVerified(id, java.security.MessageDigest.getInstance("SHA-256").digest(material))
+                    assertTrue(readWallet(dao, id).isBackedUp)
+                    keys.forEachIndexed { index, key ->
+                        val plain = file.unlockKey(byteArrayOf(index.toByte()), key)
+                        try { assertArrayEquals(material, plain) } finally { plain.fill(0) }
+                    }
+                    val receiverPreferences = HashMapEncryptedPreferences()
+                    val receiver = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+                    try {
+                        receiver.chainDao().update(emptyList(), chains.values.map(::mapChainToChainLocal))
+                        val targetDao = receiver.metaAccountDao()
+                        val installer = WalletSecretMutationCoordinator(receiver, targetDao,
+                            WalletSecretMutationJournalStore(receiverPreferences), receiverPreferences)
+                        val target = AndroidFileWalletStore(repository, targetDao, receiverPreferences, installer)
+                        val recovered = file.unlockPassphrase(password)
+                        try {
+                            val newId = target.restoreWithStatus(recovered, hasOffDeviceCopy = true).walletId
+                            val copy = readWallet(targetDao, newId)
+                            assertEquals(addresses, assertAddresses(copy, vector.getAsJsonObject("expected")))
+                            assertTrue(copy.isBackedUp)
+                            assertFalse(receiverPreferences.hasKey(WalletSecretMutationJournalStore.JOURNAL_KEY))
+                            assertTrue(runCatching { target.restoreWithStatus(recovered) }.isFailure)
+                            assertEquals(1, targetDao.getMetaAccounts().size)
+                        } finally { recovered.fill(0) }
+                    } finally { receiver.close() }
+                } finally { material.fill(0) }
+            }
             upgrade.upgrade()
             assertEquals(addresses, assertAddresses(readWallet(dao, id), vector.getAsJsonObject("expected")))
             return addresses

@@ -55,6 +55,7 @@ class WelcomeScreenTest {
         override fun backClicked() { calls += "back" }
         override fun importAccountClicked(accountType: AccountType?) { calls += "import:$accountType" }
         override fun createAccountClicked(accountType: AccountType?) { calls += "create:$accountType" }
+        override fun encryptedFileRestoreClicked() { calls += "encrypted" }
         override fun savedEndpointsClicked() { calls += "endpoints" }
         override fun googleSigninClicked() { calls += "google" }
         override fun getPreInstalledWalletClicked() { calls += "preinstalled" }
@@ -104,11 +105,12 @@ class WelcomeScreenTest {
 
         tap(text(R.string.username_setup_title_2_0))
         tap(text(R.string.onboarding_restore_wallet))
+        tap(text(R.string.wallet_file_restore_action))
         tap(text(R.string.saved_endpoints_title))
         tap(text(R.string.onboarding_terms_and_conditions_2))
         tap(text(R.string.onboarding_privacy_policy))
 
-        assertEquals(listOf("create:null", "import:null", "endpoints", "terms", "privacy"), calls)
+        assertEquals(listOf("create:null", "import:null", "encrypted", "endpoints", "terms", "privacy"), calls)
         absent(text(R.string.onboarding_connect_with_google))
         absent(text(R.string.onboarding_preinstalled_wallet_button_text))
         compose.onAllNodesWithContentDescription(text(R.string.ux_back)).assertCountEquals(0)
