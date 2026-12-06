@@ -281,6 +281,18 @@ class OwnedConfigTest(unittest.TestCase):
     def test_imported_repository(self):
         self.assertGreater(VERIFY.verify(ROOT), 600)
 
+    def test_ton_connect_uses_the_public_bridge(self):
+        catalogs = {
+            'production/chains/v13/chains.json': {'-239'},
+            'development/chains/v13/chains_dev.json': {'-239', '-3'},
+            'development/chains/v13/chains_dev_prod.json': {'-239', '-3'},
+        }
+        for path, chain_ids in catalogs.items():
+            with self.subTest(path=path):
+                rows = json.loads((ROOT / 'remote-config' / path).read_text())
+                bridges = {row['chainId']: row.get('tonBridgeUrl') for row in rows if row['chainId'] in chain_ids}
+                self.assertEqual(bridges, dict.fromkeys(chain_ids, 'https://connect.ton.org/bridge'))
+
     def test_ethereum_xor_uses_current_hashi_token(self):
         catalogs = (
             'remote-config/production/chains/v13/chains.json',

@@ -1,3 +1,7 @@
+## Public TON Connect bridge
+
+TON Mainnet and the development TON Testnet catalogs use `https://connect.ton.org/bridge`. Android reads the bridge URL from the current catalog. Sessions established on the retired bridge need a new connection.
+
 ## Ethereum XOR contract
 
 The Ethereum mainnet catalogs and bundled fallback identify XOR by the ERC-20 contract `0x1D03EbBd6bE00B805702dDe42313dcF44aC1a6Eb`, registered for SORA v2 bridge withdrawals. The portable receiving policy and mutation route manifest bind the revised bundled catalog.

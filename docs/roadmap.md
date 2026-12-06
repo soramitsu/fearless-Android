@@ -1,3 +1,7 @@
+## TON Connect catalog rollout
+
+After code-owner review and publication of the signed catalog, exercise a fresh Android QR or deep-link connection through the public bridge. Existing sessions on the retired bridge require reconnection.
+
 ## Ethereum XOR rollout
 
 After code-owner review and publication of the signed catalog, verify the token address on a refreshed Android installation. The next Android package will carry the corrected bundled catalog.
