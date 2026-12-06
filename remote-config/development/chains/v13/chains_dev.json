@@ -65,10 +65,6 @@
     "ecosystem": "substrate",
     "nodes": [
       {
-        "url": "wss://api-polkadot.dwellir.com",
-        "name": "Dwellir node"
-      },
-      {
         "url": "wss://rpc.polkadot.io",
         "name": "Parity node"
       },
@@ -145,10 +141,6 @@
     "ecosystem": "substrate",
     "nodes": [
       {
-        "url": "wss://api-kusama.dwellir.com",
-        "name": "Dwellir node"
-      },
-      {
         "url": "wss://kusama-rpc.polkadot.io",
         "name": "Parity node"
       },
@@ -200,8 +192,8 @@
         "name": "Parity node"
       },
       {
-        "url": "wss://westend-rpc.dwellir.com",
-        "name": "Dwellir node"
+        "name": "Dwellir node",
+        "url": "wss://westend-rpc.n.dwellir.com"
       }
     ],
     "icon": "https://raw.githubusercontent.com/soramitsu/fearless-Android/master/remote-config/assets/icons/chains/white/Westend.svg",
@@ -290,10 +282,6 @@
     },
     "ecosystem": "substrate",
     "nodes": [
-      {
-        "url": "wss://api-assethub-kusama.dwellir.com",
-        "name": "Dwellir node"
-      },
       {
         "url": "wss://kusama-asset-hub-rpc.polkadot.io",
         "name": "Parity node"
@@ -421,10 +409,6 @@
     },
     "ecosystem": "substrate",
     "nodes": [
-      {
-        "url": "wss://api-assethub-polkadot.dwellir.com",
-        "name": "Dwellir node"
-      },
       {
         "url": "wss://polkadot-asset-hub-rpc.polkadot.io",
         "name": "Parity node"
@@ -636,10 +620,6 @@
     },
     "ecosystem": "substrate",
     "nodes": [
-      {
-        "url": "wss://acala-rpc.dwellir.com",
-        "name": "Dwellir node"
-      },
       {
         "url": "wss://acala-rpc-0.aca-api.network",
         "name": "Acala Foundation 0 node"
@@ -1049,8 +1029,12 @@
     "ecosystem": "substrate",
     "nodes": [
       {
-        "url": "wss://api-karura.dwellir.com",
-        "name": "Dwellir node"
+        "url": "wss://karura-rpc-0.aca-api.network",
+        "name": "Acala Foundation 0 node"
+      },
+      {
+        "name": "Dwellir node",
+        "url": "wss://karura-rpc.n.dwellir.com"
       }
     ],
     "icon": "https://raw.githubusercontent.com/soramitsu/fearless-Android/master/remote-config/assets/icons/chains/white/Karura.svg",
@@ -1115,12 +1099,12 @@
     "ecosystem": "substrate",
     "nodes": [
       {
-        "url": "wss://api-shiden.dwellir.com",
-        "name": "Dwellir node"
-      },
-      {
         "url": "wss://rpc.shiden.astar.network",
         "name": "StakeTechnologies node"
+      },
+      {
+        "name": "Dwellir node",
+        "url": "wss://shiden-rpc.n.dwellir.com"
       }
     ],
     "icon": "https://raw.githubusercontent.com/soramitsu/fearless-Android/master/remote-config/assets/icons/chains/white/Shiden.svg",
@@ -1303,12 +1287,12 @@
     "ecosystem": "substrate",
     "nodes": [
       {
-        "url": "wss://api-bifrost-kusama.dwellir.com",
-        "name": "Dwellir node"
-      },
-      {
         "url": "wss://bifrost-rpc.liebi.com/ws",
         "name": "Liebi node"
+      },
+      {
+        "url": "wss://us.bifrost-rpc.liebi.com/ws",
+        "name": "LiebiUS node"
       }
     ],
     "icon": "https://raw.githubusercontent.com/soramitsu/fearless-Android/master/remote-config/assets/icons/chains/white/Bifrost.svg",
@@ -1416,16 +1400,16 @@
     "ecosystem": "substrate",
     "nodes": [
       {
-        "url": "wss://api-astar.dwellir.com",
-        "name": "Dwellir node"
-      },
-      {
         "url": "wss://rpc.astar.network",
         "name": "Astar node"
       },
       {
         "url": "wss://astar.public.curie.radiumblock.co/ws",
         "name": "RadiumBlock node"
+      },
+      {
+        "name": "Dwellir node",
+        "url": "wss://astar-rpc.n.dwellir.com"
       }
     ],
     "icon": "https://raw.githubusercontent.com/soramitsu/fearless-Android/master/remote-config/assets/icons/chains/white/astar.svg",
@@ -1479,10 +1463,6 @@
     ],
     "ecosystem": "substrate",
     "nodes": [
-      {
-        "url": "wss://api-basilisk.dwellir.com",
-        "name": "Dwellir node"
-      },
       {
         "url": "wss://rpc.basilisk.cloud",
         "name": "Basilisk node"
@@ -1581,10 +1561,6 @@
         "name": "Galactic Council node"
       },
       {
-        "url": "wss://rpc.helikon.io/hydradx",
-        "name": "Helikon node"
-      },
-      {
         "url": "wss://hydration.dotters.network",
         "name": "IBP2 node"
       }
@@ -1641,10 +1617,6 @@
     ],
     "ecosystem": "substrate",
     "nodes": [
-      {
-        "url": "wss://api-unique.dwellir.com",
-        "name": "Dwellir node"
-      },
       {
         "url": "wss://ws.unique.network",
         "name": "Geo Load Balancer node"
@@ -1732,12 +1704,12 @@
     "ecosystem": "substrate",
     "nodes": [
       {
-        "url": "wss://api-bifrost-polkadot.dwellir.com",
-        "name": "Dwellir node"
-      },
-      {
         "url": "wss://hk.p.bifrost-rpc.liebi.com/ws",
         "name": "Liebi node"
+      },
+      {
+        "url": "wss://eu.bifrost-polkadot-rpc.liebi.com/ws",
+        "name": "LiebiEU node"
       }
     ],
     "icon": "https://raw.githubusercontent.com/soramitsu/fearless-Android/master/remote-config/assets/icons/chains/white/Bifrost.svg",
@@ -1765,12 +1737,12 @@
     "ecosystem": "substrate",
     "nodes": [
       {
-        "url": "wss://api-litentry.dwellir.com",
-        "name": "Dwellir node"
-      },
-      {
         "url": "wss://rpc.litentry-parachain.litentry.io",
         "name": "Litentry node"
+      },
+      {
+        "name": "Dwellir node",
+        "url": "wss://heima-rpc.n.dwellir.com"
       }
     ],
     "icon": "https://raw.githubusercontent.com/soramitsu/fearless-Android/master/remote-config/assets/icons/chains/white/Litentry.svg",
@@ -1835,6 +1807,10 @@
       {
         "url": "wss://ksm-rpc.stakeworld.io/encointer",
         "name": "Stakeworld node"
+      },
+      {
+        "url": "wss://api.kusama.encointer.org",
+        "name": "Encointer association node"
       }
     ],
     "icon": "https://raw.githubusercontent.com/soramitsu/fearless-Android/master/remote-config/assets/icons/chains/white/encointer.svg",
@@ -2957,15 +2933,11 @@
       },
       {
         "url": "wss://mof2.sora.org",
-        "name": "SORA Parliament Ministry of Finance Node"
+        "name": "SORA Parliament Ministry of Finance Node (mof2.sora.org)"
       },
       {
         "url": "wss://mof3.sora.org",
-        "name": "SORA Parliament Ministry of Finance Node"
-      },
-      {
-        "url": "wss://sora.api.onfinality.io/public-ws",
-        "name": "OnFinality node"
+        "name": "SORA Parliament Ministry of Finance Node (mof3.sora.org)"
       }
     ],
     "icon": "https://raw.githubusercontent.com/soramitsu/fearless-Android/master/remote-config/assets/icons/chains/white/SORA.svg",
@@ -2994,10 +2966,6 @@
     ],
     "ecosystem": "substrate",
     "nodes": [
-      {
-        "url": "wss://api-aleph-zero-mainnet.dwellir.com",
-        "name": "Dwellir node"
-      },
       {
         "url": "wss://ws.azero.dev",
         "name": "Aleph Zero Foundation node"
@@ -3028,12 +2996,12 @@
     "ecosystem": "substrate",
     "nodes": [
       {
-        "url": "wss://api-kusama-bridge-hub.dwellir.com",
-        "name": "Dwellir node"
-      },
-      {
         "url": "wss://kusama-bridge-hub-rpc.polkadot.io",
         "name": "Parity node"
+      },
+      {
+        "name": "Dwellir node",
+        "url": "wss://bridge-hub-kusama-rpc.n.dwellir.com"
       }
     ],
     "icon": "https://raw.githubusercontent.com/soramitsu/fearless-Android/master/remote-config/assets/icons/chains/white/Bridgehub.svg",
@@ -3059,10 +3027,6 @@
     ],
     "ecosystem": "substrate",
     "nodes": [
-      {
-        "url": "wss://api-frequency.dwellir.com",
-        "name": "Dwellir node"
-      },
       {
         "url": "wss://0.rpc.frequency.xyz",
         "name": "Frequency 0 node"
@@ -3218,10 +3182,6 @@
     ],
     "ecosystem": "substrate",
     "nodes": [
-      {
-        "url": "wss://api-pendulum.dwellir.com",
-        "name": "Dwellir node"
-      },
       {
         "url": "wss://rpc-pendulum.prd.pendulumchain.tech",
         "name": "PendulumChain node"
@@ -3772,6 +3732,10 @@
       {
         "url": "https://bsc-testnet-rpc.publicnode.com",
         "name": "PublicNode"
+      },
+      {
+        "url": "https://data-seed-prebsc-1-s1.bnbchain.org:8545",
+        "name": "Public RPC"
       }
     ],
     "icon": "https://raw.githubusercontent.com/soramitsu/fearless-Android/master/remote-config/assets/icons/chains/white/bnbchain.svg",
@@ -3841,6 +3805,10 @@
       {
         "url": "https://ethereum-sepolia-rpc.publicnode.com",
         "name": "PublicNode"
+      },
+      {
+        "url": "https://rpc.sepolia.ethpandaops.io",
+        "name": "Public RPC"
       }
     ],
     "icon": "https://raw.githubusercontent.com/soramitsu/fearless-Android/master/remote-config/assets/icons/tokens/coloured/ETH.svg",
@@ -4014,6 +3982,10 @@
       {
         "url": "wss://polygon-bor-rpc.publicnode.com",
         "name": "Bor public wss"
+      },
+      {
+        "url": "https://polygon.drpc.org",
+        "name": "Public RPC"
       }
     ],
     "icon": "https://raw.githubusercontent.com/soramitsu/fearless-Android/master/remote-config/assets/icons/chains/white/Polygon.svg",
@@ -4358,7 +4330,7 @@
     ]
   },
   {
-    "disabled": false,
+    "disabled": true,
     "chainId": "7001",
     "rank": 14,
     "name": "ZetaChain Testnet",
@@ -4644,20 +4616,12 @@
     "ecosystem": "substrate",
     "nodes": [
       {
-        "url": "wss://xxnetwork-rpc.dwellir.com",
-        "name": "Dwellir node"
-      },
-      {
         "url": "wss://rpc.xx.network",
         "name": "xx Foundation node #1"
       },
       {
         "url": "wss://rpc-hetzner.xx.network",
         "name": "xx Foundation node #2"
-      },
-      {
-        "url": "wss://rpc-do.xx.network",
-        "name": "xx Foundation node #3"
       }
     ],
     "icon": "https://raw.githubusercontent.com/soramitsu/fearless-Android/master/remote-config/assets/icons/chains/white/xxnetwork.svg",
@@ -4707,12 +4671,12 @@
         "name": "RadiumBlock node"
       },
       {
-        "url": "wss://avail-rpc.lgns.net/",
-        "name": "LugaNodes node"
-      },
-      {
         "url": "wss://rpc.avail.stakepool.dev.br/ws",
         "name": "StakePool node"
+      },
+      {
+        "url": "wss://avail.api.onfinality.io/public-ws",
+        "name": "Avail primary node"
       }
     ],
     "options": [
@@ -4825,12 +4789,8 @@
     "ecosystem": "ethereum",
     "nodes": [
       {
-        "url": "https://public-en-cypress.klaytn.net/",
-        "name": "Klaytn Foundation https node"
-      },
-      {
-        "url": "wss://public-en-cypress.klaytn.net/ws",
-        "name": "Klaytn Foundation wss node"
+        "url": "https://public-en.node.kaia.io/",
+        "name": "Kaia Foundation https node"
       },
       {
         "url": "https://klaytn-pokt.nodies.app/",
@@ -4979,12 +4939,12 @@
         "name": "RadiumBlock node"
       },
       {
-        "url": "wss://avail-rpc.lgns.net/",
-        "name": "LugaNodes node"
-      },
-      {
         "url": "wss://rpc.avail.stakepool.dev.br/ws",
         "name": "StakePool node"
+      },
+      {
+        "url": "wss://avail.api.onfinality.io/public-ws",
+        "name": "Avail primary node"
       }
     ],
     "options": [
@@ -5220,10 +5180,6 @@
       }
     ],
     "nodes": [
-      {
-        "url": "wss://api-polkadot-bridge-hub.dwellir.com",
-        "name": "Dwellir node"
-      },
       {
         "url": "wss://polkadot-bridge-hub-rpc.polkadot.io",
         "name": "Parity node"

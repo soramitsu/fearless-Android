@@ -1,3 +1,7 @@
+## Verified Android catalog updates
+
+Refreshed RPC choices in the current Android catalogs using recent chain-identity, node and wallet-read checks. Existing network membership, asset data and XCM route definitions are preserved. ZetaChain Athens keeps its definition in development and the bundled fallback with discovery disabled after its public RPCs failed or returned a stale head.
+
 ## Public TON Connect bridge
 
 TON Mainnet and the development TON Testnet catalogs use `https://connect.ton.org/bridge`. Android reads the bridge URL from the current catalog. Sessions established on the retired bridge need a new connection.

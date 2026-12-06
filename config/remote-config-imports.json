@@ -56,7 +56,7 @@
       "commit": "ca1c2655ff541ae5942d820423962d34fd29d7f9",
       "sourcePath": "chains/v13/chains.json",
       "upstreamSha256": "79a583f08f71139a31e00c825c746891cef50c04aa81318aaa492807757b9cec",
-      "ownedSha256": "32195fd3bb8d8ca06cd686a3963987e1186f5be41c319ac3768a8a4f74e9568c"
+      "ownedSha256": "d74294be9319d8b83d6b0ac5cced4eb68c7a41e4dcfd036fa4d6aeba95e89f54"
     },
     {
       "path": "production/fiat/fiats.json",
@@ -4336,7 +4336,7 @@
       "commit": "f2ed4ccf1d3a6376b60ebd69d823a3f7748ddc4b",
       "sourcePath": "chains/v13/chains_dev.json",
       "upstreamSha256": "5726b01a5364d955e250939c71082c03f97da0dc9512ac9d120c6a2085173d05",
-      "ownedSha256": "a09db3b7aeed4686ac8f6c85fda827d2cc6b6d0e6b09ede16e9debad0a7b9cbb"
+      "ownedSha256": "5a93b778f87ebc3325417b5b825ac4230280ddf8f4b43875bf99439d8dde2b6b"
     },
     {
       "path": "development/chains/v13/chains_dev_prod.json",
@@ -4344,7 +4344,7 @@
       "commit": "f2ed4ccf1d3a6376b60ebd69d823a3f7748ddc4b",
       "sourcePath": "chains/v13/chains_dev_prod.json",
       "upstreamSha256": "8c7f01cd1ee0866df13ac3faa1315007361c96ce067cc062aea2d6e48ccc3235",
-      "ownedSha256": "70bbabae8c17c058e3a26a8f369309fab74bb6b5ea07989054ef5dbfb5ac0433"
+      "ownedSha256": "c44432be3af92d24b7cb968fd05b45f2f06806bcde4e75e98ea9cc11e51a3643"
     },
     {
       "path": "development/fiat/fiats.json",
@@ -5178,6 +5178,7 @@
     "remote-config/remote-config-manifest.json (2026-11-07): an Ed25519-signed list of every configuration file under remote-config/ (all but images) with its SHA-256, sequence 1, key id 292d0fd4c8376d1f (config/remote-config-signing-key.json). 4.3.2+ apps use a fetched file only when the newest signed manifest lists it; it is not an import and has no provenance entry. Re-sign it after every configuration change (scripts/sign-remote-config.py sign, docs/security/remote-config-signing.md).",
     "remote-config/production/chains/v13/chains.json and remote-config/development/chains/v13/chains_dev_prod.json (2026-11-16): give Liberland a second node, wss://liberland-rpc.n.dwellir.com (\"Dwellir node\", after wss://mainnet.liberland.org), the n.dwellir.com host that returned the network's genesis 0x6bd89e052d67a45bb60a9a23e8581053d5e0d619f15cb9865946937e690c42d6 on 2026-11-16, not syncing, with 10 peers and a WebSocket upgrade. Liberland's only node refused connections on 9 November. Only Liberland's node list changes.",
     "Update the Ethereum mainnet XOR ERC-20 identity to the token registered by the SORA v2 Hashi bridge in Ethereum transaction 0xe6f241e0ef2355c5c6906e54d6e71f6e0215bbb0d6115d8b223f71ad94ebe2fd.",
-    "Use the public TON Foundation bridge for TON Connect on TON Mainnet and Testnet. Keep the current production network membership."
+    "Use the public TON Foundation bridge for TON Connect on TON Mainnet and Testnet. Keep the current production network membership.",
+    "Reconcile verified November 19 catalog RPC changes with the current Android catalogs. Disable stalled ZetaChain Athens in development and the bundled fallback."
   ]
 }

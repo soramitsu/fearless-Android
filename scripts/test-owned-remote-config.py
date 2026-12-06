@@ -281,6 +281,21 @@ class OwnedConfigTest(unittest.TestCase):
     def test_imported_repository(self):
         self.assertGreater(VERIFY.verify(ROOT), 600)
 
+    def test_stalled_zetachain_athens_stays_disabled_in_android_catalogs(self):
+        remote = 'remote-config/'
+        production = json.loads((ROOT / (remote + 'production/chains/v13/chains.json')).read_text())
+        self.assertNotIn('7001', {row['chainId'] for row in production})
+        for path in (
+            remote + 'development/chains/v13/chains_dev.json',
+            remote + 'development/chains/v13/chains_dev_prod.json',
+            'runtime/src/main/assets/local_chains.json',
+        ):
+            with self.subTest(path=path):
+                rows = json.loads((ROOT / path).read_text())
+                athens, = (row for row in rows if row['chainId'] == '7001')
+                self.assertIs(athens['disabled'], True)
+                self.assertTrue(athens['assets'])
+
     def test_ton_connect_uses_the_public_bridge(self):
         catalogs = {
             'production/chains/v13/chains.json': {'-239'},

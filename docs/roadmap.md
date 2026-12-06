@@ -1,3 +1,7 @@
+## Android catalog follow-up
+
+Kabocha and the private SORA test endpoints need new network evidence. Review the proposed history and explorer mappings against current services before replacing the current catalog entries. The broader November catalog branch remains available for review.
+
 ## TON Connect catalog rollout
 
 After code-owner review and publication of the signed catalog, exercise a fresh Android QR or deep-link connection through the public bridge. Existing sessions on the retired bridge require reconnection.
