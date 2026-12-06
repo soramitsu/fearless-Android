@@ -1,3 +1,7 @@
+## Ethereum XOR rollout
+
+After code-owner review and publication of the signed catalog, verify the token address on a refreshed Android installation. The next Android package will carry the corrected bundled catalog.
+
 ## Android 4.3.10 (242)
 
 The signed bundle and local 241-to-242 upgrade have passed. Check 242's Vitals after Play publication. Read the stack traces of the clusters `docs/releases/4.3.10.md` lists as not

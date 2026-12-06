@@ -1,3 +1,7 @@
+## Ethereum XOR contract
+
+The Ethereum mainnet catalogs and bundled fallback identify XOR by the ERC-20 contract `0x1D03EbBd6bE00B805702dDe42313dcF44aC1a6Eb`, registered for SORA v2 bridge withdrawals. The portable receiving policy and mutation route manifest bind the revised bundled catalog.
+
 ## Android 4.3.10 (242) crash fix
 
 A view 1768 px wide, such as an unfolded Galaxy Z Fold3, closed the app at every launch while the launch clip played
