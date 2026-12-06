@@ -1298,6 +1298,17 @@ Host tests for core-api, core-db and runtime pass: 1,063 with 14 inherited skips
 (baseline 1,041), including 22 new failure-count, writer and pool cases. A
 schema-84 SQLite replay of the new queries passes. No device run.
 
+## EVM connections after a catalog refresh
+
+The EVM connection pool compares the ordered RPC URLs when the registry reloads a
+chain. A changed list replaces the active connection. A catalog replay with the
+same effective URLs keeps it. The runtime tests exercise reads through the new
+node, pending requests at retired nodes, concurrent refreshes, and WebSocket
+handshakes that finish after a node is retired.
+
+Asset discovery checks the current endpoints in Room before connecting. A
+discovery batch that started before a refresh can reuse the new connection.
+Finishing that batch keeps connections that background sync has already claimed.
 
 ## Local app instrumentation profiles — 26 October 2026
 
