@@ -32,6 +32,9 @@ interface WalletRouter : SecureRouter, WalletRouterApi {
 
     fun openAssetDetails(assetPayload: AssetPayload)
 
+    /** Opens the IrohaConnect session screen for a scanned `iroha://connect` or `irohaconnect://connect` link. */
+    fun openIrohaConnect(link: String?)
+
     fun openAssetDetailsAndPopUpToBalancesList(assetPayload: AssetPayload)
 
     /**
@@ -194,8 +197,6 @@ interface WalletRouter : SecureRouter, WalletRouterApi {
     fun openWalletEmergencyExport()
 
     fun openServiceScreen()
-
-    fun openScoreDetailsScreen(metaId: Long)
 
     fun openCreateSubstrateOrEvmAccountScreen()
     fun openCreateTonAccountScreen()

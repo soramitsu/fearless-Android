@@ -25,6 +25,11 @@ strict release audit:
 
 ## Current Findings
 
+### AndroidX graphics-path 1.0.1
+
+The [AndroidX release notes](https://developer.android.com/jetpack/androidx/releases/graphics#graphics-path-1.0.1) identify the May 1, 2024 release and link its AOSP revision range, ending at [`8a05a22af450d589ef911d772a001a49dcb05b71`, `graphics/graphics-path`](https://android.googlesource.com/platform/frameworks/support/+/8a05a22af450d589ef911d772a001a49dcb05b71/graphics/graphics-path/).
+The verified `androidx.graphics:graphics-path:1.0.1` AAR (SHA-256 `8ca4032b6d79b351f0b59ad4b580eddbb9423e1652f7c958830687f1eee2ec03`) contains four `jni/<abi>/libandroidx.graphics.path.so` entries. The uncompressed bytes for armeabi-v7a, arm64-v8a, x86 and x86_64 match their individual `expected_native_sha256` pins in `scripts/verify-android-aab-identity.sh`. This identifies the published source revision and delivered bytes; it is not an independent reproducible-build attestation.
+
 ### Built From Source During Every Build
 
 `libsr25519java.so` holds every sr25519 key operation of the app (Polkadot,
@@ -96,6 +101,10 @@ and accept each other's signatures.
 no code, manifest or dependency loaded the library.
 
 ### Standard Build Wrapper
+
+For a dependency removal, resolve the local release graph with `./gradlew :app:dependencies --write-locks`; review its report for unresolved nodes even if the task exits successfully. IAS is intentionally disabled in ordinary builds: mirror the reviewed release lock delta into the paired IAS configurations and leave `verifyInternalAppSharingDependencyLocks` to its protected workflow.
+
+Gradle merges checksums into existing metadata. To find obsolete pins, save the reviewed XML, empty only its `components` element locally, then run `./gradlew --no-configure-on-demand :app:help --write-verification-metadata sha256`. Compare coordinates, filenames and **all** checksum values with the saved copy. Absence from `help` alone does not establish retirement: retain entries needed by task-created configurations (including lint, JaCoCo and AAPT2), staged Iroha, and other supported hosts. Never accept fresh bytes solely because the cache supplied them. Recalculate `gradle/verification-metadata.sha256` over the reviewed XML, then run the strict builds and provenance verifier. Never bootstrap pins in CI.
 
 `gradle/wrapper/gradle-wrapper.jar` is the standard Gradle 8.13 wrapper
 bootstrap jar, verified against Gradle's published wrapper checksum. It

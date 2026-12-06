@@ -11,6 +11,22 @@ Check the signed bundle for the optional portrait feature and rehearse the upgra
 
 Qualify the crash fixes from the 4.3.7 Play reports: the EVM recipient and EVM-only wallet icon, the TON Connect bridge and the NFT page mapper. Check in-place upgrades from 4.3.7, 4.2.0 and 3.7.4. Still open: the saved network filter waits up to 60 seconds for a network that was retired; resolve it against the current catalog without dropping a valid filter during startup.
 
+## TON Connect wallets list: Android
+
+Android reaches the connect flow from the wallets-list universal link and `tc://` (21 November 2026). Ship it in a Play release, with #1284's connect.ton.org bridge live in the catalog, then add `android` to `platforms` in the Fearless entry of ton-connect/wallets-list#370. Not done: returning to the dApp's app after a reply (`ret`), and SignData (the device features advertise SendTransaction only).
+
+## Story progress release checks
+
+Exercise timed advance, press-and-hold, both tap directions and completion on the next release candidate. Keep production and IAS locks paired without adding another repository for this view.
+
+## Retire published crowdloan credentials
+
+Coordinate issuer revocation and check older clients first. Only `remote-config/production/crowdloan/polkadot.json` contains nonempty provider keys (lines 14–15 and 36–37). Remove those fields and update its `ownedSha256` record in `config/remote-config-imports.json` (retain the original import hash). Sign the next sequence of `remote-config/remote-config-manifest.json` with the existing owner key: `manifest.files["production/crowdloan/polkadot.json"]` must hash the sanitized bytes. Kusama's fields are empty; its digest need not change unless removing the empty fields too. Publish the manifest and files together; removing a public value does not revoke it.
+
+## Nomis removal follow-ups
+
+Revoke the Nomis client ID and API key with Nomis and delete the `FL_NOMIS_API_KEY` and `FL_NOMIS_CLIENT_ID` repository secrets; no build reads them now. Drop the unused `nomis_wallet_score` table only in a planned schema change with its own migration. Installed apps keep the old `nomis_cache` HTTP cache and the `nomis_multichain_score_enabled` preference until Android clears the cache or the user clears app data; nothing reads either.
+
 ## Android 4.3.7 — 19 November 2026
 
 Qualify the Switch node fix from the chain accounts sheet, including back stacks saved by previous versions, and check the in-place upgrade from 4.3.6.
@@ -25,13 +41,30 @@ Local release qualification is complete. Submit the exact signed 238 artifact to
 
 # Roadmap & Technical Debt
 
+## IrohaConnect follow-ups — 21 November 2026
+
+- **Background sessions:** the session lives in the app process. On the same device the person switches to the browser
+  to use the dApp, and Android may freeze the wallet's process there, so pings stop and requests wait until the wallet is
+  in front again. A foreground service (with its notification) would keep the relay socket served; measure first whether
+  Torii keeps a frozen wallet's socket open.
+- **SORA Nexus:** links stay refused until Nexus's genesis NetworkId is pinned in both wallets (the browser's
+  `UNIVERSAL_WALLET_IROHA_NETWORKS.nexus` and `IrohaConnectProfiles.nexus`) and minamoto.sora.org serves a matching
+  certificate.
+- **Raw signing:** answered with `SIGNING_KEY_REQUIRED` until an SDK can register an off-chain signing key
+  (`SetAccountSigningKeyV1`); then sign raw requests only with that key, inside its envelope.
+- **More reviewable instructions:** only asset transfers and contract-call batches are reviewed; native instructions
+  need a decoder that does not depend on the SDK's native code.
+
 ## One-list wallet home: follow-ups — 16 November 2026
 
 - The home search covers the rows the portfolio shows (zero balances included once searched). Hidden assets and
   reviewed tokens the wallet does not hold yet are still found by the toolbar's full search; folding them into the home
   search, as the extension's 3.0.10 search did, is a separate change.
-- `PortfolioListItem.NetworkHeader`, the collapsed-network preference and Manage's `network:` sections are no longer
-  produced; they can be removed with their tests once no saved state needs them.
+- The collapsed-network preference (a saved key, still read) and Manage's `network:` sections are no longer used;
+  they can be removed with their tests once no saved state needs them. `PortfolioListItem.NetworkHeader` and its
+  toggle were removed on 18 November.
+- A list state without a wallet id still renders one section per network (`AssetsList`); the view model always
+  supplies the wallet id, so only previews and tests reach it. The network sync labels live only there.
 - Network chips show names only; the web chips also show each network's logo.
 
 ## SORA pools: open items from the coverage-campaign fixes — 16 November 2026
@@ -42,8 +75,6 @@ Local release qualification is complete. Submit the exact signed 238 artifact to
 
 ## Coverage-campaign bugs: open items — 16 November 2026
 
-- **`BottomNavigationBar`** is unused (only its preview renders it) and its Polkaswap icon is a layer-list that
-  `painterResource` rejects; remove it or give it vector icons before any screen adopts it.
 - **`.ton` names in sends** are refused by recipient validation; if DNS names are ever accepted, `TonTransferService`
   must resolve them before `MsgAddressInt.parse`.
 
@@ -449,7 +480,8 @@ configuration excludes common, core modules, account, staking, wallet, runtime a
 so of the changed modules it checks only TON Connect and core-backup.
 
 Open: the replaced Play upload certificate is not pinned on master (owner decision);
-the Nomis key that was in the source should be rotated; no device or emulator run
+the Nomis key that was in the source should be revoked (Nomis was removed on
+21 November 2026); no device or emulator run
 covers this port. The Taira balance paging defect is fixed in the follow-up above.
 
 ## dApp signing and cross-chain hardening — 29 October 2026

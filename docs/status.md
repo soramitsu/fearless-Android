@@ -19,6 +19,90 @@ The app manifest explicitly marks portrait hardware optional so Google Play can 
 
 Play reported two 4.3.7 crash clusters. The EVM icon crash (7 events, 2 users) came from drawing an icon from a 19-byte seed and reading byte 31; it fired on Send for any valid EVM recipient and on the home screen of wallets holding only an Ethereum account. The `ChainsRepository.getChain` crash (1 event) is the strict 60-second lookup; the TON Connect bridge observer and the NFT page mapper could reach it without a tap. 4.3.8 (240) fixes all three. Google Play has served 4.3.8 to 100% of Production since 24 November 2026 20:35 UTC. See `docs/releases/4.3.8.md`.
 
+## Bitcoin and Solana logos — 23 November 2026
+
+- `runtime/src/main/assets/native-icons/bitcoin.svg` and `solana.svg` were grey circles with the letters "BT" and "SO".
+  The wallet home, Receive and Send showed those letters (4.3.7 and earlier). They are now the network logos:
+  Bitcoin is this repository's `remote-config/assets/icons/tokens/coloured/BTC.svg` (SHA-256 `b34e548b…97b9`), Solana
+  the web extension's `public/icons/tokens/coloured/SOL.svg` at fearless-wallet-web `4689df2d` (`fb1dcf2e…e27b`). No
+  digest pins these files. `NativeWalletChainsTest` rejects letter placeholders; `AndroidBrandAssetsInstrumentedTest`
+  checks the rendered logo colours instead of white letters.
+## IrohaConnect wallet (Iroha Connect v1, SORA Taira) — 21 November 2026
+
+Branch `feature/iroha-connect-android` (from `release/consolidated-20261110` @`b9ec33e15`). New modules
+`feature-irohaconnect-api` and `feature-irohaconnect-impl`; a port of the browser wallet's IrohaConnect
+(fearless-wallet-web PR #1122). A dApp that uses `@iroha/connect-widget` on Taira can pair with Android through a QR
+scanned on the wallet screen, or through the widget's same-device "Open wallet" link (`irohaconnect://connect?…`, also
+`iroha://connect?…`), which a new intent filter and `WalletEntryIntentPolicy` admit. The session screen opens only
+after the PIN.
+
+- **Links** are parsed strictly: exactly the nine fields, `v=1`, `role=wallet`, the pinned Taira NetworkId and its own
+  Torii root, canonical unpadded base64url, and `sid = blake2b-256("iroha-connect|sid|" || NetworkId || app_pk ||
+  nonce)`. Retired Uranai links, unknown networks, SORA Nexus (NetworkId still unpinned) and foreign relays get their
+  own messages.
+- **Relay:** OkHttp WebSocket to `wss://taira.sora.org/v1/connect/ws?sid=…&role=wallet` with the token in the
+  `iroha-connect.token.v1.*` subprotocol; interceptors are dropped so no logger sees it. Only binary frames are sent
+  (Torii closes a socket on any text frame); the keepalive is a sequenced Connect Ping every 20 s.
+- **Approval** signs the tagged preimage (domain, NetworkId, constraints hash, sid, app key, wallet key, account,
+  permissions hash, relay auth hash) with the account's Ed25519 key, re-derived from the wallet root and checked
+  against the stored key and address first. Session keys: X25519 + HKDF-SHA256, sid-salted, one key per direction;
+  every envelope is a ChaCha20-Poly1305 Norito `EnvelopeV1`, in strict sequence.
+- **Transactions:** a `SignRequestTx` is decoded field by field (LEB128 lengths, u64 counts, the transfer frame's u64
+  container), checked against the iroha-js 0.0.3 codec's canonical rules and re-encoded to the exact bytes before
+  anything is shown. Asset transfers and contract-call batches are reviewable; anything else is refused
+  (`UNSUPPORTED_TRANSACTION`, `INVALID_TRANSACTION`, `WRONG_ACCOUNT`, `WRONG_NETWORK`) and never signed. Approval signs
+  `irohaHash(payload)`. Requests expire after 120 s; a second request while one is open, or one the session did not
+  ask permission for, is refused. Raw requests get `SIGNING_KEY_REQUIRED`.
+- **Not yet:** a background session lives only while the process runs (no foreground service), so on the same device
+  Android may freeze the socket while the person is in the browser; Nexus stays refused until its NetworkId is pinned.
+
+- **Accounts:** a wallet's stored Taira row when it has one; otherwise the account its universal root derives
+  (`UniversalWalletSlot.TAIRA`), as the browser wallet does. No Android chain catalog lists Taira yet, so the account
+  upgrade never adds that row and imported wallets would otherwise offer no account.
+- **Threads:** the session runs on its own thread, and signing (secret reads and key derivation) runs outside its
+  event loop. On the shared IO pool the app's chain sync starved the keepalive, and Torii dropped the session.
+
+Validation (local; this project has no CI):
+
+- Unit tests: 45 in the two new modules, plus the touched app and wallet classes (RootViewModel, WalletEntryIntent,
+  WalletRootActivity, BalanceListViewModel: 75). The vectors (`src/test/resources/irohaconnect/web-vectors.json`) come
+  from the browser wallet's own code at 6f1fc6b5 and the upstream iroha-js 0.0.3 SDK (`src/test/vector-generator`):
+  29 links, frames, keys and envelopes, 72 transaction payloads (reviewed or refused with the same code), and four
+  complete app-SDK sessions that the Android service replays byte for byte. `detektAll` is clean.
+- Live, 21 November 2026, on an API 34 emulator with the debug build and the public `abandon … about` phrase
+  (`live.sh`): the upstream SDK registered a session on https://taira.sora.org and launched `irohaconnect://` on the
+  unlocked wallet (an earlier cold start through the link stopped at the PIN first and opened the session screen after
+  it); the SDK verified the approval for `testuﾛ1Pc…687Y`, the transfer (0.001 XOR) and
+  contract-call signatures verified against their payload hashes, the session stayed up across 45 s of Connect pings,
+  the raw request was answered `SIGNING_KEY_REQUIRED`, and the dApp's close showed as such. Nothing was submitted.
+
+## Nomis scoring removed — 21 November 2026
+
+The app no longer sends wallet or recipient addresses to the Nomis API (`api.nomis.cc`). Removed: the score star on wallets, toolbars, the send recipient and address history; the wallet score sheet and its wallet-options button; the settings switch; the low-score warning on send; the 12-hourly background score sync; and the client with its `NOMIS_*` BuildConfig fields and the release workflow's `FL_NOMIS_*` secrets. The phishing-list warning on send is unchanged. The `nomis_wallet_score` table and `NomisScoresDao` stay, unused, so schema 84 and its identity hash do not change.
+
+Local unit tests (debug): common 1,502, account API 106, account 1,438, wallet 1,579, TON Connect 260, app 451; no failures or skips. One wallet run failed `SwapDetailFragmentRobolectricTest` on an exception leaked by the earlier `TransactionDetailFragmentsRobolectricTest`; that class alone and the full wallet module then passed. `:app:assembleDebug`, the app, common and account androidTest compiles, `detektAll` and `scripts/test-android-play-release-guards.sh` (4 positive, 128 negative cases) pass. No device run.
+
+## TON Connect links start the connection — 21 November 2026
+
+A dApp's TON Connect link now opens the same connect flow as the scanner (manifest, `TonConnectionDetails` approval, reply over the bridge), from both ways a listed wallet is reached:
+
+- **Links opened in the app:** `https://fearlesswallet.io/ton-connect/?v=2&id=…&r=…` (the universal link of the wallets-list entry, a verified App Link) and `tc://?v=2&id=…&r=…` (new manifest filter, admitted by `WalletEntryIntentPolicy` only with nothing before the query). `RootViewModel` acts on them only once the wallet is unlocked and the PIN screen is gone; nothing is fetched for a link before that, and the approval waits for the PIN again if the wallet locks while the manifest loads. A link delivered again while its approval is open is ignored. A host restored after process death or a configuration change does not hand its link on again.
+- **Scanners:** the TON Connect connections scanner and the wallet's QR scanner accept the universal link as well as `tc://`. Before, the wallet scanner opened Send with the universal link as the address.
+- **One strict parser,** `TonConnectLink.parse`: `tc://` or exactly the universal link, protocol version 2, one 64-hex client id, one ConnectRequest naming at least one item; the query is form-decoded (`+` is a space) and a repeated parameter is rejected. `ret` is ignored: the wallet does not switch back to the dApp. An invalid link shows "This TON Connect link is not valid. Open a new one from the dApp." (8 locales). Before, a wrong client id or empty request was reported and the flow carried on to `clientId!!`.
+- The reply still goes to the catalog's `tonBridgeUrl`; production needs #1284 (connect.ton.org) for any TON Connect connection to complete.
+
+Tests: `TonConnectLinkTest` (both link forms, the `trace_id` and `ret` that SDK 4 adds, form decoding, case, rejected bases, versions, client ids, requests, percent-encoding), `TonConnectLinkConnectionTest`, `RootViewModelTonConnectLinkTest` (PIN first, PIN screen replaced, relock during the manifest read, invalid links, repeated delivery), `WalletEntryIntentPolicyTest`, `WalletRootActivityTest` (a restored host drops its link), and both scanners' tests. Local unit tests (debug): TON Connect API 44, TON Connect 266, app 464, wallet `BalanceList*` 60; no failures or skips. `detektAll` passes. The branch merges cleanly with #1285 (Iroha Connect).
+
+## Story progress — 20 November 2026
+
+The stories screen uses an app-owned segmented progress view. Neither the app nor legacy crowdloan recovery declares the former JitPack library. Its AAR had no Android manifest components; the release component inventory is unchanged.
+
+`StoryProgressViewTest` exercises timed advance, pause/resume, reverse/skip, detach/reattach and one-shot completion on Robolectric API 36 without a wallet or network.
+
+## Retired crowdloan providers — 20 November 2026
+
+Android no longer packages the retired contribution-provider snapshots. Legacy recovery reads relay storage, not provider credentials. Historical database migration seeds are unchanged. Published signed configuration still requires owner cleanup.
+
 ## Android production rollout — 19 November 2026
 
 Google Play serves Android 4.3.6 (238), targeting API 36, to 100% of the production audience. A Play crash trace from 4.3.5 exposed a Switch node crash that was reproducible on the 4.3.6 source. The fix is in the 4.3.7 (239) candidate.
@@ -32,6 +116,29 @@ The signed 238 artifact is bound to `7030be7a12fe`. The full 11,806-case unit ru
 > Historical qualification receipts named in this document are retained in the local consolidation recovery archive, outside the public source tree. They are not current release approval. See `docs/public-source-qualification.md` for the published source checks and remaining release gates.
 
 # Status Summary
+
+## Wallet home polish: the network named once, clean gutters, a one-line search hint — 18 November 2026
+
+Branch `claude/android-home-polish-20261117` (from `c8dc923c4`). UI, presentation and dead code only; no key, signing,
+storage, migration or remote-config code is touched.
+
+- **A row names its network once.** The one list printed the network on a line above each row and again inside it
+  ("Polkadot" over "POLKADOT · POLKADOT"). The line above is gone; the row's caption is the token's name and its
+  network ("TETHER · MOONBEAM"), and a native token named after its network is one name ("POLKADOT"). Where the list
+  already names the network, under the selected network chip or under a network header, the caption keeps to the token
+  ("TETHER"). Read aloud, every row says its token and network once, in plain case ("Tether, Moonbeam").
+- **Nothing shows beside a resting row.** The Send / Receive / Hide actions behind a row waited just outside it and
+  showed as a dark sliver in the page gutter. They now exist only while the row is swiped their way (they fade in over
+  the first 40 dp), so nothing is drawn or tappable there at rest. The same actions are the row's accessibility
+  actions, since a screen reader cannot swipe a row.
+- **The shared search hint keeps to one line** at every text size and ends in an ellipsis when it does not fit
+  (at 200 % "Search tokens and networks" wrapped and outgrew the field).
+- **Removed, unused:** `BottomNavigationBar` with its `NavigationItem` and the `ic_nav_settings` drawable only it
+  named; the success sheet's hash-actions observer and external-actions sheet (its event was never sent) with the
+  view model's unused `ExternalAccountActions` side; `PortfolioListItem.NetworkHeader` and its toggle callback
+  (never produced since the one list).
+- Tests: `AssetListItemTest`, `AssetListItemNetworkNamingTest`, `SwipeBoxTest`, `SwipeBoxGutterTest` (pixels),
+  `CorneredInputTest`, `WalletOneListRobolectricTest`, `WalletOneListScreenshotTest` (captures at default and 200 % text).
 
 ## The wallet home is one searchable token list — 16 November 2026
 
@@ -142,8 +249,8 @@ failed before its fix.
 - The hidden PIN recovery panel kept an indeterminate spinner animating under the PIN pad.
 - Previews only: AccountInfo and join-pool previews passed a `Painter` to Coil.
 
-Not changed: `BottomNavigationBar` (its layer-list icon fails in `painterResource`) is used by no screen, only its own
-preview; TON `.ton` recipient names never reach `TonTransferService`, because send validation accepts only raw and
+`BottomNavigationBar` (its layer-list icon failed in `painterResource`; used by no screen, only its own preview) was
+removed on 18 November. Not changed: TON `.ton` recipient names never reach `TonTransferService`, because send validation accepts only raw and
 user-friendly addresses. Evidence: `build/reports/android-bugfix-batch-20261116/` in the workspace.
 
 ## One line again: 4.3.5 (237) inside the consolidated branch — 16 November 2026
@@ -1122,7 +1229,8 @@ configuration excludes common, core modules, account, staking, wallet, runtime a
 so of the changed modules it checks only TON Connect and core-backup.
 
 Open: the replaced Play upload certificate is not pinned on master (owner decision);
-the Nomis key that was in the source should be rotated; no device or emulator run
+the Nomis key that was in the source should be revoked (Nomis was removed on
+21 November 2026); no device or emulator run
 covers this port. The Taira balance paging defect is fixed in the follow-up above.
 
 ## dApp signing and cross-chain hardening — 29 October 2026

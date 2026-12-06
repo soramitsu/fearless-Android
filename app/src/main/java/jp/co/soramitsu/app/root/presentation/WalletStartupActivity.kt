@@ -77,7 +77,8 @@ internal fun Intent.toWalletInternalHandoff(
                 addFlags(sourceFlags and WALLET_URI_GRANT_FLAGS)
             }
             WalletEntryData.BUY_PROVIDER_REDIRECT,
-            WalletEntryData.TON_CONNECT_LINK -> {
+            WalletEntryData.TON_CONNECT_LINK,
+            WalletEntryData.IROHA_CONNECT_LINK -> {
                 action = Intent.ACTION_VIEW
                 data = sourceData
             }
@@ -486,6 +487,21 @@ abstract class WalletGateActivity : AppCompatActivity() {
         const val STATE_PAYLOAD_SEQUENCE = "wallet_startup_payload_sequence"
         const val NO_PAYLOAD_SEQUENCE = -1L
     }
+}
+
+/** Whether this Intent carries a dApp's TON Connect link that the wallet would act on. */
+internal fun Intent.carriesTonConnectLink(): Boolean {
+    return WalletEntryIntentPolicy.admit(
+        action = action,
+        uri = data?.let { uri ->
+            WalletEntryUri(
+                scheme = uri.scheme,
+                encodedAuthority = uri.encodedAuthority,
+                encodedPath = uri.encodedPath
+            )
+        },
+        type = type
+    ) == WalletEntryData.TON_CONNECT_LINK
 }
 
 private const val WALLET_URI_GRANT_FLAGS =

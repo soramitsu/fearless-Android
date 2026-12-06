@@ -34,20 +34,6 @@
   <string name="account_export_password_change">Alterar senha</string>
   <string name="account_export_warning_message">Partilhar ou copiar o seu segredo é uma operação de alto risco, não o envie a ninguém. Gostaria de continuar com o processo de partilhar/copiar?</string>
   <string name="account_export_warning_title">Seja cuidadoso</string>
-  <string name="account_stats_description_text">Sua Pontuação Multichain é baseada na sua jornada on-chain através de 3 ecossistemas: Ethereum, Polygon e Binance Smart Chain</string>
-  <string name="account_stats_error_message">Não foi possível obter a pontuação da conta. Tente novamente mais tarde.</string>
-  <string name="account_stats_hold_tokens_usd_title">Tokens mantidos em USD</string>
-  <string name="account_stats_avg_transaction_time_title">Tempo médio de transação</string>
-  <string name="account_stats_max_transaction_time_title">Tempo máximo de transação</string>
-  <string name="account_stats_min_transaction_time_title">Tempo mínimo de transação</string>
-  <string name="account_stats_native_balance_usd_title">Saldo nativo em USD</string>
-  <string name="account_stats_rejected_transactions_title">Transações rejeitadas</string>
-  <string name="account_stats_title">Sua pontuação</string>
-  <string name="account_stats_total_transactions_title">Total de transações</string>
-  <string name="account_stats_unavailable_text">Você não possui uma conta compatível com EVM. Se quiser ver a pontuação, adicione-a pela opção \"Importar carteira\".</string>
-  <string name="account_stats_updated_title">Atualizado</string>
-  <string name="account_stats_wallet_age_title">Idade da carteira</string>
-  <string name="account_stats_wallet_option_title">Mostrar pontuação da carteira</string>
   <string name="account_import_ethereum_raw_seed_placeholder">A seed original para contas da ETH (64 símbolos hexadecimais)</string>
   <string name="account_import_invalid_keystore">Restauro do JSON inválido. Por favor, certifique-se de que a entrada contém um JSON válido.</string>
   <string name="account_import_invalid_seed">A seed é inválida. Por favor, certifique-se de que a sua entrada contém 64 símbolos hexadecimais.</string>
@@ -1300,10 +1286,6 @@
 
   <string name="common_host">Host</string>
 
-  <plurals name="common_months_format">
-    <item quantity="one">%d month</item>
-    <item quantity="other">%d months</item>
-  </plurals>
 
   <string name="common_more">More</string>
 
@@ -1459,19 +1441,14 @@
 
   <string name="onboarding_banner_ton_ecosystem_title">Connect to the fastest growing ecosystem ever</string>
 
-  <string name="profile_account_score_title">Nomis multichain score</string>
 
   <string name="profile_tonconnect_title">Ton connect</string>
 
   <string name="profile_walletconnect_title">WalletConnect</string>
 
-  <string name="scam_description_lowscore_text">The address you are about to transfer to has low onchain activity, which may indicate a potential scammer or sybil attacker</string>
 
-  <string name="scam_info_nomis_name">Nomis multi-chain score</string>
 
-  <string name="scam_info_nomis_reason_text">Low network activity</string>
 
-  <string name="scam_info_nomis_subtype_text">Proceed with caution</string>
 
   <string name="send_all_and_reap_account">Send all tokens and reap the account</string>
 
@@ -1502,6 +1479,7 @@
   <string name="ton_connect_alert_subtitle">Be sure to check the service address before connecting the wallet</string>
 
   <string name="ton_connect_alert_title">Review dApp info</string>
+  <string name="ton_connect_invalid_link">Este link do TON Connect não é válido. Abra um novo link no dApp.</string>
 
   <string name="ton_tonviewer_action_title">View in Tonviewer</string>
 
@@ -1877,4 +1855,49 @@
   <string name="substrate_password_choice_nfkd">Todos os apps Fearless</string>
   <string name="substrate_password_choice_nfc">Extensão de navegador anterior</string>
   <string name="substrate_password_choice_as_typed">Extensão de navegador 3.0, como digitado</string>
+  <string name="iroha_connect_title">IrohaConnect</string>
+  <string name="iroha_connect_connecting">Aguardando o dApp abrir a sessão…</string>
+  <string name="iroha_connect_relay">Relay</string>
+  <string name="iroha_connect_permissions">Permissões solicitadas</string>
+  <string name="iroha_connect_resources">Recursos</string>
+  <string name="iroha_connect_choose_account">Escolha a conta para conectar</string>
+  <string name="iroha_connect_no_accounts">Nenhuma das suas carteiras tem uma conta Taira.</string>
+  <string name="iroha_connect_connected_account">Conta conectada</string>
+  <string name="iroha_connect_waiting_requests">Conectado. As solicitações do dApp aparecem aqui.</string>
+  <string name="iroha_connect_review_transfer">Solicitação de transferência</string>
+  <string name="iroha_connect_review_contract_calls">Solicitação de chamada de contrato</string>
+  <string name="iroha_connect_review_scope">Escopo do ativo</string>
+  <string name="iroha_connect_review_max_fee">Taxa máxima</string>
+  <string name="iroha_connect_review_fee_sponsor">Patrocinador da taxa</string>
+  <string name="iroha_connect_review_gas_limit">Limite de gas</string>
+  <string name="iroha_connect_review_valid_for">Válida por</string>
+  <string name="iroha_connect_review_seconds">%1$s s</string>
+  <string name="iroha_connect_review_nonce">Nonce</string>
+  <string name="iroha_connect_review_metadata">Metadados</string>
+  <string name="iroha_connect_review_entrypoint">Ponto de entrada</string>
+  <string name="iroha_connect_review_contract">Contrato</string>
+  <string name="iroha_connect_review_arguments">Argumentos</string>
+  <string name="iroha_connect_review_arguments_value">%1$s bytes, SHA-256 %2$s</string>
+  <string name="iroha_connect_review_no_arguments">Nenhum</string>
+  <string name="iroha_connect_review_code_hash">Hash do código</string>
+  <string name="iroha_connect_review_payload_hash">Hash do payload a assinar</string>
+  <string name="iroha_connect_error_invalid_link">Este link do IrohaConnect é inválido.</string>
+  <string name="iroha_connect_error_retired_link">Este dApp usa uma versão desativada do IrohaConnect. Peça que ele atualize.</string>
+  <string name="iroha_connect_error_unknown_network">Este link é de uma rede que o Fearless não suporta.</string>
+  <string name="iroha_connect_error_network_unavailable">A SORA Nexus ainda não está disponível para o IrohaConnect.</string>
+  <string name="iroha_connect_error_wrong_node">Este link indica um relay que não é o nó da própria rede.</string>
+  <string name="iroha_connect_error_connection_lost">A conexão com o dApp foi perdida.</string>
+  <string name="iroha_connect_error_open_timeout">O dApp não abriu a sessão a tempo.</string>
+  <string name="iroha_connect_error_protocol">O dApp enviou uma mensagem inválida, por isso a sessão foi encerrada.</string>
+  <string name="iroha_connect_notice_raw_signing">Solicitação de assinatura de dados brutos recusada: o Fearless só assina transações revisadas.</string>
+  <string name="iroha_connect_notice_unsupported">Transação recusada: o Fearless não consegue exibi-la por completo.</string>
+  <string name="iroha_connect_notice_invalid">Transação inválida recusada.</string>
+  <string name="iroha_connect_notice_wrong_account">Transação de outra conta recusada.</string>
+  <string name="iroha_connect_notice_permission">Transação recusada: o dApp não pediu essa permissão.</string>
+  <string name="iroha_connect_notice_in_progress">Segunda solicitação recusada enquanto outra está aberta.</string>
+  <string name="iroha_connect_notice_expired">A solicitação expirou e foi recusada.</string>
+  <string name="iroha_connect_notice_dapp_closed">O dApp encerrou a sessão.</string>
+  <string name="iroha_connect_action_locked">Desbloqueie o Fearless para aprovar esta solicitação.</string>
+  <string name="iroha_connect_action_cannot_sign">Esta carteira não pode assinar por esta conta.</string>
+  <string name="iroha_connect_action_unavailable">Esta solicitação não está mais disponível.</string>
 </resources>

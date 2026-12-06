@@ -34,7 +34,6 @@
   <string name="account_export_password_change">Ganti Password</string>
   <string name="account_export_warning_message">Membagikan atau menyalin rahasia Anda adalah operasi berisiko tinggi, jangan kirimkan kepada siapa pun. Apakah Anda ingin melanjutkan proses berbagi / menyalin?</string>
   <string name="account_export_warning_title">Hati-hati</string>
-  <string name="account_stats_avg_transaction_time_title">Waktu transaksi rata-rata</string>
   <string name="account_import_ethereum_raw_seed_placeholder">Akun ETH benih mentah (64 simbol hex)</string>
   <string name="account_import_invalid_keystore">Pemulihan json tidak valid. Harap pastikan bahwa masukan berisi json yang valid.</string>
   <string name="account_import_invalid_seed">Benih tidak valid. Harap pastikan bahwa masukan Anda berisi 64 simbol hex.</string>
@@ -44,19 +43,6 @@
   <string name="account_import_wrong_network" formatted="false">Jaringan di JSON adalah %s , tidak cocok dengan %s . Yang terakhir akan digunakan untuk mengimpor akun.</string>
   <string name="account_info_title">Akun</string>
   <string name="account_needed_message">Anda tidak memiliki akun untuk jaringan ini, Anda bisa membuat atau mengimpor akun.</string>
-  <string name="account_stats_description_text">Skor Multichain Anda didasarkan pada perjalanan on-chain Anda melalui 3 ekosistem: Ethereum, Polygon, dan Binance Smart Chain</string>
-  <string name="account_stats_error_message">Tidak dapat mengambil informasi skor akun. Silakan coba lagi nanti.</string>
-  <string name="account_stats_hold_tokens_usd_title">Token yang dimiliki (USD)</string>
-  <string name="account_stats_max_transaction_time_title">Waktu transaksi maksimum</string>
-  <string name="account_stats_min_transaction_time_title">Waktu transaksi minimum</string>
-  <string name="account_stats_native_balance_usd_title">Saldo native dalam USD</string>
-  <string name="account_stats_rejected_transactions_title">Transaksi yang ditolak</string>
-  <string name="account_stats_title">Skor Anda</string>
-  <string name="account_stats_total_transactions_title">Total transaksi</string>
-  <string name="account_stats_unavailable_text">Anda tidak memiliki akun yang kompatibel dengan EVM. Jika ingin melihat skor, tambahkan melalui opsi \"Impor dompet\".</string>
-  <string name="account_stats_updated_title">Diperbarui</string>
-  <string name="account_stats_wallet_age_title">Usia dompet</string>
-  <string name="account_stats_wallet_option_title">Tampilkan skor dompet</string>
   <string name="account_needed_title">Akun dibutuhkan</string>
   <string name="account_no_chain_projection">Ditemukan</string>
   <string name="account_option">Opsi akun</string>
@@ -1309,10 +1295,6 @@
 
   <string name="banners_demeter_title">Demeter Protocol</string>
 
-  <plurals name="common_months_format">
-    <item quantity="one">%d month</item>
-    <item quantity="other">%d months</item>
-  </plurals>
 
   <string name="common_more">More</string>
 
@@ -1446,17 +1428,12 @@
 
   <string name="onboarding_banner_ton_ecosystem_title">Connect to the fastest growing ecosystem ever</string>
 
-  <string name="profile_account_score_title">Nomis multichain score</string>
 
   <string name="profile_tonconnect_title">Ton connect</string>
 
-  <string name="scam_description_lowscore_text">The address you are about to transfer to has low onchain activity, which may indicate a potential scammer or sybil attacker</string>
 
-  <string name="scam_info_nomis_name">Nomis multi-chain score</string>
 
-  <string name="scam_info_nomis_reason_text">Low network activity</string>
 
-  <string name="scam_info_nomis_subtype_text">Proceed with caution</string>
 
   <string name="sora_bridge_low_amount_format_alert_2">Currently, there\'s a min. amount %s for bridging to ensure the stability and security. We appreciate your understanding.</string>
 
@@ -1481,6 +1458,7 @@
   <string name="ton_connect_alert_subtitle">Be sure to check the service address before connecting the wallet</string>
 
   <string name="ton_connect_alert_title">Review dApp info</string>
+  <string name="ton_connect_invalid_link">Tautan TON Connect ini tidak valid. Buka tautan baru dari dApp.</string>
 
   <string name="ton_tonviewer_action_title">View in Tonviewer</string>
 
@@ -1840,4 +1818,49 @@
   <string name="substrate_password_choice_nfkd">Semua aplikasi Fearless</string>
   <string name="substrate_password_choice_nfc">Ekstensi browser versi lama</string>
   <string name="substrate_password_choice_as_typed">Ekstensi browser 3.0, sesuai ketikan</string>
+  <string name="iroha_connect_title">IrohaConnect</string>
+  <string name="iroha_connect_connecting">Menunggu dApp membuka sesi…</string>
+  <string name="iroha_connect_relay">Relay</string>
+  <string name="iroha_connect_permissions">Izin yang diminta</string>
+  <string name="iroha_connect_resources">Sumber daya</string>
+  <string name="iroha_connect_choose_account">Pilih akun untuk dihubungkan</string>
+  <string name="iroha_connect_no_accounts">Tidak ada dompet Anda yang memiliki akun Taira.</string>
+  <string name="iroha_connect_connected_account">Akun terhubung</string>
+  <string name="iroha_connect_waiting_requests">Terhubung. Permintaan dari dApp akan muncul di sini.</string>
+  <string name="iroha_connect_review_transfer">Permintaan transfer</string>
+  <string name="iroha_connect_review_contract_calls">Permintaan panggilan kontrak</string>
+  <string name="iroha_connect_review_scope">Cakupan aset</string>
+  <string name="iroha_connect_review_max_fee">Biaya maksimum</string>
+  <string name="iroha_connect_review_fee_sponsor">Sponsor biaya</string>
+  <string name="iroha_connect_review_gas_limit">Batas gas</string>
+  <string name="iroha_connect_review_valid_for">Berlaku selama</string>
+  <string name="iroha_connect_review_seconds">%1$s dtk</string>
+  <string name="iroha_connect_review_nonce">Nonce</string>
+  <string name="iroha_connect_review_metadata">Metadata</string>
+  <string name="iroha_connect_review_entrypoint">Titik masuk</string>
+  <string name="iroha_connect_review_contract">Kontrak</string>
+  <string name="iroha_connect_review_arguments">Argumen</string>
+  <string name="iroha_connect_review_arguments_value">%1$s byte, SHA-256 %2$s</string>
+  <string name="iroha_connect_review_no_arguments">Tidak ada</string>
+  <string name="iroha_connect_review_code_hash">Hash kode</string>
+  <string name="iroha_connect_review_payload_hash">Hash payload yang akan ditandatangani</string>
+  <string name="iroha_connect_error_invalid_link">Tautan IrohaConnect ini tidak valid.</string>
+  <string name="iroha_connect_error_retired_link">dApp ini memakai versi IrohaConnect yang sudah dihentikan. Minta dApp memperbarui.</string>
+  <string name="iroha_connect_error_unknown_network">Tautan ini untuk jaringan yang tidak didukung Fearless.</string>
+  <string name="iroha_connect_error_network_unavailable">SORA Nexus belum tersedia untuk IrohaConnect.</string>
+  <string name="iroha_connect_error_wrong_node">Tautan ini menyebut relay yang bukan node milik jaringan itu sendiri.</string>
+  <string name="iroha_connect_error_connection_lost">Koneksi ke dApp terputus.</string>
+  <string name="iroha_connect_error_open_timeout">dApp tidak membuka sesi tepat waktu.</string>
+  <string name="iroha_connect_error_protocol">dApp mengirim pesan tidak valid, jadi sesi ditutup.</string>
+  <string name="iroha_connect_notice_raw_signing">Permintaan tanda tangan data mentah ditolak: Fearless hanya menandatangani transaksi yang telah ditinjau.</string>
+  <string name="iroha_connect_notice_unsupported">Transaksi ditolak karena Fearless tidak dapat menampilkannya secara lengkap.</string>
+  <string name="iroha_connect_notice_invalid">Transaksi tidak valid ditolak.</string>
+  <string name="iroha_connect_notice_wrong_account">Transaksi untuk akun lain ditolak.</string>
+  <string name="iroha_connect_notice_permission">Transaksi ditolak karena dApp tidak meminta izin untuk itu.</string>
+  <string name="iroha_connect_notice_in_progress">Permintaan kedua ditolak saat masih ada permintaan yang terbuka.</string>
+  <string name="iroha_connect_notice_expired">Permintaan kedaluwarsa dan ditolak.</string>
+  <string name="iroha_connect_notice_dapp_closed">dApp mengakhiri sesi.</string>
+  <string name="iroha_connect_action_locked">Buka kunci Fearless untuk menyetujui permintaan ini.</string>
+  <string name="iroha_connect_action_cannot_sign">Dompet ini tidak dapat menandatangani untuk akun ini.</string>
+  <string name="iroha_connect_action_unavailable">Permintaan ini sudah tidak tersedia.</string>
 </resources>
