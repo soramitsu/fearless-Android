@@ -4,7 +4,14 @@ The owner approved the Yatagarasu brand on 2026-11-10: the three-legged crow cre
 animated crow with its eagle-and-crow call. It replaces the winged-sun badge. The shared kit
 (`fearless-yatagarasu-brand-kit`, generated from the design package `design/yatagarasu-20261110`, package r3) is not
 committed anywhere; its `manifest.json` has SHA-256
-`19675ac743881b28bcae83a24f3ee15702c5a8af2b7a5d901c858848c4d74cd7` (kit v4, 2026-11-15). Kit v4 adds `tokens/shikiban.json`
+`3c3c5af31a3cbffe81485951a9891efdd5d62b71b486543563e65dcb69c625ce` (2026-12-12).
+
+The 740 ms Yatagarasu send sound combines a [bald eagle recorded at Yellowstone by the National Park Service](https://www.nps.gov/subjects/sound/sounds-bald-eagle.htm)
+([public domain](https://www.nps.gov/subjects/sound/gallery.htm)) with [Crows #2 by Joseph Sardin](https://bigsoundbank.com/crows-2-s0956.html)
+([CC0](https://creativecommons.org/publicdomain/zero/1.0/)). The centered mix replaces the previous send sound.
+All other Android kit inputs match kit v4 (`19675ac7…4cd7`, 2026-11-15).
+
+Kit v4 adds `tokens/shikiban.json`
 (the launch flight, the sync dial, the seal, the loader and the lattice); every file of kit v3 (`e49da29b…db84`) is
 byte-identical in it. Kit v3 added the launch clip, the
 two transfer sounds, the haptic patterns, the solar geometry and the sky card for the owner's 2026-11-13 request ("make the

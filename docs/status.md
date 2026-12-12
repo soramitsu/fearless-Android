@@ -1,3 +1,7 @@
+## Yatagarasu send sound — 12 December 2026
+
+The 740 ms eagle and crow call plays when the network accepts a wallet transfer, cross-chain transfer or NFT send. Settings → Preferences → Sound effects starts on and keeps the user's choice. Silent and vibrate modes mute the call. The receive sound and welcome call are unchanged.
+
 ## Verified Android catalog updates
 
 Refreshed RPC choices in the current Android catalogs using recent chain-identity, node and wallet-read checks. Existing network membership, asset data and XCM route definitions are preserved. ZetaChain Athens keeps its definition in development and the bundled fallback with discovery disabled after its public RPCs failed or returned a stale head.

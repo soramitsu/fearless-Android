@@ -28,10 +28,8 @@ SVG = "http://www.w3.org/2000/svg"
 ET.register_namespace("android", ANDROID)
 ET.register_namespace("aapt", AAPT)
 
-# SHA-256 of the kit's manifest.json (fearless-yatagarasu-brand-kit, design package r3, kit v4 of 2026-11-15: the
-# shikiban tokens and still were added; every file of kit v3 e49da29b…db84, which added the launch clip, the transfer
-# sounds, the haptic patterns, the solar geometry and the sky card, is byte-identical in it).
-KIT_MANIFEST_SHA256 = "19675ac743881b28bcae83a24f3ee15702c5a8af2b7a5d901c858848c4d74cd7"
+# Kit v4 with the 2026-12-12 Yatagarasu send call. Other Android inputs are unchanged.
+KIT_MANIFEST_SHA256 = "3c3c5af31a3cbffe81485951a9891efdd5d62b71b486543563e65dcb69c625ce"
 # Every kit file the app consumes, at its kit path; the in-repo copy keeps the same path under COPY.
 PINS = {
     "masters/fearless-crest.svg": "0dddb03fc97971d0c9226e6ed052565dfe52e75681b1df99f5b3c356f75bede5",
@@ -61,7 +59,7 @@ PINS = {
     # Kit v3 (2026-11-13): launch, feel and sound.
     "hero/launch-ignite.mp4": "feae6a992e9385c89f6ca84e96e0cd3381e9ec16075974147b2f23424ad53fea",
     "hero/launch-timeline.json": "310a7a84148ede4bfcaeca479f5e46522d9e591299687cae3c2055ba101b2f4d",
-    "audio/send.m4a": "f1fb4969c2e4bdd8eeb93352ae10d6e39c884b297e44ffb7122c7f5ed4b8e8be",
+    "audio/send.m4a": "9e258cf65db8e91d8200b9522b1327eebf63c6a625007be956e010ad0438e8ec",
     "audio/receive.m4a": "ac85389cbf68db5a1c4e75ae685c6b26e7dfefc132e38eb17215189924678811",
     "tokens/haptics.json": "4e0a0189294975f09b749115a6132d31408bf0f01f2a3cd80d21a2b55b05b426",
     "tokens/solar-geometry.json": "0e544952f4cd25efc4483a3ef0e8b43c3e570aa7fb98b69ecee725c9aaa29648",

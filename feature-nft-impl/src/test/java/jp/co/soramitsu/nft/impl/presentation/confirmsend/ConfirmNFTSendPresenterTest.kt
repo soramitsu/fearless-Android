@@ -4,9 +4,13 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkObject
+import io.mockk.unmockkObject
 import io.mockk.verify
 import jp.co.soramitsu.account.api.domain.interfaces.AccountInteractor
 import jp.co.soramitsu.account.api.domain.model.MetaAccount
+import jp.co.soramitsu.common.feedback.FeedbackCue
+import jp.co.soramitsu.common.feedback.TransferFeedback
 import jp.co.soramitsu.common.resources.ResourceManager
 import jp.co.soramitsu.core.models.Ecosystem
 import jp.co.soramitsu.nft.domain.NFTTransferInteractor
@@ -39,6 +43,12 @@ import jp.co.soramitsu.core.models.Asset as ChainAsset
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ConfirmNFTSendPresenterTest {
+    @org.junit.Before
+    fun observeFeedback() = mockkObject(TransferFeedback.Companion)
+
+    @org.junit.After
+    fun restoreFeedback() = unmockkObject(TransferFeedback.Companion)
+
     @Test
     fun stateShowsBoundWalletRecipientCollectionAndNetworkFee() = runTest {
         val fixture = Fixture(backgroundScope)
@@ -75,6 +85,7 @@ class ConfirmNFTSendPresenterTest {
         runCurrent()
         coVerify { fixture.transfers.send(fixture.token, "recipient", true) }
         verify { fixture.router.openSuccessScreen("transaction-hash", ethereumChainId) }
+        verify(exactly = 1) { TransferFeedback.cue(FeedbackCue.Sent) }
     }
 
     @Test
@@ -89,6 +100,7 @@ class ConfirmNFTSendPresenterTest {
         runCurrent()
         verify { fixture.router.openErrorsScreen(message = "broadcast failed") }
         verify(exactly = 0) { fixture.router.openSuccessScreen(any(), any()) }
+        verify(exactly = 0) { TransferFeedback.cue(FeedbackCue.Sent) }
     }
 
     @Test
@@ -101,6 +113,7 @@ class ConfirmNFTSendPresenterTest {
         presenter.onConfirmClick()
         runCurrent()
         coVerify(exactly = 0) { fixture.transfers.send(any(), any(), any()) }
+        verify(exactly = 0) { TransferFeedback.cue(FeedbackCue.Sent) }
         verify { fixture.router.openErrorsScreen(message = "invalid recipient") }
     }
 

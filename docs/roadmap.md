@@ -1,3 +1,7 @@
+## Send sound checks — 12 December 2026
+
+On a device, check that an accepted send plays the Yatagarasu call once. Repeat after relaunch with Sound effects off, in silent and vibrate modes, and with the wallet in the background. Check that a failed or unsettled send stays silent.
+
 ## Android catalog follow-up
 
 Kabocha and the private SORA test endpoints need new network evidence. Review the proposed history and explorer mappings against current services before replacing the current catalog entries. The broader November catalog branch remains available for review.

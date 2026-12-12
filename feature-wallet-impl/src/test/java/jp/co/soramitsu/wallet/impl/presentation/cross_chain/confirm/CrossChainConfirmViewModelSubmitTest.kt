@@ -7,6 +7,8 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkObject
+import io.mockk.unmockkObject
 import io.mockk.verify
 import java.math.BigDecimal
 import java.math.BigInteger
@@ -16,6 +18,8 @@ import jp.co.soramitsu.account.api.domain.model.MetaAccount
 import jp.co.soramitsu.account.api.presentation.actions.ExternalAccountActions
 import jp.co.soramitsu.androidfoundation.testing.MainCoroutineRule
 import jp.co.soramitsu.common.address.AddressIconGenerator
+import jp.co.soramitsu.common.feedback.FeedbackCue
+import jp.co.soramitsu.common.feedback.TransferFeedback
 import jp.co.soramitsu.common.resources.ResourceManager
 import jp.co.soramitsu.core.models.Asset
 import jp.co.soramitsu.core.models.ChainAssetType
@@ -56,6 +60,11 @@ import jp.co.soramitsu.wallet.impl.domain.model.Asset as WalletAsset
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class CrossChainConfirmViewModelSubmitTest {
+    @org.junit.Before
+    fun observeFeedback() = mockkObject(TransferFeedback.Companion)
+
+    @org.junit.After
+    fun restoreFeedback() = unmockkObject(TransferFeedback.Companion)
 
     // showError publishes through LiveData, which needs the main looper that a JVM test does not have.
     @get:Rule
@@ -197,6 +206,7 @@ class CrossChainConfirmViewModelSubmitTest {
 
         assertEquals(1, harness.submissions.get())
         coVerify(exactly = 1) { harness.crossChainSubmissions.check(SCOPE, THIS_TRANSFER.attemptId) }
+        verify(exactly = 0) { TransferFeedback.cue(FeedbackCue.Sent) }
     }
 
     @Test
@@ -307,6 +317,7 @@ class CrossChainConfirmViewModelSubmitTest {
         assertEquals(record.acceptedAtMs, record.signedAtMs)
         assertEquals(record.acceptedAtMs, record.sentAtMs)
         settle(harness) { runCatching { verify { harness.router.openOperationSuccess("0xabc", "origin") } }.isSuccess }
+        verify(exactly = 1) { TransferFeedback.cue(FeedbackCue.Sent) }
     }
 
     @Test
@@ -314,6 +325,7 @@ class CrossChainConfirmViewModelSubmitTest {
         val harness = harness(submissionResult = Result.failure(IllegalStateException("socket closed")))
         harness.viewModel.onNextClick()
         settle(harness) { TransferSeal.record.value.stage == TransferSeal.Stage.Failed }
+        verify(exactly = 0) { TransferFeedback.cue(FeedbackCue.Sent) }
     }
 
     @Test

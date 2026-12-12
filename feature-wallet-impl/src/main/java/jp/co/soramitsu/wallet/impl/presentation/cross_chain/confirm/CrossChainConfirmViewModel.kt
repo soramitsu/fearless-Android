@@ -21,6 +21,8 @@ import jp.co.soramitsu.common.base.errors.ValidationException
 import jp.co.soramitsu.common.base.errors.ValidationWarning
 import jp.co.soramitsu.common.compose.component.ButtonViewState
 import jp.co.soramitsu.common.compose.component.TitleValueViewState
+import jp.co.soramitsu.common.feedback.FeedbackCue
+import jp.co.soramitsu.common.feedback.TransferFeedback
 import jp.co.soramitsu.common.resources.ResourceManager
 import jp.co.soramitsu.common.utils.Event
 import jp.co.soramitsu.common.utils.combine
@@ -591,6 +593,7 @@ class CrossChainConfirmViewModel @Inject constructor(
         }
         if (result.isSuccess) {
             TransferSeal.accepted(TransferSeal.nowMs())
+            TransferFeedback.cue(FeedbackCue.Sent)
             val operationHash = result.getOrNull()
             router.finishSendFlow()
             router.openOperationSuccess(operationHash, token.chainId)

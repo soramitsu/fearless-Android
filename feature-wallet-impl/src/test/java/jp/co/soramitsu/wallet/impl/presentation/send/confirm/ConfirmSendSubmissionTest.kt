@@ -7,11 +7,15 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkObject
+import io.mockk.unmockkObject
 import io.mockk.verify
 import java.math.BigDecimal
 import java.math.BigInteger
 import java.util.concurrent.atomic.AtomicInteger
 import jp.co.soramitsu.account.api.domain.model.MetaAccount
+import jp.co.soramitsu.common.feedback.FeedbackCue
+import jp.co.soramitsu.common.feedback.TransferFeedback
 import jp.co.soramitsu.common.resources.ResourceManager
 import jp.co.soramitsu.core.models.Ecosystem
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
@@ -109,6 +113,7 @@ class ConfirmSendSubmissionTest {
     private val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
 
     @Before fun setup() {
+        mockkObject(TransferFeedback.Companion)
         Dispatchers.setMain(UnconfinedTestDispatcher())
         Thread.setDefaultUncaughtExceptionHandler { _, error -> synchronized(uncaught) { uncaught += error } }
     }
@@ -120,6 +125,7 @@ class ConfirmSendSubmissionTest {
             runBlocking { withTimeout(10_000) { job.join() } }
         }
         Thread.setDefaultUncaughtExceptionHandler(previousHandler)
+        unmockkObject(TransferFeedback.Companion)
         Dispatchers.resetMain()
         assertEquals("No uncaught ViewModel failures", emptyList<Throwable>(), synchronized(uncaught) { uncaught.toList() })
     }
@@ -149,6 +155,7 @@ class ConfirmSendSubmissionTest {
         validation.complete(Result.success(TransferValidationResult.Valid))
         vm.onNextClick()
         await { submissions.get() == 1 }
+        verify(exactly = 0) { TransferFeedback.cue(FeedbackCue.Sent) }
         submission.complete(Result.success("local-fixture-hash"))
         await { !vm.state.value.isLoading }
         verify(exactly = 1, timeout = 10_000) { router.finishSendFlow() }
@@ -167,6 +174,7 @@ class ConfirmSendSubmissionTest {
         await { !vm.state.value.isLoading }
         verify(exactly = 1, timeout = 10_000) { router.finishSendFlow() }
         verify(exactly = 1, timeout = 10_000) { router.openOperationSuccess("local-fixture-hash", CHAIN) }
+        verify(exactly = 1) { TransferFeedback.cue(FeedbackCue.Sent) }
         coVerify(exactly = 1) { interactor.performTransfer(match { it.recipient == RECIPIENT && it.amount == BigDecimal.TEN }) }
     }
 
@@ -175,6 +183,7 @@ class ConfirmSendSubmissionTest {
         vm.onNextClick()
         validation.complete(Result.failure(IllegalStateException("local validation refusal")))
         await { vm.errorLiveData.value?.peekContent() == "local validation refusal" }
+        verify(exactly = 0) { TransferFeedback.cue(FeedbackCue.Sent) }
         assertEquals(0, submissions.get())
         await { !vm.state.value.isLoading }
         validation = CompletableDeferred(Result.success(TransferValidationResult.Valid))
@@ -242,6 +251,7 @@ class ConfirmSendSubmissionTest {
         await { submissions.get() == 1 }
         submission.complete(Result.failure(IllegalStateException("local submission refusal")))
         await { vm.errorLiveData.value != null && !vm.state.value.isLoading }
+        verify(exactly = 0) { TransferFeedback.cue(FeedbackCue.Sent) }
         submission = CompletableDeferred()
         vm.onNextClick()
         await { submissions.get() == 2 }
@@ -290,6 +300,7 @@ class ConfirmSendSubmissionTest {
         submission.complete(Result.failure(CancellationException("local submission cancellation")))
         await { !vm.state.value.isLoading }
         assertEquals(null, vm.errorLiveData.value)
+        verify(exactly = 0) { TransferFeedback.cue(FeedbackCue.Sent) }
         submission = CompletableDeferred()
         vm.onNextClick()
         await { submissions.get() == 2 }

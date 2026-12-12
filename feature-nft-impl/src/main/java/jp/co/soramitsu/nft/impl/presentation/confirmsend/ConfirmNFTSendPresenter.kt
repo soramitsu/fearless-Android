@@ -8,6 +8,8 @@ import jp.co.soramitsu.common.compose.component.ButtonViewState
 import jp.co.soramitsu.common.compose.component.TitleValueViewState
 import jp.co.soramitsu.common.compose.models.ImageModel
 import jp.co.soramitsu.common.compose.models.Loadable
+import jp.co.soramitsu.common.feedback.FeedbackCue
+import jp.co.soramitsu.common.feedback.TransferFeedback
 import jp.co.soramitsu.common.resources.ResourceManager
 import jp.co.soramitsu.common.utils.applyFiatRate
 import jp.co.soramitsu.common.utils.combine
@@ -200,6 +202,7 @@ class ConfirmNFTSendPresenter @Inject constructor(
                 canReceiverAcceptToken = destination.isReceiverKnown
             ).fold(
                 onSuccess = {
+                    TransferFeedback.cue(FeedbackCue.Sent)
                     internalNFTRouter.openSuccessScreen(it, destination.token.chainId)
                 },
                 onFailure = {

@@ -18,9 +18,8 @@ SPEC.loader.exec_module(GENERATOR)
 ANDROID = "{http://schemas.android.com/apk/res/android}"
 SVG = "{http://www.w3.org/2000/svg}"
 KIT = ROOT / "brand/yatagarasu"
-# The approved kit (design package r3), kit v4 of 2026-11-15: its manifest.json. Kit v4 adds the shikiban tokens and still;
-# every file of kit v3 (e49da29b…db84: launch clip, transfer sounds, haptics, solar geometry, sky card) is unchanged.
-APPROVED_KIT_MANIFEST = "19675ac743881b28bcae83a24f3ee15702c5a8af2b7a5d901c858848c4d74cd7"
+# Kit v4 with the 2026-12-12 Yatagarasu send call. Other Android inputs are unchanged.
+APPROVED_KIT_MANIFEST = "3c3c5af31a3cbffe81485951a9891efdd5d62b71b486543563e65dcb69c625ce"
 RETIRED = [
     "brand/sun-disc",
     "common/src/main/res/drawable/fw_brand_wings.xml",

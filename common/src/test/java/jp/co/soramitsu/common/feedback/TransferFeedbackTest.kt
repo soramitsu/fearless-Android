@@ -75,6 +75,18 @@ class TransferFeedbackTest {
     }
 
     @Test
+    fun shouldMuteTheSendCall_whenTheWalletIsInTheBackgroundOrTheUserOptedOut() {
+        assertNull(TransferFeedbackRules.plan(FeedbackCue.Sent, true, true, true, true, foreground = false).sound)
+        val store = MemoryStore()
+        assertTrue(FeedbackPreferences(store).setSoundEffects(false))
+        val restored = FeedbackPreferences(store).read()
+        assertNull(TransferFeedbackRules.plan(FeedbackCue.Sent, restored.soundEffects, true, true, true).sound)
+        assertTrue(FeedbackPreferences(store).setSoundEffects(true))
+        val enabled = FeedbackPreferences(store).read().soundEffects
+        assertEquals(FeedbackSound.Send, TransferFeedbackRules.plan(FeedbackCue.Sent, enabled, true, true, true).sound)
+    }
+
+    @Test
     fun shouldNotVibrate_whenTheUserOrTheSystemTurnedTouchOff() {
         assertEquals(FeedbackPlan(FeedbackSound.Send, null), TransferFeedbackRules.plan(FeedbackCue.Sent, true, hapticsOn = false, ringerNormal = true, systemTouchFeedback = true))
         assertEquals(FeedbackPlan(FeedbackSound.Send, null), TransferFeedbackRules.plan(FeedbackCue.Sent, true, true, true, systemTouchFeedback = false))

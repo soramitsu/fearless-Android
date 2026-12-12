@@ -16,6 +16,8 @@ import android.util.Log
 import android.view.HapticFeedbackConstants
 import android.view.View
 import androidx.annotation.RequiresApi
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ProcessLifecycleOwner
 import jp.co.soramitsu.common.R
 
 /**
@@ -57,7 +59,11 @@ class TransferFeedback private constructor(context: Context) {
                 ready += sampleId
                 // A cue that arrived while its sound was still decoding plays if it is still fresh.
                 val askedAt = waiting.remove(sampleId)
-                if (askedAt != null && SystemClock.elapsedRealtime() - askedAt <= LATE_SOUND_MS) soundPool.play(sampleId, 1f, 1f, 1, 0, 1f)
+                if (askedAt != null && SystemClock.elapsedRealtime() - askedAt <= LATE_SOUND_MS &&
+                    preferences.read().soundEffects && ringerNormal && foreground
+                ) {
+                    soundPool.play(sampleId, 1f, 1f, 1, 0, 1f)
+                }
             }
         }
         soundIds[FeedbackSound.Send] = created.load(app, R.raw.fw_send, 1)
@@ -65,14 +71,19 @@ class TransferFeedback private constructor(context: Context) {
         pool = created
     }
 
+    private val ringerNormal: Boolean
+        get() = app.getSystemService(AudioManager::class.java)?.ringerMode == AudioManager.RINGER_MODE_NORMAL
+
+    private val foreground: Boolean
+        get() = ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+
     /** Plays [cue] as the user's switches and the device allow. [view] lets a failure use the platform's reject feedback. */
     fun play(cue: FeedbackCue, view: View? = null): FeedbackPlan {
         val settings = preferences.read()
-        val ringerMode = app.getSystemService(AudioManager::class.java)?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
         val systemTouch = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ||
             Settings.System.getInt(app.contentResolver, Settings.System.HAPTIC_FEEDBACK_ENABLED, 1) != 0
         val plan = TransferFeedbackRules.plan(cue, settings.soundEffects, settings.hapticFeedback,
-            ringerNormal = ringerMode == AudioManager.RINGER_MODE_NORMAL, systemTouchFeedback = systemTouch)
+            ringerNormal = ringerNormal, systemTouchFeedback = systemTouch, foreground = foreground)
         val soundPlayed = plan.sound?.let(::playSound) ?: false
         val hapticPlayed = plan.haptic?.let { vibrate(it, view) } ?: false
         // Debug builds log each cue so a device walk can show the calls were made.
@@ -166,6 +177,12 @@ class TransferFeedback private constructor(context: Context) {
         fun play(context: Context, cue: FeedbackCue, view: View? = null): FeedbackPlan = get(context).play(cue, view)
 
         /** For callers without a context. Plays nothing before [install] (and in unit tests). */
-        fun cue(cue: FeedbackCue): FeedbackPlan? = instance?.play(cue)
+        fun cue(cue: FeedbackCue): FeedbackPlan? = try {
+            instance?.play(cue)
+        } catch (error: RuntimeException) {
+            // An unavailable device service cannot turn a successful submission into a retry.
+            Log.w(TAG, "Transfer feedback unavailable", error)
+            null
+        }
     }
 }
