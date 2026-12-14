@@ -56,7 +56,11 @@ interface TonConnectInteractor {
      * wallet [metaId] the connection is bound to. Throws [BridgeError.Exception]
      * with [BridgeError.BAD_REQUEST] for a request that must not be shown or signed.
      */
-    suspend fun prepareSignRequest(params: List<String>, metaId: Long, testnet: Boolean = false): TonConnectSignRequest
+    suspend fun prepareSignRequest(
+        params: List<String>,
+        metaId: Long,
+        testnet: Boolean = false
+    ): TonConnectSignRequest
 
     suspend fun signMessage(
         chain: Chain,

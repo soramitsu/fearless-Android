@@ -406,22 +406,29 @@ class TonConnectInteractorImpl(
         return secret
     }
 
-    override suspend fun prepareSignRequest(params: List<String>, metaId: Long, testnet: Boolean): TonConnectSignRequest =
-        withContext(Dispatchers.Default) {
-            val signRequest = params.singleOrNull()
-                ?.let { param -> runCatching { TonConnectSignRequest(param) }.getOrNull() }
-                ?: throw BridgeError.Exception(BridgeError.BAD_REQUEST)
-            validUntilToSign(signRequest, V4R2WalletContract(tonPublicKey(metaId)), testnet)
-            // Pin even a request that omitted the network across the approval screen.
-            signRequest.copy(networkValue = if (testnet) tonTestnetChainId else tonMainnetChainId)
-        }
+    override suspend fun prepareSignRequest(
+        params: List<String>,
+        metaId: Long,
+        testnet: Boolean
+    ): TonConnectSignRequest = withContext(Dispatchers.Default) {
+        val signRequest = params.singleOrNull()
+            ?.let { param -> runCatching { TonConnectSignRequest(param) }.getOrNull() }
+            ?: throw BridgeError.Exception(BridgeError.BAD_REQUEST)
+        validUntilToSign(signRequest, V4R2WalletContract(tonPublicKey(metaId)), testnet)
+        // Pin even a request that omitted the network across the approval screen.
+        signRequest.copy(networkValue = if (testnet) tonTestnetChainId else tonMainnetChainId)
+    }
 
     private suspend fun tonPublicKey(metaId: Long): ByteArray {
         return accountRepository.getMetaAccount(metaId).tonPublicKey
             ?: throw BridgeError.Exception(BridgeError.BAD_REQUEST)
     }
 
-    private fun validUntilToSign(signRequest: TonConnectSignRequest, contract: V4R2WalletContract, testnet: Boolean): Long {
+    private fun validUntilToSign(
+        signRequest: TonConnectSignRequest,
+        contract: V4R2WalletContract,
+        testnet: Boolean
+    ): Long {
         return TonConnectSendTransactionPolicy.validUntilToSign(
             request = signRequest,
             wallet = contract.address,

@@ -206,7 +206,11 @@ class DappScreenViewModelTest {
             return storedConnections.firstOrNull { TonConnectionIdentity(it) == identity }
         }
 
-        override suspend fun prepareSignRequest(params: List<String>, metaId: Long, testnet: Boolean): TonConnectSignRequest {
+        override suspend fun prepareSignRequest(
+            params: List<String>,
+            metaId: Long,
+            testnet: Boolean
+        ): TonConnectSignRequest {
             preparedFor += metaId
             validationError?.let { throw it }
             return SIGN_REQUEST

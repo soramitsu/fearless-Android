@@ -144,7 +144,9 @@ class DappScreenViewModel @Inject constructor(
         if (signResult.isFailure) return signResult.map { it.first }
 
         val (boc, _) = signResult.requireValue()
-        val sendTransactionResult = runCatching { interactor.sendBlockchainMessage(interactor.getChain(connection.source.isTestnet), boc) }
+        val sendTransactionResult = runCatching {
+            interactor.sendBlockchainMessage(interactor.getChain(connection.source.isTestnet), boc)
+        }
 
         return if (sendTransactionResult.isSuccess) {
             signResult.map { it.first }

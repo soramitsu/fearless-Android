@@ -3,7 +3,6 @@ package jp.co.soramitsu.tonconnect.impl.presentation.tonconnectiondetails
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -12,6 +11,7 @@ import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.rememberNestedScrollInteropConnection
@@ -20,11 +20,11 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.compose.component.AccentButton
-import jp.co.soramitsu.common.compose.component.FearlessSwitch
-import jp.co.soramitsu.common.compose.component.H3
 import jp.co.soramitsu.common.compose.component.BottomSheetScreen
 import jp.co.soramitsu.common.compose.component.CollapsibleView
+import jp.co.soramitsu.common.compose.component.FearlessSwitch
 import jp.co.soramitsu.common.compose.component.GrayButton
+import jp.co.soramitsu.common.compose.component.H3
 import jp.co.soramitsu.common.compose.component.InfoItem
 import jp.co.soramitsu.common.compose.component.InfoItemSet
 import jp.co.soramitsu.common.compose.component.InfoItemSetViewState
