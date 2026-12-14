@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 EXPECTED_ANDROID_GRADLE_PLUGIN_VERSION="8.10.1"
 EXPECTED_R8_VERSION="8.10.24"
-EXPECTED_MANIFEST_COMPONENTS_SHA256="5a5503e5a31bd48ecc07de4b0d0ee973cccadb11d962173345d92d9baba9e620"
+EXPECTED_MANIFEST_COMPONENTS_SHA256="c0094445672c762be9b0a089041ebcdae6a595ab151798034807e456d269e2ac"
 temporary_files=()
 
 cleanup() {
@@ -678,6 +678,21 @@ google_drive_oauth_redirect_filter = expected_filter(
     ],
     [expected_data(scheme=google_drive_oauth_redirect_scheme)],
 )
+# Same-device wallet entry points reviewed in WalletEntryIntentPolicyTest.
+ton_connect_scheme_filter = expected_filter(
+    ["android.intent.action.VIEW"],
+    ["android.intent.category.DEFAULT", "android.intent.category.BROWSABLE"],
+    [expected_data(scheme="tc")],
+)
+iroha_connect_filter = expected_filter(
+    ["android.intent.action.VIEW"],
+    ["android.intent.category.DEFAULT", "android.intent.category.BROWSABLE"],
+    [
+        expected_data(scheme="irohaconnect"),
+        expected_data(scheme="iroha"),
+        expected_data(host="connect"),
+    ],
+)
 ton_connect_filter = expected_filter(
     ["android.intent.action.VIEW"],
     [
@@ -723,7 +738,9 @@ expected_components = [
             view_json_filter,
             launcher_filter,
             buy_success_filter,
+            ton_connect_scheme_filter,
             ton_connect_filter,
+            iroha_connect_filter,
         ],
     ),
     expected_component("activity", wallet_root_activity),

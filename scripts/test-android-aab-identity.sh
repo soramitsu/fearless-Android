@@ -33,6 +33,11 @@ component_manifest_modes=(
   missing-ton-filter
   mutated-ton-host
   ton-autoverify-false
+  missing-tc-scheme
+  mutated-tc-scheme
+  missing-iroha-connect
+  missing-iroha-alias
+  mutated-iroha-host
   missing-service
   unexpected-service
   service-exported
@@ -1088,6 +1093,18 @@ add_intent_filter(
     ["android.intent.category.DEFAULT", "android.intent.category.BROWSABLE"],
     [{"scheme": "fearless"}, {"host": "buy-success"}],
 )
+tc_filter = add_intent_filter(
+    startup,
+    ["android.intent.action.VIEW"],
+    ["android.intent.category.DEFAULT", "android.intent.category.BROWSABLE"],
+    [{"scheme": "tc"}],
+)
+iroha_filter = add_intent_filter(
+    startup,
+    ["android.intent.action.VIEW"],
+    ["android.intent.category.DEFAULT", "android.intent.category.BROWSABLE"],
+    [{"scheme": "irohaconnect"}, {"scheme": "iroha"}, {"host": "connect"}],
+)
 ton_filter = add_intent_filter(
     startup,
     ["android.intent.action.VIEW"],
@@ -1280,6 +1297,22 @@ elif mode == "mutated-ton-host":
     ).set(attribute_host, "attacker.example")
 elif mode == "ton-autoverify-false":
     ton_filter.set(attribute_auto_verify, "false")
+elif mode == "missing-tc-scheme":
+    startup.remove(tc_filter)
+elif mode == "mutated-tc-scheme":
+    tc_filter.find("data").set(attribute_scheme, "other")
+elif mode == "missing-iroha-connect":
+    startup.remove(iroha_filter)
+elif mode == "missing-iroha-alias":
+    iroha_filter.remove(next(
+        item for item in iroha_filter.findall("data")
+        if item.get(attribute_scheme) == "iroha"
+    ))
+elif mode == "mutated-iroha-host":
+    next(
+        item for item in iroha_filter.findall("data")
+        if item.get(attribute_host) is not None
+    ).set(attribute_host, "other")
 elif mode == "missing-service":
     remove_component(room_service)
 elif mode == "unexpected-service":
@@ -2193,7 +2226,7 @@ for manifest_mode in "${component_manifest_modes[@]}"; do
     duplicate-launcher-filter)
       expected_diagnostic="contains duplicate intent filters"
       ;;
-    unexpected-activity|unexpected-activity-alias|launcher-extra-action|launcher-extra-category|launcher-extra-data|missing-ton-filter|mutated-ton-host|ton-autoverify-false|missing-service|unexpected-service|oauth-redirect-not-exported|missing-receiver|unexpected-receiver|receiver-intent-mutated|missing-provider|unexpected-provider|authority-mutated|grant-uri-disabled|provider-read-permission|provider-write-permission)
+    unexpected-activity|unexpected-activity-alias|launcher-extra-action|launcher-extra-category|launcher-extra-data|missing-ton-filter|mutated-ton-host|ton-autoverify-false|missing-tc-scheme|mutated-tc-scheme|missing-iroha-connect|missing-iroha-alias|mutated-iroha-host|missing-service|unexpected-service|oauth-redirect-not-exported|missing-receiver|unexpected-receiver|receiver-intent-mutated|missing-provider|unexpected-provider|authority-mutated|grant-uri-disabled|provider-read-permission|provider-write-permission)
       expected_diagnostic="exact manifest component surface differs from the reviewed allowlist"
       ;;
     authority-duplicated)
@@ -2231,9 +2264,9 @@ for manifest_mode in "${component_manifest_modes[@]}"; do
   component_manifest_negative_count=$((component_manifest_negative_count + 1))
 done
 
-[[ "${#component_manifest_modes[@]}" == "55" ]] ||
+[[ "${#component_manifest_modes[@]}" == "60" ]] ||
   fail \
-    "expected 55 declared component mutation modes; got ${#component_manifest_modes[@]}"
+    "expected 60 declared component mutation modes; got ${#component_manifest_modes[@]}"
 [[ "$component_manifest_negative_count" == "${#component_manifest_modes[@]}" ]] ||
   fail \
     "not every declared component mutation mode executed: " \
@@ -2247,8 +2280,8 @@ done
     "$r8_policy_negative_count"
 [[ "$positive_count" == "2" ]] ||
   fail "expected 2 positive cases; got $positive_count"
-[[ "$negative_count" == "134" ]] ||
-  fail "expected 134 negative cases; got $negative_count"
+[[ "$negative_count" == "139" ]] ||
+  fail "expected 139 negative cases; got $negative_count"
 
 printf '%s\n' \
   "[android-aab-r8-policy-test] $r8_policy_positive_count positive + $r8_policy_negative_count negative/adversarial cases passed"
