@@ -21,7 +21,8 @@ import jp.co.soramitsu.core.runtime.ChainConnection
 import jp.co.soramitsu.irohaconnect.api.IrohaConnectLinks
 import jp.co.soramitsu.irohaconnect.impl.domain.IrohaConnectPhase
 import jp.co.soramitsu.irohaconnect.impl.domain.IrohaConnectService
-import jp.co.soramitsu.runtime.multiNetwork.chain.model.tonChainId
+import jp.co.soramitsu.runtime.multiNetwork.chain.model.tonMainnetChainId
+import jp.co.soramitsu.runtime.multiNetwork.chain.model.tonTestnetChainId
 import jp.co.soramitsu.tonconnect.api.domain.TonConnectInteractor
 import jp.co.soramitsu.tonconnect.api.domain.connectFromLink
 import jp.co.soramitsu.tonconnect.api.model.BridgeError
@@ -257,7 +258,7 @@ class RootViewModel @Inject constructor(
                         // A request that is malformed, for another network or wallet, or expired is
                         // answered with BAD_REQUEST and never shown.
                         val signRequest = try {
-                            tonConnectInteractor.prepareSignRequest(event.message.params, event.connection.metaId)
+                            tonConnectInteractor.prepareSignRequest(event.message.params, event.connection.metaId, event.connection.source.isTestnet)
                         } catch (rejected: BridgeError.Exception) {
                             tonConnectInteractor.respondDappError(event, rejected.error)
                             return@onEach
@@ -265,7 +266,7 @@ class RootViewModel @Inject constructor(
 
                         rootRouter.openTonSignRequestWithResult(DappModel(event.connection), event.method.title, signRequest)
                             .onSuccess { (boc, hex) ->
-                                runCatching { tonConnectInteractor.sendBlockchainMessage(tonConnectInteractor.getChain(), boc) }
+                                runCatching { tonConnectInteractor.sendBlockchainMessage(tonConnectInteractor.getChain(event.connection.source.isTestnet), boc) }
                                     .onSuccess {
                                         kotlin.runCatching {
                                             tonConnectInteractor.sendDappMessage(event, boc)
@@ -274,7 +275,7 @@ class RootViewModel @Inject constructor(
                                         }.onSuccess {
                                             rootRouter.openOperationSuccess(
                                                 hex,
-                                                tonChainId,
+                                                if (event.connection.source.isTestnet) tonTestnetChainId else tonMainnetChainId,
                                                 resourceManager.getString(R.string.success_message_transaction_sent),
                                                 resourceManager.getString(jp.co.soramitsu.feature_tonconnect_impl.R.string.all_done)
                                             )

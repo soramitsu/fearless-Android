@@ -120,6 +120,20 @@ object UniversalWalletRegistry {
             )
         )
     )
+    val tonTestnetRegistryEntry = tonMainnetRegistryEntry.copy(
+        id = "ton-testnet",
+        chainId = "ton:testnet",
+        displayName = "TON Testnet",
+        enabledByDefault = false,
+        endpoints = listOf(
+            UniversalWalletRegistryEndpoint(
+                id = "ton-testnet-indexer",
+                kind = UniversalWalletRegistryEndpointKind.Indexer,
+                url = "https://testnet.tonapi.io",
+                readOnly = true
+            )
+        )
+    )
     val solanaMainnetRegistryEntry = solanaMainnet.toRegistryEntry(
         derivationPath = UniversalWalletDerivationPaths.SOLANA_DEFAULT,
         slip44CoinType = 501
@@ -135,6 +149,7 @@ object UniversalWalletRegistry {
             bitcoinMainnetRegistryEntry,
             bitcoinTestnetRegistryEntry,
             tonMainnetRegistryEntry,
+            tonTestnetRegistryEntry,
             solanaMainnetRegistryEntry,
             solanaDevnetRegistryEntry,
             tairaRegistryEntry,

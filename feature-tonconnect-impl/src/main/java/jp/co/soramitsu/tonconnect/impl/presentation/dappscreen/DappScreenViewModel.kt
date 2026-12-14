@@ -134,7 +134,7 @@ class DappScreenViewModel @Inject constructor(
      */
     internal suspend fun sendTransaction(message: BridgeEvent.Message, pageUrl: String?): Result<String> {
         val connection = activeConnection(pageUrl) ?: throw BridgeError.Exception(BridgeError.UNKNOWN_APP)
-        val signRequest = interactor.prepareSignRequest(message.params, connection.metaId)
+        val signRequest = interactor.prepareSignRequest(message.params, connection.metaId, connection.source.isTestnet)
         val signResult = tonConnectRouter.openTonSignRequestWithResult(
             DappModel(TonDappConnection(connection)),
             message.method.title,
@@ -144,7 +144,7 @@ class DappScreenViewModel @Inject constructor(
         if (signResult.isFailure) return signResult.map { it.first }
 
         val (boc, _) = signResult.requireValue()
-        val sendTransactionResult = runCatching { interactor.sendBlockchainMessage(interactor.getChain(), boc) }
+        val sendTransactionResult = runCatching { interactor.sendBlockchainMessage(interactor.getChain(connection.source.isTestnet), boc) }
 
         return if (sendTransactionResult.isSuccess) {
             signResult.map { it.first }
@@ -160,7 +160,7 @@ class DappScreenViewModel @Inject constructor(
         // The page is told the address of the wallet its connection is bound to.
         val wallet = accountInteractor.getMetaAccount(connection.metaId)
         val tonPublicKey = wallet.tonPublicKey ?: error("There is no ton account for this wallet")
-        return JsonBuilder.connectEventSuccess(tonPublicKey, null, null)
+        return JsonBuilder.connectEventSuccess(tonPublicKey, null, null, connection.source.isTestnet)
     }
 
     fun disconnect(pageUrl: String?) {
@@ -177,10 +177,13 @@ class DappScreenViewModel @Inject constructor(
      */
     internal suspend fun activeConnection(pageUrl: String?): TonConnectionLocal? {
         if (pageUrl == null || !isTrustedPage(pageUrl)) return null
-        val sessionMatch = sessionConnection
-            ?.let { identity -> interactor.getConnection(identity) }
+        val identity = sessionConnection ?: dapp.connectionIdentityOrNull()
+            ?.takeIf { it.source == ConnectionSource.WEB || it.source == ConnectionSource.WEB_TESTNET }
+        val sessionMatch = identity?.let { interactor.getConnection(it) }
             ?.takeIf { connection -> TonConnectUrlValidator.isSameOrigin(connection.url, pageUrl) }
+        // A stale page must never inherit the other network's session for the same origin.
         return sessionMatch ?: interactor.getConnection(pageUrl, ConnectionSource.WEB)
+            ?.takeIf { identity == null || identity.source == it.source }
     }
 
     private fun isTrustedPage(pageUrl: String?): Boolean = DappBridgeAccess.isTrustedPage(pageUrl, trustedOrigin)

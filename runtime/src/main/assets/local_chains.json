@@ -8591,7 +8591,7 @@
     "externalApi": {
       "history": {
         "type": "ton",
-        "url": "https://ti.soramitsu.io"
+        "url": "https://testnet.tonapi.io"
       },
       "explorers": [
         {
@@ -8600,7 +8600,7 @@
             "tonAccount",
             "tonTransaction"
           ],
-          "url": "https://tonviewer.com/{type}/{value}"
+          "url": "https://testnet.tonviewer.com/{type}/{value}"
         }
       ]
     },
@@ -8611,7 +8611,6 @@
         "name": "toncoin",
         "symbol": "ton",
         "precision": 9,
-        "priceId": "the-open-network",
         "icon": "https://raw.githubusercontent.com/soramitsu/fearless-Android/master/remote-config/assets/icons/tokens/coloured/TON.svg",
         "color": "0098EA",
         "tonType": "normal"
@@ -8620,7 +8619,7 @@
     "nodes": [
       {
         "url": "https://testnet.tonapi.io",
-        "name": "Keeper api testnet"
+        "name": "TON API Testnet"
       }
     ],
     "icon": "https://raw.githubusercontent.com/soramitsu/fearless-Android/master/remote-config/assets/icons/tokens/coloured/TON.svg",

@@ -6,6 +6,8 @@ import jp.co.soramitsu.core.models.ChainAssetType
 import jp.co.soramitsu.core.models.ChainNode
 import jp.co.soramitsu.core.models.Ecosystem
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
+import jp.co.soramitsu.runtime.multiNetwork.chain.model.tonMainnetChainId
+import jp.co.soramitsu.runtime.multiNetwork.chain.model.tonTestnetChainId
 
 /**
  * App-owned mainnet definitions do not depend on the Substrate/EVM registry.
@@ -38,16 +40,48 @@ internal fun nativeWalletChains(existingChainIds: Set<String> = emptySet()): Lis
     }
 }
 
+// Keep both global IDs available even if the signed catalog omits or disables one.
+// The historical asset ID is scoped by chain ID in Room and must survive upgrades.
+internal fun tonWalletChains(): List<Chain> = listOf(
+    tonMainnetChainId to UniversalWalletRegistry.tonMainnetRegistryEntry,
+    tonTestnetChainId to UniversalWalletRegistry.tonTestnetRegistryEntry
+).map { (id, network) ->
+    val testnet = id == tonTestnetChainId
+    val name = if (testnet) network.displayName else "TON Mainnet"
+    val asset = requireNotNull(network.nativeAsset)
+    val indexer = network.endpoints.single { it.readOnly }.url
+    val explorer = if (testnet) "https://testnet.tonviewer.com" else "https://tonviewer.com"
+    nativeWalletChain(
+        id, name, "2ba4723a-74b4-4a6f-a888-e51937773807-239", asset.symbol, asset.decimals,
+        priceId = if (testnet) null else "the-open-network",
+        indexerUrl = indexer,
+        historyType = Chain.ExternalApi.Section.Type.TON,
+        nodes = listOf(ChainNode(indexer, name, isActive = true, isDefault = true)),
+        iconName = "ton",
+        testnet = testnet
+    ).copy(
+        rank = null,
+        ecosystem = Ecosystem.Ton,
+        remoteAssetsSource = Chain.RemoteAssetsSource.OnChain,
+        tonBridgeUrl = "https://connect.ton.org/bridge",
+        explorers = listOf(
+            Chain.Explorer(Chain.Explorer.Type.TONVIEWER, listOf("tonAccount", "tonTransaction"), "$explorer/{type}/{value}")
+        )
+    )
+}
+
 private fun nativeWalletChain(
     id: String,
     name: String,
     assetId: String,
     symbol: String,
     precision: Int,
-    priceId: String,
+    priceId: String?,
     indexerUrl: String,
     historyType: Chain.ExternalApi.Section.Type,
-    nodes: List<ChainNode>
+    nodes: List<ChainNode>,
+    iconName: String = requireNotNull(priceId),
+    testnet: Boolean = false
 ): Chain = Chain(
     id = id,
     paraId = null,
@@ -58,11 +92,11 @@ private fun nativeWalletChain(
         id = assetId,
         name = name,
         symbol = symbol,
-        iconUrl = "file:///android_asset/native-icons/$priceId.svg",
+        iconUrl = "file:///android_asset/native-icons/$iconName.svg",
         chainId = id,
         chainName = name,
-        chainIcon = "file:///android_asset/native-icons/$priceId.svg",
-        isTestNet = false,
+        chainIcon = "file:///android_asset/native-icons/$iconName.svg",
+        isTestNet = testnet,
         priceId = priceId,
         precision = precision,
         staking = Asset.StakingType.UNSUPPORTED,
@@ -82,10 +116,10 @@ private fun nativeWalletChain(
         history = Chain.ExternalApi.Section(historyType, indexerUrl),
         crowdloans = null
     ),
-    icon = "file:///android_asset/native-icons/$priceId.svg",
+    icon = "file:///android_asset/native-icons/$iconName.svg",
     addressPrefix = 0,
     isEthereumBased = false,
-    isTestNet = false,
+    isTestNet = testnet,
     hasCrowdloans = false,
     parentId = null,
     supportStakingPool = false,

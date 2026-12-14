@@ -90,6 +90,7 @@ import jp.co.soramitsu.runtime.multiNetwork.chain.model.pendulumChainId
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.soraMainChainId
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.soraTestChainId
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.tonMainnetChainId
+import jp.co.soramitsu.runtime.multiNetwork.chain.model.tonTestnetChainId
 import jp.co.soramitsu.runtime.multiNetwork.tokengroups.PortfolioVisibility
 import jp.co.soramitsu.irohaconnect.api.IrohaConnectLinks
 import jp.co.soramitsu.tonconnect.api.domain.TonConnectInteractor
@@ -155,19 +156,18 @@ import kotlinx.coroutines.withContext
 
 private const val CURRENT_ICON_SIZE = 40
 
-/**
- * The header's network button and the home's network chips change the filter unless the wallet is held
- * to one network: a TON-only wallet, or a catalog of one network with nothing selected.
- */
+/** Both the header and network chips must allow switching between TON networks. */
 internal fun isNetworkSelectionAllowed(selectedChainId: ChainId?, chainCount: Int): Boolean =
-    !((selectedChainId == null && chainCount == 1) || selectedChainId == tonMainnetChainId)
+    selectedChainId != null || chainCount > 1
 
 internal fun forcedPortfolioChainId(
     isPendulumMode: Boolean,
-    supportedEcosystems: Set<WalletEcosystem>
+    supportedEcosystems: Set<WalletEcosystem>,
+    savedChainId: ChainId?
 ): ChainId? = when {
     isPendulumMode -> pendulumChainId
-    supportedEcosystems == setOf(WalletEcosystem.Ton) -> tonMainnetChainId
+    supportedEcosystems == setOf(WalletEcosystem.Ton) ->
+        if (savedChainId == tonTestnetChainId) tonTestnetChainId else tonMainnetChainId
     else -> null
 }
 
@@ -809,7 +809,9 @@ class BalanceListViewModel @Inject constructor(
             val shimmers = when {
                 currentMetaAccount.supportedEcosystems() == setOf(WalletEcosystem.Ton) -> {
                     // An empty catalog (first start offline) shows no placeholder rather than failing the home screen.
-                    val tonAsset = assets.firstOrNull { it.chainId == tonMainnetChainId || it.chainName.contains("ton", true) || it.name?.contains("ton", true) == true} ?: assets.firstOrNull()
+                    val tonAsset = assets.firstOrNull {
+                        it.chainId == (selectedChainId.value ?: tonMainnetChainId) && it.isUtility
+                    }
                     listOfNotNull(
                         tonAsset?.let {
                             AssetListItemShimmerViewState(
@@ -927,15 +929,17 @@ class BalanceListViewModel @Inject constructor(
             )
 
 
+            val savedChainId = interactor.getSavedChainId(metaAccount.id)
             val customChainId = forcedPortfolioChainId(
                 isPendulumMode = pendulumPreInstalledAccountsScenario.isPendulumMode(metaAccount.id),
-                supportedEcosystems = metaAccount.supportedEcosystems()
+                supportedEcosystems = metaAccount.supportedEcosystems(),
+                savedChainId = savedChainId
             )
 
-            if(customChainId != null) {
+            if (customChainId != null && customChainId != savedChainId) {
                 interactor.saveChainId(metaAccount.id, customChainId)
             }
-            selectedChainId.value= customChainId ?: interactor.getSavedChainId(metaAccount.id)
+            selectedChainId.value = customChainId ?: savedChainId
         }.launchIn(viewModelScope)
 
         showNetworkIssues.onEach {

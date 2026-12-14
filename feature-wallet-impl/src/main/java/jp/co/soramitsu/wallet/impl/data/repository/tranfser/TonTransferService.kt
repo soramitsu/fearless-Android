@@ -25,6 +25,7 @@ import jp.co.soramitsu.runtime.multiNetwork.chain.remote.TonRemoteSource
 import jp.co.soramitsu.runtime.multiNetwork.chain.ton.TonWalletContract
 import jp.co.soramitsu.runtime.multiNetwork.chain.ton.V4R2WalletContract
 import jp.co.soramitsu.runtime.multiNetwork.chain.ton.getCommentForwardPayload
+import jp.co.soramitsu.runtime.multiNetwork.chain.ton.isValidTonAddress
 import jp.co.soramitsu.runtime.multiNetwork.chain.ton.isBounce
 import jp.co.soramitsu.runtime.multiNetwork.chain.ton.newWalletQueryId
 import jp.co.soramitsu.runtime.multiNetwork.chain.ton.storeMaybeRef
@@ -211,6 +212,7 @@ class TonTransferService(
         val senderAccountId = tonPublicKey.tonAccountId(chain.isTestNet)
 
         requireMatchingSender(transfer, tonPublicKey, senderAccountId)
+        require(transfer.recipient.isValidTonAddress(chain.isTestNet)) { "Invalid TON recipient for this network" }
 
         val senderSmartContract = V4R2WalletContract(tonPublicKey)
         val seqnoDeferred = async { tonRemoteSource.getSeqno(chain, senderAccountId) }
@@ -293,6 +295,9 @@ class TonTransferService(
     }
 
     private fun requireMatchingSender(transfer: Transfer, tonPublicKey: ByteArray, senderAccountId: String) {
+        require(transfer.chainAsset.chainId == chain.id && transfer.chainAsset.isTestNet == chain.isTestNet) {
+            "TON asset does not match the selected network"
+        }
         val sender = transfer.sender.trim()
         val matchesSelectedAccount =
             sender == tonPublicKey.v4r2tonAddress(chain.isTestNet) ||
@@ -348,7 +353,7 @@ class TonTransferService(
                 this.destination = AddrStd.parse(jettonWalletAddress.address)
             } else if(transfer.chainAsset.type == ChainAssetType.Normal) {
                 this.coins = Coins.ofNano(transfer.amountInPlanks)
-                this.destination = AddrStd(recipientAccountDataDeferred.await().address)
+                this.destination = AddrStd(normalizedRecipientAccountId)
             }
         }
 

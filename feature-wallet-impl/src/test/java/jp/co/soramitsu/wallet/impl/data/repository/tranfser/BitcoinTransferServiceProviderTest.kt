@@ -83,6 +83,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.async
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import jp.co.soramitsu.common.utils.v4r2tonAddress
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -722,8 +723,14 @@ class BitcoinTransferServiceProviderTest {
     }
 
     @Test
-    fun `ton transfer signs and sends blockchain message`() {
-        val chain = tonChain()
+    fun `ton mainnet transfer signs and sends blockchain message`() = checkTonTransfer(tonChain())
+
+    @Test
+    fun `ton testnet transfer signs and sends only on testnet`() {
+        checkTonTransfer(tonChain().copy(id = "-3", isTestNet = true, assets = listOf(tonAsset("-3").copy(isTestNet = true))))
+    }
+
+    private fun checkTonTransfer(chain: Chain) {
         val ton = TonKeyDerivation.deriveAccount(MNEMONIC)
         val tonRemoteSource = mock(TonRemoteSource::class.java)
         val service = provider(
@@ -737,13 +744,14 @@ class BitcoinTransferServiceProviderTest {
             ),
             tonRemoteSource = tonRemoteSource
         ).provide(chain)
-        val transfer = Transfer(ton.addressNonBounceable, ton.addressNonBounceable, BigDecimal("0.05"), chain.assets.single())
+        val address = ton.publicKey.v4r2tonAddress(chain.isTestNet)
+        val transfer = Transfer(address, address, BigDecimal("0.05"), chain.assets.single())
         var sentRequest: SendBlockchainMessageRequest? = null
 
         runBlocking {
             whenever(tonRemoteSource.getSeqno(chain, ton.accountId)).thenReturn(7)
             whenever(tonRemoteSource.getRawTime(chain, ton.accountId)).thenReturn(1_700_000_000)
-            whenever(tonRemoteSource.loadAccountData(chain, ton.addressNonBounceable)).thenReturn(tonActiveAccount(ton.accountId))
+            whenever(tonRemoteSource.loadAccountData(chain, address)).thenReturn(tonActiveAccount(ton.accountId))
             whenever(tonRemoteSource.sendBlockchainMessage(eq(chain), any())).thenAnswer { invocation ->
                 sentRequest = invocation.getArgument(1)
                 "{\"ok\":true}"
@@ -757,6 +765,22 @@ class BitcoinTransferServiceProviderTest {
         assertTrue(hash.matches(Regex("[0-9a-fA-F]{64}")))
         assertTrue(sentRequest?.boc?.isNotBlank() == true)
         assertEquals(null, sentRequest?.batch)
+    }
+
+    @Test
+    fun `ton mainnet transfer rejects testnet recipient and stale testnet asset before remote calls`() {
+        val chain = tonChain()
+        val ton = TonKeyDerivation.deriveAccount(MNEMONIC)
+        val remote = mock(TonRemoteSource::class.java)
+        val service = provider(
+            accountRepository = accountRepository(metaAccount = tonMetaAccount(chain), mnemonic = MNEMONIC),
+            tonRemoteSource = remote
+        ).provide(chain)
+        val transfer = Transfer(ton.addressNonBounceable, ton.publicKey.v4r2tonAddress(true), BigDecimal("0.05"), chain.assets.single())
+        assertThrows(IllegalArgumentException::class.java) { runBlocking { service.transfer(transfer) } }
+        val stale = transfer.copy(recipient = ton.addressNonBounceable, chainAsset = tonAsset("-3").copy(isTestNet = true))
+        assertThrows(IllegalArgumentException::class.java) { runBlocking { service.transfer(stale) } }
+        verifyNoInteractions(remote)
     }
 
     @Test

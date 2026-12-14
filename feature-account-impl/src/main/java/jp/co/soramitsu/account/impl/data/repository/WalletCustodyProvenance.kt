@@ -36,7 +36,9 @@ internal object WalletCustodyProvenance {
         UniversalWalletRegistry.nexus.id,
         UniversalWalletRegistry.nexus.chainId,
         UniversalWalletRegistry.tonMainnetRegistryEntry.id,
-        UniversalWalletRegistry.tonMainnetRegistryEntry.chainId
+        UniversalWalletRegistry.tonMainnetRegistryEntry.chainId,
+        UniversalWalletRegistry.tonTestnetRegistryEntry.id,
+        UniversalWalletRegistry.tonTestnetRegistryEntry.chainId
     )
 
     fun classify(

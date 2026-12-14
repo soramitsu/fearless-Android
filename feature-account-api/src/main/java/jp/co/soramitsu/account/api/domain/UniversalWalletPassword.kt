@@ -81,7 +81,11 @@ enum class UniversalWalletSlot(val networkName: String, val chainIds: Set<String
     /** Stored as the wallet's TON root, not as a chain row. */
     TON(
         UniversalWalletRegistry.tonMainnetRegistryEntry.displayName,
-        setOf(UniversalWalletRegistry.tonMainnetRegistryEntry.id, UniversalWalletRegistry.tonMainnetRegistryEntry.chainId, "-239", "-3")
+        setOf(
+            UniversalWalletRegistry.tonMainnetRegistryEntry.id, UniversalWalletRegistry.tonMainnetRegistryEntry.chainId,
+            UniversalWalletRegistry.tonTestnetRegistryEntry.id, UniversalWalletRegistry.tonTestnetRegistryEntry.chainId,
+            "-239", "-3"
+        )
     );
 
     /** The public key the wallet stores for this slot when it derives with [passphrase]. */

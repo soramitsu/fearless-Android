@@ -24,7 +24,11 @@ data class TonConnectionLocal(
     val source: ConnectionSource
 )
 
-enum class ConnectionSource {
-    QR, WEB
+/**
+ * This value participates in both the Room primary key and the encrypted session key.
+ * Retain the original names for mainnet so no upgrade can change an existing approval.
+ */
+enum class ConnectionSource(val isTestnet: Boolean = false) {
+    QR, WEB, QR_TESTNET(true), WEB_TESTNET(true)
 }
 

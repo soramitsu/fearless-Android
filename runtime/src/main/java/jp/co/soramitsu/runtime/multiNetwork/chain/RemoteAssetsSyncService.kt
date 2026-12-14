@@ -14,6 +14,7 @@ import jp.co.soramitsu.coredb.dao.ChainDao
 import jp.co.soramitsu.coredb.dao.MetaAccountDao
 import jp.co.soramitsu.coredb.model.chain.ChainAssetLocal
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
+import jp.co.soramitsu.runtime.multiNetwork.chain.model.tonTestnetChainId
 import jp.co.soramitsu.runtime.ext.assetKey
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -134,7 +135,7 @@ internal fun JettonBalance.toChainAssetLocal(chainId: String): ChainAssetLocal {
         icon = jetton.image,
         // TON prices are trusted only when both metadata and price identity are bound to the
         // canonical Jetton master address. Symbols never become identifiers.
-        priceId = masterAddress.takeIf { verifiedMetadata },
+        priceId = masterAddress.takeIf { verifiedMetadata && chainId != tonTestnetChainId },
         staking = Asset.StakingType.UNSUPPORTED.name,
         precision = jetton.decimals,
         purchaseProviders = null,

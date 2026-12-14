@@ -10,6 +10,31 @@ import org.junit.Test
 
 class NativeWalletChainsTest {
     @Test
+    fun `TON networks retain separate routing and asset scope through Room mapping`() {
+        val chains = tonWalletChains().map { mapChainLocalToChain(mapChainToChainLocal(it)) }
+        assertEquals(listOf("-239", "-3"), chains.map(Chain::id))
+        assertEquals(listOf("the-open-network", null), chains.map { it.assets.single().priceId })
+        for (chain in chains) {
+            val testnet = chain.id == "-3"
+            val endpoint = if (testnet) "https://testnet.tonapi.io" else "https://ti.soramitsu.io"
+            assertEquals(jp.co.soramitsu.core.models.Ecosystem.Ton, chain.ecosystem)
+            assertEquals(Chain.RemoteAssetsSource.OnChain, chain.remoteAssetsSource)
+            assertEquals(testnet, chain.isTestNet)
+            assertEquals(endpoint, chain.externalApi?.history?.url)
+            assertEquals(endpoint, chain.nodes.single().url)
+            assertEquals(testnet, chain.explorers.single().url.startsWith("https://testnet.tonviewer.com/"))
+            assertEquals("https://connect.ton.org/bridge", chain.tonBridgeUrl)
+            val asset = chain.assets.single()
+            assertTrue(asset.isUtility)
+            assertEquals(chain.id, asset.chainId)
+            assertEquals(testnet, asset.isTestNet)
+            assertEquals("TON", asset.symbol)
+            assertEquals(9, asset.precision)
+            assertEquals("2ba4723a-74b4-4a6f-a888-e51937773807-239", asset.id)
+        }
+    }
+
+    @Test
     fun `native icons resolve locally for canonical and retained aliases`() {
         val ids = setOf("bitcoin-mainnet", "bitcoin:mainnet", "solana-mainnet", "solana:mainnet")
         nativeWalletChains(ids).forEach { chain ->

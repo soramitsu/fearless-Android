@@ -21,6 +21,7 @@ import jp.co.soramitsu.fearless_utils.extensions.toHexString
 import jp.co.soramitsu.runtime.multiNetwork.chain.ChainsRepository
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.tonMainnetChainId
+import jp.co.soramitsu.runtime.multiNetwork.chain.model.tonTestnetChainId
 import jp.co.soramitsu.runtime.multiNetwork.chain.remote.TonRemoteSource
 import jp.co.soramitsu.runtime.multiNetwork.chain.ton.V4R2WalletContract
 import jp.co.soramitsu.runtime.multiNetwork.chain.ton.hex
@@ -99,8 +100,11 @@ class TonConnectInteractorImpl(
     private val currentTimeMillis: () -> Long = System::currentTimeMillis
 ) : TonConnectInteractor {
 
-    override suspend fun getChain(): Chain {
-        return chainsRepository.getChain(tonMainnetChainId)
+    override suspend fun getChain(testnet: Boolean): Chain {
+        val id = if (testnet) tonTestnetChainId else tonMainnetChainId
+        return chainsRepository.getChain(id).also {
+            require(it.id == id && it.isTestNet == testnet) { "TON network mismatch" }
+        }
     }
 
     override suspend fun respondDappConnectRequest(
@@ -113,7 +117,13 @@ class TonConnectInteractorImpl(
         // The connection belongs to the wallet whose key the reply gives the dApp. It is
         // resolved before anything reaches the dApp, so no reply is sent for a connection
         // that could not be stored under that wallet.
-        val boundWalletId = if (isConnectError) null else boundWalletId(signedRequest)
+        val reply = if (isConnectError) null else connectReplyAddress(signedRequest)
+        val boundWalletId = reply?.let { boundWalletId(it.getString("publicKey").fromHex()) }
+        val testnet = when (reply?.getString("network")) {
+            null, tonMainnetChainId -> false
+            tonTestnetChainId -> true
+            else -> throw BridgeError.Exception(BridgeError.BAD_REQUEST)
+        }
 
         val privateKey = Keys.generatePrivateKey()
         val publicKey = Keys.generatePublicKey(privateKey)
@@ -140,7 +150,7 @@ class TonConnectInteractorImpl(
                 app.name,
                 app.iconUrl,
                 app.url,
-                ConnectionSource.WEB
+                if (testnet) ConnectionSource.WEB_TESTNET else ConnectionSource.WEB
             )
         } else if (connectResult?.isSuccessful == true) {
             TonConnectionLocal(
@@ -149,7 +159,7 @@ class TonConnectInteractorImpl(
                 app.name,
                 app.iconUrl,
                 app.url,
-                ConnectionSource.QR
+                if (testnet) ConnectionSource.QR_TESTNET else ConnectionSource.QR
             )
         } else {
             return null
@@ -165,20 +175,18 @@ class TonConnectInteractorImpl(
         return bytes.toHexString(false)
     }
 
-    private suspend fun boundWalletId(signedRequest: JSONObject): Long {
-        val replyPublicKey = connectReplyPublicKey(signedRequest)
+    private suspend fun boundWalletId(replyPublicKey: ByteArray): Long {
         val wallets = accountRepository.allMetaAccounts().map { it.id to it.tonPublicKey }
         val selectedWalletId = accountRepository.getSelectedMetaAccount().id
         return TonConnectWalletBinding.boundWalletId(replyPublicKey, wallets, selectedWalletId)
             ?: error("The connect reply names no wallet of this app")
     }
 
-    private fun connectReplyPublicKey(signedRequest: JSONObject): ByteArray {
+    private fun connectReplyAddress(signedRequest: JSONObject): JSONObject {
         val items = signedRequest.getJSONObject("payload").getJSONArray("items")
-        val tonAddressItem = (0 until items.length())
+        return (0 until items.length())
             .map(items::getJSONObject)
             .single { it.optString("name") == TON_ADDRESS_ITEM }
-        return tonAddressItem.getString("publicKey").fromHex()
     }
 
     override suspend fun getDappsConfig(): List<DappConfig> {
@@ -205,11 +213,12 @@ class TonConnectInteractorImpl(
     override suspend fun requestProof(
         selectedWalletId: Long,
         app: AppEntity,
-        proofPayload: String
+        proofPayload: String,
+        testnet: Boolean
     ): TONProof.Result {
         val wallet = accountRepository.getMetaAccount(selectedWalletId)
 
-        val chain = getChain()
+        val chain = getChain(testnet)
         val keypair = keypairProvider.getKeypairFor(chain, wallet.tonPublicKey!!)
         val privateKey = TonEd25519.privateKeyOf(keypair.privateKey)
 
@@ -397,13 +406,14 @@ class TonConnectInteractorImpl(
         return secret
     }
 
-    override suspend fun prepareSignRequest(params: List<String>, metaId: Long): TonConnectSignRequest =
+    override suspend fun prepareSignRequest(params: List<String>, metaId: Long, testnet: Boolean): TonConnectSignRequest =
         withContext(Dispatchers.Default) {
             val signRequest = params.singleOrNull()
                 ?.let { param -> runCatching { TonConnectSignRequest(param) }.getOrNull() }
                 ?: throw BridgeError.Exception(BridgeError.BAD_REQUEST)
-            validUntilToSign(signRequest, V4R2WalletContract(tonPublicKey(metaId)))
-            signRequest
+            validUntilToSign(signRequest, V4R2WalletContract(tonPublicKey(metaId)), testnet)
+            // Pin even a request that omitted the network across the approval screen.
+            signRequest.copy(networkValue = if (testnet) tonTestnetChainId else tonMainnetChainId)
         }
 
     private suspend fun tonPublicKey(metaId: Long): ByteArray {
@@ -411,12 +421,13 @@ class TonConnectInteractorImpl(
             ?: throw BridgeError.Exception(BridgeError.BAD_REQUEST)
     }
 
-    private fun validUntilToSign(signRequest: TonConnectSignRequest, contract: V4R2WalletContract): Long {
+    private fun validUntilToSign(signRequest: TonConnectSignRequest, contract: V4R2WalletContract, testnet: Boolean): Long {
         return TonConnectSendTransactionPolicy.validUntilToSign(
             request = signRequest,
             wallet = contract.address,
             nowSeconds = currentTimeMillis() / MILLIS_PER_SECOND,
-            maxMessages = contract.maxMessages
+            maxMessages = contract.maxMessages,
+            testnet = testnet
         )
     }
 
@@ -430,9 +441,10 @@ class TonConnectInteractorImpl(
         val contract = V4R2WalletContract(tonPublicKey)
         val senderAccountId = contract.getAccountId(chain.isTestNet)
 
-        // The request must come from this wallet, for mainnet, and not have expired. What is
+        // The request must match the wallet and approved network and not have expired. What is
         // signed expires at the dApp's valid_until but never more than five minutes from now.
-        val validUntil = validUntilToSign(signRequest, contract)
+        require(chain.id == if (chain.isTestNet) tonTestnetChainId else tonMainnetChainId)
+        val validUntil = validUntilToSign(signRequest, contract, chain.isTestNet)
         val seqnoDeferred = async { tonRemoteSource.getSeqno(chain, senderAccountId) }
 
         // Every message is signed exactly as the dApp requested and the user approved it.

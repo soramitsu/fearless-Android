@@ -1,6 +1,9 @@
 package jp.co.soramitsu.tonconnect.impl.domain
 
 import jp.co.soramitsu.common.utils.toBoc
+import jp.co.soramitsu.runtime.multiNetwork.chain.model.tonMainnetChainId
+import jp.co.soramitsu.runtime.multiNetwork.chain.model.tonTestnetChainId
+import jp.co.soramitsu.runtime.multiNetwork.chain.ton.isValidTonAddress
 import jp.co.soramitsu.tonconnect.api.model.BridgeError
 import jp.co.soramitsu.tonconnect.api.model.TonConnectRawMessage
 import jp.co.soramitsu.tonconnect.api.model.TonConnectSignRequest
@@ -11,9 +14,6 @@ import org.ton.block.AddrStd
  * the user and again before it is signed.
  */
 object TonConnectSendTransactionPolicy {
-
-    /** TON mainnet's global id, the only network TON Connect connections are made for. */
-    const val MAINNET_NETWORK_ID = -239L
 
     /** No signed external message may stay valid for longer than this. */
     const val MAX_VALIDITY_SECONDS = 300L
@@ -27,23 +27,21 @@ object TonConnectSendTransactionPolicy {
         request: TonConnectSignRequest,
         wallet: AddrStd,
         nowSeconds: Long,
-        maxMessages: Int
+        maxMessages: Int,
+        testnet: Boolean = false
     ): Long {
-        requireValid(isMainnet(request.networkValue))
+        val network = if (testnet) tonTestnetChainId else tonMainnetChainId
+        requireValid(request.networkValue.isNullOrBlank() || request.networkValue.orEmpty().trim() == network)
+        requireValid(request.fromValue.isNullOrBlank() || request.fromValue.orEmpty().trim().isValidTonAddress(testnet))
         requireValid(isFromWallet(request.fromValue, wallet))
         requireValid(request.messages.size in 1..maxMessages)
-        requireValid(request.messages.all(::isWellFormed))
+        requireValid(request.messages.all { it.addressValue.isValidTonAddress(testnet) && isWellFormed(it) })
 
         val requestedExpiry = request.validUntil
         requireValid(requestedExpiry == null || requestedExpiry > nowSeconds)
 
         val latestExpiry = nowSeconds + MAX_VALIDITY_SECONDS
         return requestedExpiry?.coerceAtMost(latestExpiry) ?: latestExpiry
-    }
-
-    /** An absent network means the connection's network, which is always mainnet. */
-    fun isMainnet(networkValue: String?): Boolean {
-        return networkValue.isNullOrBlank() || networkValue.trim().toLongOrNull() == MAINNET_NETWORK_ID
     }
 
     /**

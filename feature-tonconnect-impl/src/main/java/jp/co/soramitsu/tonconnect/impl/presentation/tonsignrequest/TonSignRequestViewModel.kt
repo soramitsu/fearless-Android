@@ -120,7 +120,7 @@ class TonSignRequestViewModel @Inject constructor(
                 )
                 return@launch
             }
-            val requestChain = tonConnectInteractor.getChain()
+            val requestChain = tonConnectInteractor.getChain(dApp.connectionSource?.isTestnet == true)
             val bindings = if (dApp.metaId != null) {
                 flowOf(dApp.metaId)
             } else {
@@ -259,7 +259,7 @@ class TonSignRequestViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 val captured = requestPortfolioSource as? TotalBalance.Ready ?: return@launch
-                val chain = tonConnectInteractor.getChain()
+                val chain = tonConnectInteractor.getChain(dApp.connectionSource?.isTestnet == true)
                 if (!isCurrentRequestPortfolio(captured, requestPortfolioSource, requestMetaId, captured.meta.id)) return@launch
                 val capturedChain = captured.chainsById[chain.id] ?: return@launch
                 if (capturedChain.ecosystem != Ecosystem.Ton || capturedChain.isTestNet != chain.isTestNet) return@launch
@@ -332,7 +332,7 @@ class TonSignRequestViewModel @Inject constructor(
                     return@launch
                 }
                 if (!isCurrentRequestPortfolio(captured, requestPortfolioSource, requestMetaId, metaId)) return@launch
-                val chain = tonConnectInteractor.getChain()
+                val chain = tonConnectInteractor.getChain(dApp.connectionSource?.isTestnet == true)
                 if (!isCurrentRequestPortfolio(captured, requestPortfolioSource, requestMetaId, metaId)) return@launch
                 val capturedChain = captured.chainsById[chain.id] ?: return@launch
                 if (capturedChain.ecosystem != Ecosystem.Ton || capturedChain.isTestNet != chain.isTestNet) return@launch

@@ -43,7 +43,6 @@ import jp.co.soramitsu.common.utils.orZero
 import jp.co.soramitsu.common.utils.requireValue
 import jp.co.soramitsu.common.validation.ExistentialDepositCrossedWarning
 import jp.co.soramitsu.core.models.Ecosystem
-import jp.co.soramitsu.core.utils.isValidAddress
 import jp.co.soramitsu.runtime.ext.isValidRecipientAddress
 import jp.co.soramitsu.core.utils.utilityAsset
 import jp.co.soramitsu.feature_wallet_impl.BuildConfig
@@ -945,13 +944,13 @@ class SendSetupViewModel @Inject constructor(
 
             if (chain?.ecosystem == Ecosystem.Ton) {
 
-                if (chain.isValidAddress(content)) {
+                if (chain.isValidRecipientAddress(content)) {
                     fillQrContentToAddressField(content)
                     return@launch
                 }
 
                 val extractedAddress = walletInteractor.extractTonAddress(content)
-                if (extractedAddress != null && chain.isValidAddress(extractedAddress)) {
+                if (extractedAddress != null && chain.isValidRecipientAddress(extractedAddress)) {
                     fillQrContentToAddressField(extractedAddress)
                     return@launch
                 }

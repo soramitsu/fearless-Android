@@ -74,7 +74,7 @@ class ChainSyncService(
             // Network fetch and account reads have already finished outside the writer lane.
             val preservedIds = freshLocal.map { it.chain.id } + accountChainIds + fetchedChains.orEmpty().map(Chain::id) +
                 unsupportedEcosystems.keys + malformedIds
-            val nativeChains = nativeWalletChains(preservedIds.toSet())
+            val nativeChains = nativeWalletChains(preservedIds.toSet()) + tonWalletChains()
             nativeIds = nativeChains.map(Chain::id).toSet()
             // Cached operational metadata can omit oversized values or contain unknown cached enums.
             // Keep it out of the domain round trip and preserve its stored catalog rows as a unit.

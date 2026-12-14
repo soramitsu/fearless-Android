@@ -29,7 +29,7 @@ interface TonConnectInteractor {
         app: AppEntity
     ): TonDappConnection?
 
-    suspend fun getChain(): Chain
+    suspend fun getChain(testnet: Boolean = false): Chain
 
     suspend fun getDappsConfig(): List<DappConfig>
 
@@ -39,7 +39,8 @@ interface TonConnectInteractor {
     suspend fun requestProof(
         selectedWalletId: Long,
         app: AppEntity,
-        proofPayload: String
+        proofPayload: String,
+        testnet: Boolean = false
     ): TONProof.Result
 
     /**
@@ -55,7 +56,7 @@ interface TonConnectInteractor {
      * wallet [metaId] the connection is bound to. Throws [BridgeError.Exception]
      * with [BridgeError.BAD_REQUEST] for a request that must not be shown or signed.
      */
-    suspend fun prepareSignRequest(params: List<String>, metaId: Long): TonConnectSignRequest
+    suspend fun prepareSignRequest(params: List<String>, metaId: Long, testnet: Boolean = false): TonConnectSignRequest
 
     suspend fun signMessage(
         chain: Chain,

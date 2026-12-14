@@ -175,7 +175,7 @@ class ChainSyncServiceTest {
 
         chainSyncService.syncUp()
 
-        assertEquals(setOf("bitcoin-mainnet", "solana-mainnet", "bitcoin-testnet"), withTimeout(5_000) { result.await() }.first.ids().toSet())
+        assertEquals(setOf("bitcoin-mainnet", "solana-mainnet", "-239", "-3", "bitcoin-testnet"), withTimeout(5_000) { result.await() }.first.ids().toSet())
         assertTrue(chainSyncService.getCurrentProcessXcmDiscoveryChains().isEmpty())
     }
 
@@ -188,14 +188,14 @@ class ChainSyncServiceTest {
 
         assertTrue(runCatching { chainSyncService.syncUp() }.isFailure)
 
-        assertEquals(setOf("bitcoin-mainnet", "solana-mainnet", "bitcoin-testnet"), withTimeout(5_000) { result.await() }.first.ids().toSet())
+        assertEquals(setOf("bitcoin-mainnet", "solana-mainnet", "-239", "-3", "bitcoin-testnet"), withTimeout(5_000) { result.await() }.first.ids().toSet())
         assertTrue(withTimeout(5_000) { removed.await() }.isEmpty())
         assertTrue(chainSyncService.getCurrentProcessXcmDiscoveryChains().isEmpty())
     }
 
     @Test
     fun `historical native aliases survive refresh and nodes are compared by chain plus URL`() = runBlocking<Unit> {
-        val native = nativeWalletChains(setOf("solana-mainnet", "solana:mainnet")).map(::mapChainToChainLocal)
+        val native = (nativeWalletChains(setOf("solana-mainnet", "solana:mainnet")) + tonWalletChains()).map(::mapChainToChainLocal)
         // Both Solana ids use the same RPC URL; the alias must get its own row.
         localReturns(native.map { if (it.chain.id == "solana:mainnet") it.copy(nodes = emptyList()) else it })
         remoteReturns(emptyList())
@@ -252,13 +252,13 @@ class ChainSyncServiceTest {
 
         val (adds, updates) = withTimeout(5_000) { updateResult.await() }
 
-        assertEquals(listOf(REMOTE_CHAIN.chainId, "bitcoin-mainnet", "solana-mainnet", "bitcoin-testnet"), adds.ids())
+        assertEquals(listOf(REMOTE_CHAIN.chainId, "bitcoin-mainnet", "solana-mainnet", "-239", "-3", "bitcoin-testnet"), adds.ids())
         assertTrue(updates.isEmpty())
     }
 
     @Test
     fun `should not insert the same chain`() = runBlocking<Unit> {
-        localReturns(listOf(LOCAL_CHAIN) + nativeWalletChains().withBitcoinTestnetAccountChain(emptySet()).map(::mapChainToChainLocal))
+        localReturns(listOf(LOCAL_CHAIN) + (nativeWalletChains() + tonWalletChains()).withBitcoinTestnetAccountChain(emptySet()).map(::mapChainToChainLocal))
         remoteReturns(listOf(REMOTE_CHAIN))
 
         val updateResult = expectUpdateChains()
@@ -272,7 +272,7 @@ class ChainSyncServiceTest {
 
     @Test
     fun `should update chain`() = runBlocking<Unit> {
-        localReturns(listOf(LOCAL_CHAIN) + nativeWalletChains().withBitcoinTestnetAccountChain(emptySet()).map(::mapChainToChainLocal))
+        localReturns(listOf(LOCAL_CHAIN) + (nativeWalletChains() + tonWalletChains()).withBitcoinTestnetAccountChain(emptySet()).map(::mapChainToChainLocal))
         remoteReturns(listOf(REMOTE_CHAIN.copy(name = "new name")))
 
         val updateResult = expectUpdateChains()
@@ -286,7 +286,7 @@ class ChainSyncServiceTest {
 
     @Test
     fun `should remove chain`() = runBlocking<Unit> {
-        localReturns(listOf(LOCAL_CHAIN) + nativeWalletChains().withBitcoinTestnetAccountChain(emptySet()).map(::mapChainToChainLocal))
+        localReturns(listOf(LOCAL_CHAIN) + (nativeWalletChains() + tonWalletChains()).withBitcoinTestnetAccountChain(emptySet()).map(::mapChainToChainLocal))
 
         val secondChain = REMOTE_CHAIN.copy(chainId = "0x001")
         remoteReturns(listOf(secondChain))

@@ -1,3 +1,9 @@
+## Android TON Mainnet and Testnet — 14 December 2026
+
+Android supplies TON Mainnet (`-239`) and TON Testnet (`-3`) even when the signed catalog omits a network or a refresh fails. A TON-only wallet opens on mainnet by default and remembers a testnet selection. Select the network in the wallet header, or enable Show testnets in Manage assets. Both networks keep the existing V4R2 wallet and the historical native asset ID. Chain IDs separate balances, Jettons and history. Testnet assets have no fiat price and stay out of the portfolio total.
+
+Receive and history keep the testnet address flag. Mainnet refuses testnet-only addresses before signing. TON Connect offers a Testnet switch at approval. Existing QR and browser connections keep their mainnet identities. New testnet connections have separate database and encrypted storage identities on the existing Room schema. Approval, proof, preview and submission use the session's network. Both networks share the public bridge and retain provider identity checks.
+
 ## Yatagarasu send sound — 12 December 2026
 
 The 740 ms eagle and crow call plays when the network accepts a wallet transfer, cross-chain transfer or NFT send. Settings → Preferences → Sound effects starts on and keeps the user's choice. Silent and vibrate modes mute the call. The receive sound and welcome call are unchanged.

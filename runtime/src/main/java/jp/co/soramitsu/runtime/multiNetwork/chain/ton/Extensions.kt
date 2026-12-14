@@ -133,7 +133,7 @@ fun AddrStd.isBounceable(): Boolean {
     return toString(userFriendly = true).isBounceable()
 }
 fun String.isBounceable(): Boolean {
-    return startsWith("0:") || startsWith("E")
+    return contains(':') || startsWith("E") || startsWith("k")
 }
 
 
@@ -169,23 +169,27 @@ fun CellSlice.loadOpCode(): TONOpCode {
 }
 
 fun isBounce(query: String, account: TonAccountData): Boolean {
-    if (account.status != AccountStatus.active && query.startsWith("EQ")) {
-        return false
-    }
-    val bounce = query.startsWith("EQ") || !query.startsWith("U")
-    if (!query.isValidTonAddress()) {
-        return !account.isWallet
-    }
-    return bounce
+    if (!query.isValidTonAddress(testnet = true)) return !account.isWallet
+    return query.isBounceable() || account.status == AccountStatus.active || account.status == AccountStatus.frozen
 }
 
-fun String.isValidTonAddress(): Boolean {
-    return try {
-        AddrStd(this)
-        true
-    } catch (e: Exception) {
-        false
-    }
+private val tonRawAddress = Regex("^-?[0-9]+:[0-9a-fA-F]{64}$")
+private const val TON_FRIENDLY_LENGTH = 48
+
+/** Validate the checksum and network flag before AddrStd strips the friendly address flags. */
+fun String.isValidTonAddress(testnet: Boolean): Boolean {
+    return runCatching {
+        if (tonRawAddress.matches(this)) {
+            AddrStd(this)
+            return@runCatching true
+        }
+        if (length != TON_FRIENDLY_LENGTH) return@runCatching false
+        val testOnly = startsWith("k") || startsWith("0")
+        if (testOnly && !testnet) return@runCatching false
+        val normalized = replace('+', '-').replace('/', '_')
+        val address = AddrStd(normalized)
+        address.toString(userFriendly = true, urlSafe = true, bounceable = isBounceable(), testOnly = testOnly) == normalized
+    }.getOrDefault(false)
 }
 
 /**

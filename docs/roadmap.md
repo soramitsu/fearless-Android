@@ -1,3 +1,7 @@
+## Android TON release checks — 14 December 2026
+
+On an isolated device, upgrade a wallet with existing TON Connect sessions. Confirm they stay on mainnet and that a testnet approval survives restart. Exercise both QR and browser connections and check that removing one network's session preserves the other. Verify the selected network on the Receive QR, history explorer, fee review and transaction confirmation. Confirm testnet holdings never contribute to fiat totals. Retain the APK digest and device results with the tested source revision.
+
 ## Send sound checks — 12 December 2026
 
 On a device, check that an accepted send plays the Yatagarasu call once. Repeat after relaunch with Sound effects off, in silent and vibrate modes, and with the wallet in the background. Check that a failed or unsettled send stays silent.

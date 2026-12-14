@@ -209,6 +209,37 @@ class TonConnectInteractorImplTest {
     }
 
     @Test
+    fun testnetApprovalBindsRestorePreviewSigningAndBroadcast(): Unit = runBlocking {
+        val testChain = mockk<Chain> {
+            every { id } returns "-3"
+            every { isTestNet } returns true
+        }
+        coEvery { chains.getChain("-3") } returns testChain
+        coEvery { keypairs.getKeypairFor(testChain, publicKey) } returns Keypair(publicKey, seed)
+        val reply = JsonBuilder.connectEventSuccess(publicKey, null, null, isTestnet = true)
+        assertEquals("-3", reply.getJSONObject("payload").getJSONArray("items").getJSONObject(0).getString("network"))
+        val connection = checkNotNull(interactor.respondDappConnectRequest(null, request(), reply, app))
+        assertEquals(ConnectionSource.WEB_TESTNET, connection.source)
+        assertEquals(listOf("-3"), jp.co.soramitsu.tonconnect.api.model.DappModel(connection).chains)
+        val selected = interactor.getChain(connection.source.isTestnet)
+        assertSame(testChain, selected)
+        val wrong = runCatching { interactor.prepareSignRequest(listOf(transactionRequest), 7, testnet = true) }
+        assertTrue(wrong.exceptionOrNull() is BridgeError.Exception)
+        val payment = JSONObject(transactionRequest).apply { remove("network") }.toString()
+        val prepared = interactor.prepareSignRequest(listOf(payment), 7, testnet = true)
+        assertEquals("-3", prepared.networkValue)
+        val switched = runCatching { interactor.signMessage(chain, "sendTransaction", prepared, 7) }
+        assertTrue(switched.exceptionOrNull() is BridgeError.Exception)
+        coEvery { remote.loadAccountData(testChain, any()) } returns
+            TonAccountData("recipient", 0, 0, AccountStatus.active, emptyList(), true)
+        coEvery { remote.getSeqno(testChain, any()) } returns 1
+        val (boc, _) = interactor.signMessage(selected, "sendTransaction", prepared, 7)
+        interactor.sendBlockchainMessage(selected, boc)
+        coVerify(exactly = 1) { remote.sendBlockchainMessage(testChain, any()) }
+        coVerify(exactly = 0) { remote.sendBlockchainMessage(chain, any()) }
+    }
+
+    @Test
     fun signingProducesValidCellsForNewAndInitializedWallets(): Unit = runBlocking {
         val request = interactor.prepareSignRequest(listOf(transactionRequest), 7)
         coEvery { remote.loadAccountData(chain, any()) } returns

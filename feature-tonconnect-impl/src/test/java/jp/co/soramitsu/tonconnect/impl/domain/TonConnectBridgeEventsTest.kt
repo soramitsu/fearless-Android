@@ -82,6 +82,7 @@ class TonConnectBridgeEventsTest {
     private val chain = mockk<Chain> {
         every { id } returns tonMainnetChainId
         every { name } returns "TON"
+        every { isTestNet } returns false
         every { tonBridgeUrl } returns BRIDGE
     }
     private val chains = mockk<ChainsRepository> {

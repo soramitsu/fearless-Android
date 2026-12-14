@@ -79,6 +79,14 @@ class UniversalWalletRegistryContractTest {
                 it.readOnly
         })
 
+        val tonTestnet = registry.chains.single { it.id == "ton-testnet" }
+        assertEquals("ton:testnet", tonTestnet.chainId)
+        assertEquals(ton.nativeAsset, tonTestnet.nativeAsset)
+        assertEquals(ton.derivationPath, tonTestnet.derivationPath)
+        assertTrue(!tonTestnet.enabledByDefault)
+        assertEquals("https://testnet.tonapi.io", tonTestnet.endpoints.single().url)
+        assertTrue(tonTestnet.endpoints.single().readOnly)
+
         val taira = registry.chains.first { it.id == "taira-testnet" }
         assertTrue(taira.features == listOf("transfer"))
         assertTrue(taira.endpoints.any {

@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## 4.3.11 (243)
+
+- Choose TON Mainnet or TON Testnet and keep that network selected when you reopen your wallet.
+- Testnet balances and history stay separate from mainnet. Test tokens do not contribute to your wallet value.
+- Choose Testnet when connecting to a TON app. Existing connections stay on mainnet.
+- Mainnet transfers now reject testnet-only addresses.
+
 ## 4.3.10 (242)
 
 - The app no longer closes at start on screens where the launch animation's size rounds down, such as an unfolded

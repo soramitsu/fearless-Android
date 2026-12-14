@@ -62,6 +62,7 @@ class TonConnectionDetailsContentTest {
         compose.setContent { FearlessAppTheme { TonConnectionDetailsContent(state, callback) } }
         compose.onNodeWithText("Bird Swap").assertIsDisplayed()
         compose.onNodeWithText("TON mainnet").assertIsDisplayed()
+        compose.onNodeWithText("Testnet").assertIsDisplayed()
         compose.onNodeWithText("My TON wallet").performScrollTo().performClick()
         verify(callback).onWalletSelected(wallet)
         compose.onNodeWithText("Approve").performClick()

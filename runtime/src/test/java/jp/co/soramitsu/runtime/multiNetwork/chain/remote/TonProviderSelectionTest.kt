@@ -18,6 +18,7 @@ import jp.co.soramitsu.common.domain.GetAvailableFiatCurrencies
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
 import jp.co.soramitsu.runtime.multiNetwork.chain.remote.model.ChainRemote
 import jp.co.soramitsu.runtime.multiNetwork.chain.toChain
+import jp.co.soramitsu.runtime.multiNetwork.chain.tonWalletChains
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -348,6 +349,26 @@ class TonProviderSelectionTest {
         }
 
         assertTrue(tonNetwork.calls.none { it.method == "POST" })
+    }
+
+    @Test
+    fun `app-owned TON testnet uses one verified testnet node for reads and broadcast`() = runBlocking {
+        val testnet = tonWalletChains().single { it.id == "-3" }
+        val request = SendBlockchainMessageRequest(boc = "te6cckEBAQEAAgAAAEysuc0=")
+        tiProves(network = "mainnet", readOnly = false)
+        registryNodeServes(TESTNET_TON_API, globalId = -3)
+        tonNetwork.get("$TESTNET_TON_API/v2/accounts/$address", body = tonApiAccount(balance = 5))
+        tonNetwork.get("$TESTNET_TON_API/v2/accounts/$address/events", body = """{"events":[]}""")
+        tonNetwork.post("$TESTNET_TON_API/v2/blockchain/message", body = "")
+        val source = source()
+        assertEquals(5L, source.loadAccountData(testnet, address).balance)
+        // An obsolete history URL must never reroute the request to mainnet.
+        assertTrue(source.getAccountEvents(testnet, TON_API, address, beforeLt = null).events.isEmpty())
+        source.sendBlockchainMessage(testnet, request)
+        val broadcast = JsonParser.parseString(tonNetwork.bodiesTo("$TESTNET_TON_API/v2/blockchain/message").single())
+        assertEquals(request.boc, broadcast.asJsonObject["boc"].asString)
+        assertTrue(tonNetwork.bodiesTo("$TI/jsonRPC").isEmpty())
+        assertTrue((tonNetwork.urlsAt(TON_API) + tonNetwork.urlsAt(KEEPER)).isEmpty())
     }
 
     @Test

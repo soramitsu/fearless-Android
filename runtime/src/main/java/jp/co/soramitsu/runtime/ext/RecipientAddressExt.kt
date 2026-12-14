@@ -1,8 +1,10 @@
 package jp.co.soramitsu.runtime.ext
 
 import jp.co.soramitsu.common.data.network.solana.SolanaPublicKeyCodec
+import jp.co.soramitsu.core.models.Ecosystem
 import jp.co.soramitsu.core.utils.isValidAddress
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
+import jp.co.soramitsu.runtime.multiNetwork.chain.ton.isValidTonAddress
 
 /**
  * Whether [address] is a well-formed send recipient for this chain. App-owned Bitcoin and Solana networks
@@ -17,6 +19,7 @@ fun Chain.isValidRecipientAddress(address: String): Boolean {
     return when {
         isUniversalWalletBitcoin() -> normalizedBitcoinAddress(normalized) != null
         isUniversalWalletSolana() -> runCatching { SolanaPublicKeyCodec.decode(normalized) }.isSuccess
+        ecosystem == Ecosystem.Ton -> normalized.isValidTonAddress(isTestNet)
         else -> isValidAddress(normalized)
     }
 }

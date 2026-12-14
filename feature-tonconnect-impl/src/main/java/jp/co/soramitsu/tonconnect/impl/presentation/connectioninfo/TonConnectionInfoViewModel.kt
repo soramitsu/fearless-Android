@@ -51,7 +51,7 @@ class TonConnectionInfoViewModel @Inject constructor(
         .share()
 
     val state: StateFlow<TonConnectionInfoViewState> = walletItem.map { walletItem ->
-        val chain = tonConnectInteractor.getChain()
+        val chain = tonConnectInteractor.getChain(dapp.connectionSource?.isTestnet == true)
 
         val requiredNetworksSelectorState = SelectorState(
             title = resourceManager.getString(R.string.connection_required_networks),

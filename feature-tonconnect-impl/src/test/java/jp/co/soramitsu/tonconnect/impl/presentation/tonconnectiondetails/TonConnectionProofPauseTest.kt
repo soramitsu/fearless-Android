@@ -92,6 +92,23 @@ class TonConnectionProofPauseTest {
     }
 
     @Test
+    fun testnetChoiceIsSharedByProofAndConnectReply() = runTest(dispatcher) {
+        coEvery { interactor.getChain(true) } returns mockk(relaxed = true)
+        coEvery { interactor.requestProof(7L, app, "payload", true) } returns mockk()
+        every { JsonBuilder.connectEventSuccess(any(), any(), any(), true) } returns mockk<JSONObject> {
+            every { this@mockk.toString() } returns "testnet"
+        }
+        val vm = create(proofPayload = "payload")
+        runCurrent()
+        vm.onTestnetChanged(true)
+        runCurrent()
+        vm.onApproveClick()
+        runCurrent()
+        coVerify(exactly = 1) { interactor.requestProof(7L, app, "payload", true) }
+        verify { router.backWithResult(TonConnectionDetailsFragment.TON_CONNECT_RESULT_KEY to "testnet") }
+    }
+
+    @Test
     fun proofRequestWhileTonSigningIsPausedSaysWhyAndSignsNoProof() = runTest(dispatcher) {
         featureToggles.pauseTonSigning()
         val vm = create(proofPayload = "payload")
