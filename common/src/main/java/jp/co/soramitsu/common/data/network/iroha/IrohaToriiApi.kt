@@ -1,6 +1,7 @@
 package jp.co.soramitsu.common.data.network.iroha
 
 import okhttp3.RequestBody
+import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.Headers
@@ -12,19 +13,27 @@ interface IrohaToriiApi {
     suspend fun health(@Url url: String): String
 
     @GET
-    suspend fun accounts(@Url url: String): IrohaAccountListResponse
+    suspend fun accountCapabilities(@Url url: String): IrohaAccountCapabilities
 
     @GET
-    suspend fun account(@Url url: String): IrohaAccountListItem
+    @Headers("Accept: application/json")
+    suspend fun accounts(@Url url: String): Response<IrohaAccountListResponse>
 
     @GET
-    suspend fun accountAssets(@Url url: String): IrohaAccountAssetListResponse
+    @Headers("Accept: application/json")
+    suspend fun account(@Url url: String): Response<IrohaAccountDetails>
 
     @GET
-    suspend fun accountHistory(@Url url: String): IrohaAccountHistoryPage
+    @Headers("Accept: application/json")
+    suspend fun accountAssets(@Url url: String): Response<IrohaAccountAssetListResponse>
 
     @GET
-    suspend fun assetDefinitions(@Url url: String): IrohaAssetDefinitionListResponse
+    @Headers("Accept: application/json")
+    suspend fun accountHistory(@Url url: String): Response<IrohaAccountHistoryPage>
+
+    @GET
+    @Headers("Accept: application/json")
+    suspend fun assetDefinitions(@Url url: String): Response<IrohaAssetDefinitionListResponse>
 
     @GET
     suspend fun transactionStatus(@Url url: String): IrohaPipelineTransactionStatusResponse

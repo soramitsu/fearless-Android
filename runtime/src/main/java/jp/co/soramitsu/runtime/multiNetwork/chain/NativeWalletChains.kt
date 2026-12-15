@@ -10,15 +10,15 @@ import jp.co.soramitsu.runtime.multiNetwork.chain.model.tonMainnetChainId
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.tonTestnetChainId
 
 /**
- * App-owned mainnet definitions do not depend on the Substrate/EVM registry.
+ * App-owned network definitions do not depend on the Substrate/EVM registry.
  * Preserve recognized historical ids as separate catalog entries: rewriting an
  * id would disconnect a stored chain account or its asset visibility preference.
- * Testnets and Iroha are deliberately not enrolled here.
+ * The two Iroha ledgers use separate Torii endpoints and native asset IDs.
  */
 internal fun nativeWalletChains(existingChainIds: Set<String> = emptySet()): List<Chain> {
     val bitcoin = UniversalWalletRegistry.bitcoinMainnet
     val solana = UniversalWalletRegistry.solanaMainnet
-    return listOf(
+    val mainnets = listOf(
         nativeWalletChain(
             bitcoin.id, bitcoin.name, bitcoin.nativeAsset.id, bitcoin.nativeAsset.symbol,
             bitcoin.nativeAsset.decimals, "bitcoin", bitcoin.indexerBaseUrl,
@@ -30,9 +30,29 @@ internal fun nativeWalletChains(existingChainIds: Set<String> = emptySet()): Lis
             Chain.ExternalApi.Section.Type.SOLANA,
             listOf(ChainNode(solana.rpcUrl, solana.name, isActive = true, isDefault = true))
         )
-    ).flatMap { chain ->
-        val historicalId = if (chain.id == bitcoin.id) bitcoin.chainId else solana.chainId
-        val retainedIds = listOf(chain.id, historicalId).filter(existingChainIds::contains)
+    )
+    val iroha = listOf(UniversalWalletRegistry.tairaRegistryEntry, UniversalWalletRegistry.nexusRegistryEntry)
+        .map { profile ->
+            val asset = requireNotNull(profile.nativeAsset)
+            nativeWalletChain(
+                profile.id, profile.displayName, asset.id, asset.symbol, asset.decimals,
+                priceId = null,
+                indexerUrl = profile.endpoints.single { it.readOnly }.url,
+                historyType = Chain.ExternalApi.Section.Type.IROHA,
+                nodes = emptyList(),
+                iconName = "xor",
+                testnet = profile.id == UniversalWalletRegistry.taira.id
+            )
+        }
+    return (mainnets + iroha).flatMap { chain ->
+        val aliases = when (chain.id) {
+            bitcoin.id -> setOf(bitcoin.id, bitcoin.chainId)
+            solana.id -> setOf(solana.id, solana.chainId)
+            UniversalWalletRegistry.taira.id -> UniversalWalletRegistry.taira.chainIds
+            UniversalWalletRegistry.nexus.id -> UniversalWalletRegistry.nexus.chainIds
+            else -> error("Unknown native chain")
+        }
+        val retainedIds = aliases.filter(existingChainIds::contains)
             .ifEmpty { listOf(chain.id) }
         retainedIds.map { retainedId ->
             chain.copy(id = retainedId, assets = chain.assets.map { it.copy(chainId = retainedId) })
@@ -90,7 +110,7 @@ private fun nativeWalletChain(
     minSupportedVersion = null,
     assets = listOf(Asset(
         id = assetId,
-        name = name,
+        name = if (historyType == Chain.ExternalApi.Section.Type.IROHA) symbol else name,
         symbol = symbol,
         iconUrl = "file:///android_asset/native-icons/$iconName.svg",
         chainId = id,

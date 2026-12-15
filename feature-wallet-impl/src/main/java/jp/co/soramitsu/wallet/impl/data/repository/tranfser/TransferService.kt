@@ -37,6 +37,7 @@ import jp.co.soramitsu.fearless_utils.extensions.fromHex
 import jp.co.soramitsu.fearless_utils.extensions.toHexString
 import jp.co.soramitsu.fearless_utils.runtime.extrinsic.ExtrinsicBuilder
 import jp.co.soramitsu.runtime.ext.accountIdOf
+import jp.co.soramitsu.runtime.ext.hasNonCanonicalUniversalWalletIrohaIdentity
 import jp.co.soramitsu.runtime.ext.isUniversalWalletBitcoin
 import jp.co.soramitsu.runtime.ext.isUniversalWalletIroha
 import jp.co.soramitsu.runtime.ext.isUniversalWalletSolana
@@ -92,6 +93,7 @@ class TransferServiceProvider(
         additional: (suspend ExtrinsicBuilder.() -> Unit)? = null,
         batchAll: Boolean = false
     ): TransferService {
+        require(!chain.hasNonCanonicalUniversalWalletIrohaIdentity()) { "Non-canonical Iroha chain identity" }
         if (sendPausePolicy.isPaused(chain)) {
             return PausedTransferService { sendPausePolicy.pausedError(chain) }
         }
@@ -119,7 +121,10 @@ class TransferServiceProvider(
                 chain = chain,
                 accountRepository = accountRepository,
                 toriiClient = irohaToriiClient,
-                signer = irohaTransferSigner
+                signer = irohaTransferSigner,
+                quotes = quoteStore,
+                pausePolicy = sendPausePolicy,
+                currentChain = { currentChain?.invoke(chain.id) ?: chain }
             )
         } else when (chain.ecosystem) {
             Ecosystem.EthereumBased, Ecosystem.Substrate -> SubstrateTransferService(
@@ -151,7 +156,19 @@ interface TransferService {
     suspend fun transfer(transfer: Transfer): String
 }
 
+/** Only public fields may reach a fee provider. The same immutable values are used again before signing. */
+data class IrohaTransferFeeRequest(
+    val network: UniversalWalletRegistry.IrohaNetwork,
+    val authority: String,
+    val signingPublicKeyHex: String,
+    val destinationAccountId: String,
+    val amount: String
+)
+
 interface IrohaTransferSigner {
+    suspend fun quoteNativeFee(request: IrohaTransferFeeRequest): BigDecimal =
+        throw IllegalStateException("Iroha transfer fee quote is unavailable")
+
     suspend fun buildAndSignTransfer(request: IrohaTransferSigningRequest): IrohaSignedTransfer
 }
 
@@ -175,8 +192,12 @@ data class IrohaTransferSigningRequest(
     val sourceAssetId: String,
     val transactionMetadata: IrohaTransferMetadata = IrohaTransferMetadata.empty(),
     /** The BIP39 passphrase under which [mnemonicOrSeed] derives [signingPublicKeyHex]. */
-    val passphrase: String = ""
-)
+    val passphrase: String = "",
+    val approvedMaxFee: String? = null,
+    val networkId: String? = null
+) {
+    override fun toString(): String = "IrohaTransferSigningRequest(redacted)"
+}
 
 class IrohaSignedTransfer(
     val signedTransaction: ByteArray,
@@ -187,12 +208,50 @@ class IrohaTransferService(
     private val chain: Chain,
     private val accountRepository: AccountRepository,
     private val toriiClient: IrohaToriiClient,
-    private val signer: IrohaTransferSigner
+    private val signer: IrohaTransferSigner,
+    private val quotes: NativeSendQuoteStore = NativeSendQuoteStore(),
+    pausePolicy: SendPausePolicy = SendPausePolicy.Unrestricted,
+    currentChain: suspend () -> Chain = { chain }
 ) : TransferService {
-    override suspend fun getTransferFee(transfer: Transfer): BigDecimal {
-        resolveContext(transfer)
+    private val guard = NativeSendAccountGuard(chain, accountRepository, pausePolicy, currentChain = currentChain)
 
-        return BigDecimal.ZERO
+    override suspend fun getTransferFee(transfer: Transfer): BigDecimal {
+        val request = publicRequest(transfer).second
+        val id = transfer.quoteId
+        if (signer !is TairaPaymentSigner || id == null) return quote(request)
+        val binding = guard.bind(transfer)
+        return quotes.getOrCreate(id, binding) {
+            val amount = quote(request)
+            guard.requireCurrent(binding)
+            NativeSendQuoteStore.Quote.Iroha(binding, NativeSendReview(transfer.amount, amount), request)
+        }.review.totalFee
+    }
+
+    override suspend fun getTransferMaxAmount(transfer: Transfer): BigDecimal {
+        if (signer !is TairaPaymentSigner) throw unsupported("Iroha transfer fee quote is unavailable")
+        val binding = guard.bind(transfer)
+        val request = publicRequest(transfer).second
+        val available = spendableXor(request, requireNotNull(request.network.toriiBaseUrl))
+        var proposed = available
+        repeat(4) {
+            if (proposed.signum() <= 0) throw NativeSendException(NativeSendException.Code.QUOTE_EXPIRED)
+            val fee = quote(request.copy(amount = proposed.stripTrailingZeros().toPlainString()))
+            val updated = available - fee
+            if (updated.compareTo(proposed) == 0) {
+                guard.requireCurrent(binding)
+                return updated
+            }
+            proposed = updated
+        }
+        throw NativeSendException(NativeSendException.Code.QUOTE_EXPIRED)
+    }
+
+    private suspend fun quote(request: IrohaTransferFeeRequest): BigDecimal {
+        val fee = signer.quoteNativeFee(request).stripTrailingZeros()
+        if (fee.signum() <= 0 || fee.scale() > request.network.nativeAsset.decimals) {
+            throw unsupported("Invalid Iroha fee quote")
+        }
+        return fee
     }
 
     override fun observeTransferFee(transfer: Transfer): Flow<BigDecimal> {
@@ -200,8 +259,66 @@ class IrohaTransferService(
     }
 
     override suspend fun transfer(transfer: Transfer): String {
+        if (signer is TairaPaymentSigner) return transferReviewed(transfer, signer)
+        val approved = transfer.estimateFee ?: throw unsupported("Iroha fee review is required")
+        if (approved.compareTo(getTransferFee(transfer)) != 0) throw unsupported("Iroha fee changed")
         val context = resolveContext(transfer)
-        return signAndSubmit(context)
+        return signAndSubmit(context.copy(signingRequest = context.signingRequest.copy(approvedMaxFee = approved.toPlainString())))
+    }
+
+    private suspend fun transferReviewed(transfer: Transfer, signer: TairaPaymentSigner): String {
+        val binding = guard.bind(transfer)
+        val id = transfer.quoteId ?: throw NativeSendException(NativeSendException.Code.REVIEW_REQUIRED)
+        val reviewed = quotes.requireQuote(id, binding) as? NativeSendQuoteStore.Quote.Iroha
+            ?: throw NativeSendException(NativeSendException.Code.REVIEW_REQUIRED)
+        val approved = reviewed.review.networkFee
+        val request = publicRequest(transfer).second
+        if (request != reviewed.payment || transfer.amount.compareTo(reviewed.review.amount) != 0 ||
+            transfer.estimateFee?.compareTo(approved) != 0 || transfer.additionalParams != null) {
+            throw NativeSendException(NativeSendException.Code.REVIEW_REQUIRED)
+        }
+        val origin = requireNotNull(request.network.toriiBaseUrl)
+        val settlement = IrohaTransactionSettlement(toriiClient)
+        return signer.journal.execute(
+            scope = "iroha:${request.network.networkId}:${request.authority}",
+            id = id,
+            fingerprint = binding.fingerprint,
+            current = { guard.requireCurrent(binding) },
+            prepare = {
+                if (quote(request).compareTo(approved) != 0) throw NativeSendException(NativeSendException.Code.QUOTE_EXPIRED)
+                guard.requireCurrent(binding)
+                val balance = spendableXor(request, origin)
+                val cost = request.amount.toBigDecimal() + approved
+                if (cost > balance || transfer.sendMax && balance.compareTo(cost) != 0) {
+                    throw NativeSendException(NativeSendException.Code.QUOTE_EXPIRED)
+                }
+                val root = guard.root(binding)
+                guard.requireCurrent(binding)
+                val signing = signingRequest(request, root.mnemonic, root.passphrase).copy(approvedMaxFee = approved.toPlainString())
+                signer.buildAndSignTransfer(signing)
+            },
+            submit = { settlement.submitAndWait(origin, it) },
+            reconcile = { settlement.awaitState(origin, it) }
+        )
+    }
+
+    /** Only a global balance of the pinned definition can pay both the transfer and its fee. */
+    private suspend fun spendableXor(request: IrohaTransferFeeRequest, origin: String): BigDecimal {
+        val network = request.network
+        val seen = mutableSetOf<String>()
+        var cursor: String? = null
+        var amount: BigDecimal? = null
+        do {
+            val page = toriiClient.accountAssets(request.authority, origin, 500, cursor, network)
+            for (row in page.items) {
+                if (row.asset != network.nativeAsset.id || row.scope != "global") continue
+                require(row.accountId == request.authority && amount == null && XOR_AMOUNT.matches(row.quantity))
+                amount = row.quantity.toBigDecimal()
+            }
+            cursor = page.nextCursor ?: break
+            require(seen.add(cursor) && seen.size < 100)
+        } while (true)
+        return amount ?: throw NativeSendException(NativeSendException.Code.QUOTE_EXPIRED)
     }
 
     /**
@@ -255,17 +372,10 @@ class IrohaTransferService(
             throw unsupported("Iroha transfer signer returned an empty transaction for ${chain.name}")
         }
 
-        val receipt = toriiClient.submitTransaction(
-            noritoBytes = signedTransfer.signedTransaction,
-            baseUrl = context.toriiBaseUrl
-        )
-
-        return signedTransfer.transactionHashHex
-            ?: receipt.payload.signedTransactionHash
-            ?: receipt.payload.txHash
+        return IrohaTransactionSettlement(toriiClient).submitAndWait(context.toriiBaseUrl, signedTransfer)
     }
 
-    private suspend fun resolveContext(transfer: Transfer): IrohaTransferContext {
+    private suspend fun publicRequest(transfer: Transfer): Pair<Long, IrohaTransferFeeRequest> {
         val network = chain.universalWalletIrohaNetwork()
             ?: throw unsupported("Iroha network is not configured for ${chain.name}")
         val toriiBaseUrl = chain.externalApi?.history
@@ -287,18 +397,34 @@ class IrohaTransferService(
 
         val destinationAddress = chain.normalizedIrohaAddress(transfer.recipient)
             ?: throw unsupported("Iroha recipient address is invalid for ${chain.name}")
-        val amount = transfer.amount.toPlainString().normalizeIrohaTransferAmount()
-        val assetDefinitionId = transfer.chainAsset.id.normalizeIrohaAssetDefinitionId()
-        val root = accountRepository.universalWalletRoot(metaAccount.id)
+        val amount = transfer.amount.stripTrailingZeros().toPlainString().normalizeIrohaTransferAmount()
+        val asset = transfer.chainAsset
+        if (toriiBaseUrl != network.toriiBaseUrl || asset.id != network.nativeAsset.id ||
+            asset.chainId != chain.id || asset.isNative != true || asset.precision != network.nativeAsset.decimals ||
+            transfer.amount.stripTrailingZeros().scale() > asset.precision || sourceAddress == destinationAddress) {
+            throw unsupported("Iroha asset definition id is invalid for ${chain.name}")
+        }
+        return metaAccount.id to IrohaTransferFeeRequest(network, sourceAddress, sourceDetails.publicKeyHex, destinationAddress, amount)
+    }
+
+    private suspend fun resolveContext(transfer: Transfer): IrohaTransferContext {
+        val (metaId, request) = publicRequest(transfer)
+        if (signer === UnavailableIrohaTransferSigner) throw unsupported("Iroha transfer signing codec is unavailable")
+        val network = request.network
+        val sourceAddress = request.authority
+        val root = accountRepository.universalWalletRoot(metaId)
             ?: throw unsupported("Iroha transfers require mnemonic root material for ${chain.name}")
         // A password wallet's account derives with its passphrase, or without it for an old address.
         val derivedAddresses = root.passphraseCandidates.map { passphrase ->
             passphrase to runCatching {
-                IrohaKeyDerivation.deriveAddress(
+                val address = IrohaKeyDerivation.deriveAddress(
                     mnemonic = root.mnemonic,
                     passphrase = passphrase,
                     chainDiscriminant = network.chainDiscriminant
-                ).i105
+                )
+                address.account.privateKey.fill(0)
+                address.account.chainCode.fill(0)
+                address.i105
             }.getOrNull()
         }
         if (derivedAddresses.all { it.second == null }) {
@@ -308,23 +434,27 @@ class IrohaTransferService(
             ?: throw unsupported("Iroha mnemonic does not match selected wallet for ${chain.name}")
 
         return IrohaTransferContext(
-            toriiBaseUrl = toriiBaseUrl,
-            signingRequest = IrohaTransferSigningRequest(
-                amount = amount,
-                assetDefinitionId = assetDefinitionId,
-                authority = sourceAddress,
-                chainId = network.chainId,
-                derivationPath = UniversalWalletDerivationPaths.IROHA_DEFAULT,
-                destinationAccountId = destinationAddress,
-                mnemonicOrSeed = root.mnemonic,
-                network = network.irohaTransferNetworkKey(),
-                signingPublicKeyHex = sourceDetails.publicKeyHex,
-                sourceAccountId = sourceAddress,
-                sourceAssetId = "$assetDefinitionId#$sourceAddress",
-                passphrase = passphrase
-            )
+            toriiBaseUrl = requireNotNull(network.toriiBaseUrl),
+            signingRequest = signingRequest(request, root.mnemonic, passphrase)
         )
     }
+
+    private fun signingRequest(request: IrohaTransferFeeRequest, mnemonic: String, passphrase: String) =
+        IrohaTransferSigningRequest(
+            networkId = request.network.networkId,
+            amount = request.amount,
+            assetDefinitionId = request.network.nativeAsset.id,
+            authority = request.authority,
+            chainId = request.network.chainId,
+            derivationPath = UniversalWalletDerivationPaths.IROHA_DEFAULT,
+            destinationAccountId = request.destinationAccountId,
+            mnemonicOrSeed = mnemonic,
+            network = request.network.irohaTransferNetworkKey(),
+            signingPublicKeyHex = request.signingPublicKeyHex,
+            sourceAccountId = request.authority,
+            sourceAssetId = "${request.network.nativeAsset.id}#${request.authority}",
+            passphrase = passphrase
+        )
 
     private fun String.normalizeIrohaTransferAmount(): String {
         if (!IROHA_AMOUNT_PATTERN.matches(this)) {
@@ -336,14 +466,6 @@ class IrohaTransferService(
         val fraction = parts.getOrNull(1).orEmpty()
         if (whole == BigInteger.ZERO && fraction.all { it == '0' }) {
             throw unsupported("Iroha transfer amount must be greater than zero for ${chain.name}")
-        }
-
-        return this
-    }
-
-    private fun String.normalizeIrohaAssetDefinitionId(): String {
-        if (!IROHA_ASSET_DEFINITION_ID_PATTERN.matches(this)) {
-            throw unsupported("Iroha asset definition id is invalid for ${chain.name}")
         }
 
         return this
@@ -367,8 +489,8 @@ class IrohaTransferService(
     )
 
     private companion object {
+        val XOR_AMOUNT = Regex("(?:0|[1-9][0-9]{0,153})(?:[.][0-9]{1,9})?")
         val IROHA_AMOUNT_PATTERN = Regex("(?:0|[1-9]\\d*)(?:\\.\\d{1,28})?")
-        val IROHA_ASSET_DEFINITION_ID_PATTERN = Regex("[^\\s%/?:#]+#[^\\s%/?:#]+")
     }
 }
 

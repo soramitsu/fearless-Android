@@ -1,9 +1,12 @@
 package jp.co.soramitsu.common.data.network.iroha
 
+import java.io.IOException
 import jp.co.soramitsu.common.model.UniversalWalletRegistry
 import jp.co.soramitsu.common.utils.IrohaAddressCodec
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
+import retrofit2.HttpException
+import retrofit2.Response
 
 interface IrohaToriiClient {
     suspend fun health(baseUrl: String? = null): String
@@ -86,7 +89,7 @@ class RetrofitIrohaToriiClient(
                 limit = limit,
                 cursor = cursor
             )
-        )
+        ).requireCompleteIrohaRouting()
     }
 
     override suspend fun account(
@@ -94,12 +97,11 @@ class RetrofitIrohaToriiClient(
         baseUrl: String?,
         network: UniversalWalletRegistry.IrohaNetwork
     ): IrohaAccountListItem {
-        return api.account(
-            IrohaToriiRoutes.accountUrl(
-                normalizeWalletAccountId(accountId, network),
-                resolveBaseUrl(baseUrl, network)
-            )
-        )
+        val id = normalizeWalletAccountId(accountId, network)
+        val origin = verifiedAccountEndpoint(baseUrl, network)
+        val account = api.account(IrohaToriiRoutes.accountUrl(id, origin)).requireCompleteIrohaRouting().account
+        if (account.id != id) throw IOException("Unexpected Torii account reply")
+        return account
     }
 
     override suspend fun accountAssets(
@@ -112,11 +114,11 @@ class RetrofitIrohaToriiClient(
         return api.accountAssets(
             IrohaToriiRoutes.accountAssetsUrl(
                 accountId = normalizeWalletAccountId(accountId, network),
-                baseUrl = resolveBaseUrl(baseUrl, network),
+                baseUrl = verifiedAccountEndpoint(baseUrl, network),
                 limit = limit,
                 cursor = cursor
             )
-        )
+        ).requireCompleteIrohaRouting()
     }
 
     override suspend fun accountHistory(
@@ -130,16 +132,16 @@ class RetrofitIrohaToriiClient(
         return api.accountHistory(
             IrohaToriiRoutes.accountHistoryUrl(
                 accountId = normalizeWalletAccountId(accountId, network),
-                baseUrl = resolveBaseUrl(baseUrl, network),
+                baseUrl = verifiedAccountEndpoint(baseUrl, network),
                 limit = limit,
                 cursor = cursor,
                 filter = filter
             )
-        )
+        ).requireCompleteIrohaRouting()
     }
 
     override suspend fun assetDefinitions(baseUrl: String?): IrohaAssetDefinitionListResponse {
-        return api.assetDefinitions(IrohaToriiRoutes.assetDefinitionsUrl(resolveBaseUrl(baseUrl)))
+        return api.assetDefinitions(IrohaToriiRoutes.assetDefinitionsUrl(resolveBaseUrl(baseUrl))).requireCompleteIrohaRouting()
     }
 
     override suspend fun assetDefinitionsPage(
@@ -153,7 +155,7 @@ class RetrofitIrohaToriiClient(
                 limit = limit,
                 cursor = cursor
             )
-        )
+        ).requireCompleteIrohaRouting()
     }
 
     override suspend fun submitTransaction(
@@ -180,11 +182,56 @@ class RetrofitIrohaToriiClient(
         )
     }
 
+    // The paged REST endpoints can return 200 with incomplete fanout. Never replace a
+    // saved balance or history from a partial page. Non-routed endpoints (e.g. status)
+    // do not advertise these headers.
+    private fun <T : Any> Response<T>.requireCompleteIrohaRouting(): T {
+        if (!isSuccessful) throw HttpException(this)
+        val headers = headers()
+        if (code() != 200 || headers.values("Content-Range").isNotEmpty()) {
+            throw IOException("Partial or unconfirmed Torii page")
+        }
+        fun field(name: String) = headers.values(name).singleOrNull()
+        val fanout = headers.names().any { it.startsWith("x-iroha-fanout-routes-", ignoreCase = true) }
+        val complete = if (fanout) {
+            val attempted = field("x-iroha-fanout-routes-attempted")
+            attempted != null && attempted.toUIntOrNull()?.toString() == attempted && attempted != "0" &&
+                field("x-iroha-fanout-routes-succeeded") == attempted &&
+                field("x-iroha-fanout-routes-failed") == "0" &&
+                field("x-iroha-fanout-routes-denied") == "0" &&
+                field("x-iroha-fanout-routes-unavailable") == "0" &&
+                field("x-iroha-fanout-routes-not-found") == "0"
+        } else {
+            field("x-iroha-route-lane-id") == "0" &&
+                field("x-iroha-route-dataspace-id") == "0" &&
+                field("x-iroha-routed-by") in setOf("local", "proxy", "external")
+        }
+        val media = field("Content-Type")?.substringBefore(';')?.trim()
+        if (!complete || !media.equals("application/json", ignoreCase = true)) {
+            throw IOException("Incomplete or invalid Torii page")
+        }
+        return body() ?: throw IOException("Missing Torii page")
+    }
+
     private fun normalizeWalletAccountId(
         accountId: String,
         network: UniversalWalletRegistry.IrohaNetwork
     ): String {
         return IrohaAddressCodec.parse(accountId, network.chainDiscriminant).i105
+    }
+
+    // Check the ledger before disclosing an address, including on a custom Torii endpoint.
+    private suspend fun verifiedAccountEndpoint(
+        baseUrl: String?,
+        network: UniversalWalletRegistry.IrohaNetwork
+    ): String {
+        require(network == UniversalWalletRegistry.taira || network == UniversalWalletRegistry.nexus)
+        val origin = IrohaToriiRoutes.normalizeBaseUrl(resolveBaseUrl(baseUrl, network))
+        val capabilities = api.accountCapabilities("$origin/v1/accounts/capabilities")
+        check(capabilities.networkId == network.networkId && capabilities.networkPrefix == network.chainDiscriminant) {
+            "Torii ledger identity does not match the selected SORA network"
+        }
+        return origin
     }
 
     private fun resolveBaseUrl(

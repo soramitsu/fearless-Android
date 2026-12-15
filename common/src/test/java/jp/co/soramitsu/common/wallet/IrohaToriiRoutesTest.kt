@@ -19,6 +19,15 @@ import org.junit.Test
 class IrohaToriiRoutesTest {
 
     @Test
+    fun `ledger definition rejects aliases and unsafe base58`() {
+        val id = UniversalWalletRegistry.taira.nativeAsset.id
+        assertEquals(id, IrohaToriiRoutes.normalizeAssetDefinitionId(id))
+        for (value in listOf("", "xor#sora", " $id", "$id ", "0$id", "A".repeat(65), "z".repeat(19))) {
+            assertThrows(IrohaToriiRouteException::class.java) { IrohaToriiRoutes.normalizeAssetDefinitionId(value) }
+        }
+    }
+
+    @Test
     fun `builds taira torii endpoint urls with validated parameters`() {
         assertEquals("https://taira.sora.org/health", IrohaToriiRoutes.healthUrl())
         assertEquals(

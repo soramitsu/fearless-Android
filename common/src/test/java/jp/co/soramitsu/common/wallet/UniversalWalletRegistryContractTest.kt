@@ -10,6 +10,7 @@ import jp.co.soramitsu.common.model.UniversalWalletRegistryEndpoint
 import jp.co.soramitsu.common.model.UniversalWalletRegistryEndpointKind
 import jp.co.soramitsu.common.model.UniversalWalletRegistryValidationError
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class UniversalWalletRegistryContractTest {
@@ -88,22 +89,24 @@ class UniversalWalletRegistryContractTest {
         assertTrue(tonTestnet.endpoints.single().readOnly)
 
         val taira = registry.chains.first { it.id == "taira-testnet" }
-        assertTrue(taira.features == listOf("transfer"))
+        assertTrue(taira.features.isEmpty())
+        assertEquals("6TEAJqbb8oEPmLncoNiMRbLEK6tw", taira.nativeAsset?.id)
         assertTrue(taira.endpoints.any {
             it.id == "taira-testnet-torii" &&
                 it.kind == UniversalWalletRegistryEndpointKind.Torii &&
                 it.url == "https://taira.sora.org" &&
-                !it.readOnly
+                it.readOnly
         })
 
         val nexus = registry.chains.first { it.id == "sora-nexus-mainnet" }
         assertTrue(!nexus.enabledByDefault)
-        assertTrue(nexus.features == listOf("transfer", "offline-cash", "sccp", "governance"))
+        assertTrue(nexus.features.isEmpty())
+        assertEquals("6QkzMtaz7jvBUWnMcuqmR59X4JU2", nexus.nativeAsset?.id)
         assertTrue(nexus.endpoints.any {
             it.id == "sora-nexus-mainnet-torii" &&
                 it.kind == UniversalWalletRegistryEndpointKind.Torii &&
                 it.url == "https://minamoto.sora.org" &&
-                !it.readOnly
+                it.readOnly
         })
 
         // Wallet calls go straight to Torii REST routes; no default endpoint is an MCP tool endpoint.

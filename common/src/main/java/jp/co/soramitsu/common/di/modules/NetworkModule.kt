@@ -285,7 +285,7 @@ class NetworkModule {
     @Provides
     @Singleton
     fun provideIrohaToriiApi(apiCreator: NetworkApiCreator): IrohaToriiApi {
-        return apiCreator.create(IrohaToriiApi::class.java)
+        return apiCreator.create(IrohaToriiApi::class.java, followRedirects = false)
     }
 
     @Provides

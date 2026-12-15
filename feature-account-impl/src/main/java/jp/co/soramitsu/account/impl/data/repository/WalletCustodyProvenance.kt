@@ -31,6 +31,7 @@ internal object WalletCustodyProvenance {
         UniversalWalletRegistry.solanaMainnet.chainId,
         UniversalWalletRegistry.solanaDevnet.id,
         UniversalWalletRegistry.solanaDevnet.chainId,
+        UniversalWalletRegistry.LEGACY_TAIRA_CHAIN_ID,
         UniversalWalletRegistry.taira.id,
         UniversalWalletRegistry.taira.chainId,
         UniversalWalletRegistry.nexus.id,

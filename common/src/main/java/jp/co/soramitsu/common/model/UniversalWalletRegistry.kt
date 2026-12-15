@@ -77,22 +77,32 @@ object UniversalWalletRegistry {
         )
     )
 
+    const val TAIRA_XOR_ASSET_DEFINITION_ID = "6TEAJqbb8oEPmLncoNiMRbLEK6tw"
+    const val MINAMOTO_XOR_ASSET_DEFINITION_ID = "6QkzMtaz7jvBUWnMcuqmR59X4JU2"
+    const val LEGACY_TAIRA_CHAIN_ID = "iroha3-taira"
+
     val taira = IrohaNetwork(
         id = "taira-testnet",
-        chainId = "iroha3-taira",
+        chainId = "fc56984b-2be7-431d-840e-21514d1883f0",
+        legacyIds = setOf(LEGACY_TAIRA_CHAIN_ID),
+        networkId = "hash:4978D0BD15FC32B834672B27BBD8A03653B1DF060A1EEE7E9374D29AF3886D91#6774",
+        nativeAsset = UniversalWalletRegistryAsset(TAIRA_XOR_ASSET_DEFINITION_ID, "XOR", 9, "XOR"),
         chainDiscriminant = 369,
         toriiBaseUrl = "https://taira.sora.org",
         enabledByDefault = true,
-        features = listOf("transfer")
+        features = emptyList()
     )
 
     val nexus = IrohaNetwork(
         id = "sora-nexus-mainnet",
         chainId = "sora:nexus:global",
+        networkId = "hash:92BA5E1F9D6327C0CF8591C9F879D9F2F2A87C2B43EFEC86B3717138B6719BD3#FE85",
+        nativeAsset = UniversalWalletRegistryAsset(MINAMOTO_XOR_ASSET_DEFINITION_ID, "XOR", 9, "XOR"),
         chainDiscriminant = 753,
         toriiBaseUrl = "https://minamoto.sora.org",
+        // Production activation stays gated. The wallet explicitly lists the read-only endpoint.
         enabledByDefault = false,
-        features = listOf("transfer", "offline-cash", "sccp", "governance")
+        features = emptyList()
     )
 
     val bitcoinMainnetRegistryEntry = bitcoinMainnet.toRegistryEntry()
@@ -142,8 +152,8 @@ object UniversalWalletRegistry {
         derivationPath = UniversalWalletDerivationPaths.SOLANA_DEFAULT,
         slip44CoinType = 501
     )
-    val tairaRegistryEntry = taira.toRegistryEntry(displayName = "Taira Testnet")
-    val nexusRegistryEntry = nexus.toRegistryEntry(displayName = "SORA Nexus")
+    val tairaRegistryEntry = taira.toRegistryEntry(displayName = "SORA Taira Testnet")
+    val nexusRegistryEntry = nexus.toRegistryEntry(displayName = "SORA Minamoto Mainnet")
     val chainRegistry = UniversalWalletChainRegistry(
         chains = listOf(
             bitcoinMainnetRegistryEntry,
@@ -163,8 +173,14 @@ object UniversalWalletRegistry {
         val chainDiscriminant: Int,
         val toriiBaseUrl: String?,
         val enabledByDefault: Boolean,
-        val features: List<String>
-    )
+        val features: List<String>,
+        val networkId: String,
+        val nativeAsset: UniversalWalletRegistryAsset,
+        val legacyIds: Set<String> = emptySet()
+    ) {
+        /** Catalog aliases share a ledger. The genesis hash remains independent of the storage key. */
+        val chainIds = setOf(id, chainId) + legacyIds
+    }
 
     data class BitcoinNetwork(
         val id: String,
@@ -267,6 +283,7 @@ object UniversalWalletRegistry {
         chainId = chainId,
         displayName = displayName,
         enabledByDefault = enabledByDefault,
+        nativeAsset = nativeAsset,
         derivationPath = UniversalWalletDerivationPaths.IROHA_DEFAULT,
         slip44CoinType = 617,
         features = features,
@@ -276,7 +293,7 @@ object UniversalWalletRegistry {
                     id = "$id-torii",
                     kind = UniversalWalletRegistryEndpointKind.Torii,
                     url = baseUrl.removeSuffix("/"),
-                    readOnly = false
+                    readOnly = true
                 )
             )
         } ?: emptyList()

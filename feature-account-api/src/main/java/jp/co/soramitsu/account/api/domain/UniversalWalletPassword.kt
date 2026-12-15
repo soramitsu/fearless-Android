@@ -76,7 +76,7 @@ enum class UniversalWalletSlot(val networkName: String, val chainIds: Set<String
     BITCOIN_MAINNET(UniversalWalletRegistry.bitcoinMainnet.name, UniversalWalletRegistry.bitcoinMainnet.aliases()),
     BITCOIN_TESTNET(UniversalWalletRegistry.bitcoinTestnet.name, UniversalWalletRegistry.bitcoinTestnet.aliases()),
     SOLANA(UniversalWalletRegistry.solanaMainnet.name, UniversalWalletRegistry.solanaMainnet.aliases()),
-    TAIRA("Taira", setOf(UniversalWalletRegistry.taira.id, UniversalWalletRegistry.taira.chainId)),
+    TAIRA("Taira", UniversalWalletRegistry.taira.chainIds),
 
     /** Stored as the wallet's TON root, not as a chain row. */
     TON(

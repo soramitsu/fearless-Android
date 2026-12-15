@@ -12,6 +12,7 @@ import jp.co.soramitsu.core.utils.utilityAsset
 import jp.co.soramitsu.coredb.dao.OperationDao
 import jp.co.soramitsu.coredb.dao.ChainDao
 import jp.co.soramitsu.coredb.model.chain.ChainAssetLocal
+import jp.co.soramitsu.runtime.ext.hasNonCanonicalUniversalWalletIrohaIdentity
 import jp.co.soramitsu.runtime.ext.isUniversalWalletBitcoin
 import jp.co.soramitsu.runtime.ext.isUniversalWalletIroha
 import jp.co.soramitsu.runtime.ext.isUniversalWalletSolana
@@ -45,6 +46,7 @@ class BalanceLoaderProvider(
 ): BalanceLoader.Provider {
 
     override fun invoke(chain: Chain): BalanceLoader {
+        require(!chain.hasNonCanonicalUniversalWalletIrohaIdentity()) { "Non-canonical Iroha chain identity" }
         val isEquilibriumTypeChain = chain.utilityAsset != null && chain.utilityAsset!!.typeExtra == ChainAssetType.Equilibrium
 
         return when {

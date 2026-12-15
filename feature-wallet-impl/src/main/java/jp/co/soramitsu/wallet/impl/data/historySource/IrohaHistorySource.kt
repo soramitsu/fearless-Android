@@ -1,5 +1,7 @@
 package jp.co.soramitsu.wallet.impl.data.historySource
 
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
 import java.io.IOException
 import java.math.BigDecimal
 import java.math.BigInteger
@@ -108,10 +110,42 @@ class IrohaHistorySource(
                 receiver = receiver,
                 sender = sender,
                 status = Operation.Status.fromSuccess(resultOk == true && status == SUCCESS_STATUS),
-                fee = BigInteger.ZERO
+                fee = settledFee(chain, chainAsset, accountAddress, hash)
             )
         )
     }
+
+    // fee_payment is a signed intent. Only a receipt for this successful transaction can prove a debit.
+    // The transfer detail screen renders fees in the selected asset, so never relabel an XOR debit as a token fee.
+    private fun IrohaAccountHistoryItem.settledFee(
+        chain: Chain,
+        asset: Asset,
+        payer: String,
+        hash: String
+    ): BigInteger? {
+        val receipt = nexusFeeReceipt?.takeIf { it.isJsonObject }?.asJsonObject ?: return null
+        val native = chain.universalWalletIrohaNetwork()?.nativeAsset ?: return null
+        val height = blockHeight?.takeIf { it > 0 } ?: return null
+        if (status != SUCCESS_STATUS || resultOk != true || direction !in setOf(OUTGOING, SELF) ||
+            asset.isNative != true || asset.id != native.id || assetDefinitionId != native.id || asset.precision != native.decimals ||
+            receipt["version"].integerText() != "2" || receipt["block_height"].integerText() != height.toString() ||
+            receipt.text("fee_asset_id") != native.id || receipt["program_revision"]?.isJsonNull == false ||
+            receipt["lease_id"]?.isJsonNull == false) return null
+        val debit = receipt["debit_source"]?.takeIf { it.isJsonObject }?.asJsonObject ?: return null
+        if (debit.text("kind") != "account" || debit.text("value") != payer) return null
+        val settlement = receipt["settlement"]?.takeIf { it.isJsonObject }?.asJsonObject ?: return null
+        if (settlement.text("kind") != "burn" || settlement["value"]?.isJsonNull == false) return null
+        // Norito serializes NexusFeeReceipt v2 source_id as 32 uppercase hex bytes, not a JSON array.
+        val source = receipt.text("source_id") ?: return null
+        if (source.length != 64 || source.any { it !in '0'..'9' && it !in 'A'..'F' } || source.lowercase() != hash) return null
+        return receipt.text("fee_amount")?.toPlanksOrNull(native.decimals)
+    }
+
+    private fun JsonObject.text(key: String): String? =
+        get(key)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
+
+    private fun JsonElement?.integerText(): String? =
+        this?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asString
 
     // Torii amounts are decimal quantities in the asset's units.
     private fun String.toPlanksOrNull(precision: Int): BigInteger? {

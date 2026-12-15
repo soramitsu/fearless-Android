@@ -1,6 +1,7 @@
 package jp.co.soramitsu.runtime.multiNetwork.chain
 
 import com.google.gson.Gson
+import jp.co.soramitsu.common.model.UniversalWalletRegistry
 import jp.co.soramitsu.common.resources.ContextManager
 import jp.co.soramitsu.core.models.CryptoType
 import jp.co.soramitsu.coredb.dao.AssetDao
@@ -175,7 +176,7 @@ class ChainSyncServiceTest {
 
         chainSyncService.syncUp()
 
-        assertEquals(setOf("bitcoin-mainnet", "solana-mainnet", "-239", "-3", "bitcoin-testnet"), withTimeout(5_000) { result.await() }.first.ids().toSet())
+        assertEquals(setOf("bitcoin-mainnet", "solana-mainnet", "taira-testnet", "sora-nexus-mainnet", "-239", "-3", "bitcoin-testnet"), withTimeout(5_000) { result.await() }.first.ids().toSet())
         assertTrue(chainSyncService.getCurrentProcessXcmDiscoveryChains().isEmpty())
     }
 
@@ -188,8 +189,21 @@ class ChainSyncServiceTest {
 
         assertTrue(runCatching { chainSyncService.syncUp() }.isFailure)
 
-        assertEquals(setOf("bitcoin-mainnet", "solana-mainnet", "-239", "-3", "bitcoin-testnet"), withTimeout(5_000) { result.await() }.first.ids().toSet())
+        assertEquals(setOf("bitcoin-mainnet", "solana-mainnet", "taira-testnet", "sora-nexus-mainnet", "-239", "-3", "bitcoin-testnet"), withTimeout(5_000) { result.await() }.first.ids().toSet())
         assertTrue(withTimeout(5_000) { removed.await() }.isEmpty())
+        assertTrue(chainSyncService.getCurrentProcessXcmDiscoveryChains().isEmpty())
+    }
+
+    @Test
+    fun `SORA aliases cannot replace the bundled ledger metadata or supply XCM discovery`() = runBlocking<Unit> {
+        localReturns(emptyList())
+        val taira = UniversalWalletRegistry.taira
+        val nexus = UniversalWalletRegistry.nexus
+        remoteReturns(listOf(REMOTE_CHAIN.copy(chainId = taira.chainId), REMOTE_CHAIN.copy(chainId = nexus.id)))
+        chainSyncService.syncUp()
+        val chains = checkNotNull(observedCatalog).chains.map(::mapChainLocalToChain)
+        assertEquals(taira.nativeAsset.id, chains.single { it.id == taira.chainId }.assets.single().id)
+        assertEquals(nexus.nativeAsset.id, chains.single { it.id == nexus.id }.assets.single().id)
         assertTrue(chainSyncService.getCurrentProcessXcmDiscoveryChains().isEmpty())
     }
 
@@ -252,7 +266,7 @@ class ChainSyncServiceTest {
 
         val (adds, updates) = withTimeout(5_000) { updateResult.await() }
 
-        assertEquals(listOf(REMOTE_CHAIN.chainId, "bitcoin-mainnet", "solana-mainnet", "-239", "-3", "bitcoin-testnet"), adds.ids())
+        assertEquals(listOf(REMOTE_CHAIN.chainId, "bitcoin-mainnet", "solana-mainnet", "taira-testnet", "sora-nexus-mainnet", "-239", "-3", "bitcoin-testnet"), adds.ids())
         assertTrue(updates.isEmpty())
     }
 
