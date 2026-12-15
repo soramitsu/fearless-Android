@@ -9,11 +9,14 @@ import jp.co.soramitsu.common.data.network.bitcoin.BitcoinEsploraTxStatus
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinEsploraUtxo
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinIndexerClient
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinIndexerRoutes
+import jp.co.soramitsu.common.data.network.iroha.IrohaAccountAssetListItem
 import jp.co.soramitsu.common.data.network.iroha.IrohaAccountAssetListResponse
+import jp.co.soramitsu.irohaconnect.api.IrohaNativePayments
 import jp.co.soramitsu.common.data.network.iroha.IrohaAccountHistoryPage
 import jp.co.soramitsu.common.data.network.iroha.IrohaAccountListItem
 import jp.co.soramitsu.common.data.network.iroha.IrohaAccountListResponse
 import jp.co.soramitsu.common.data.network.iroha.IrohaAssetDefinitionListResponse
+import jp.co.soramitsu.common.data.network.iroha.IrohaPipelineTransactionStatus
 import jp.co.soramitsu.common.data.network.iroha.IrohaPipelineTransactionStatusResponse
 import jp.co.soramitsu.common.data.network.iroha.IrohaToriiClient
 import jp.co.soramitsu.common.data.network.iroha.IrohaToriiRoutes
@@ -296,15 +299,59 @@ class BitcoinTransferServiceProviderTest {
         ).provide(chain)
 
         assertTrue(service is IrohaTransferService)
-        val fee = runBlocking {
-            service.getTransferFee(Transfer(sourceAddress, recipientAddress, BigDecimal.ONE, chain.assets.single()))
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { service.getTransferFee(Transfer(sourceAddress, recipientAddress, BigDecimal.ONE, chain.assets.single())) }
         }
-        assertEquals(BigDecimal.ZERO, fee)
         assertThrows(IllegalStateException::class.java) {
             runBlocking {
                 service.transfer(Transfer(sourceAddress, recipientAddress, BigDecimal.ONE, chain.assets.single()))
             }
         }
+    }
+
+    @Test
+    fun `taira wallet binds review checks spendable and reuses the settled hash`() {
+        val network = UniversalWalletRegistry.taira
+        val chain = irohaChain(network)
+        val torii = FakeIrohaToriiClient()
+        val sender = IrohaKeyDerivation.deriveAddress(MNEMONIC).i105
+        val recipient = IrohaAddressCodec.encode("11".repeat(32), network.chainDiscriminant)
+        var signatures = 0
+        val protocol = object : IrohaNativePayments {
+            override suspend fun quote(payment: IrohaNativePayments.Payment) = "0.01"
+            override suspend fun prepare(
+                payment: IrohaNativePayments.Payment,
+                approvedFee: String,
+                signReviewedDigest: (ByteArray) -> ByteArray
+            ): IrohaNativePayments.Signed {
+                assertEquals(sender, payment.authority)
+                assertEquals(recipient, payment.destination)
+                assertEquals(network.networkId, payment.networkId)
+                assertEquals("0.01", approvedFee)
+                assertEquals(64, signReviewedDigest(ByteArray(32) { 5 }).size)
+                signatures++
+                return IrohaNativePayments.Signed(SIGNED_TRANSACTION_BYTES, SIGNED_TRANSACTION_HASH)
+            }
+        }
+        val factory = provider(
+            accountRepository = accountRepository(irohaMetaAccount(chain), MNEMONIC),
+            irohaToriiClient = torii,
+            irohaTransferSigner = TairaPaymentSigner(protocol, testPreferences())
+        )
+        val payment = Transfer(sender, recipient, BigDecimal("1.25"), chain.assets.single(),
+            estimateFee = BigDecimal("0.01"), quoteId = UUID.randomUUID().toString())
+        assertThrows(NativeSendException::class.java) { runBlocking { factory.provide(chain).transfer(payment) } }
+        assertEquals(BigDecimal("0.01"), runBlocking { factory.provide(chain).getTransferFee(payment) })
+        torii.spendable = "1.25"
+        assertThrows(NativeSendException::class.java) { runBlocking { factory.provide(chain).transfer(payment) } }
+        torii.spendable = "1.26"
+        assertEquals(BigDecimal("1.25"), runBlocking { factory.provide(chain).getTransferMaxAmount(payment.copy(sendMax = true)) })
+        assertThrows(NativeSendException::class.java) { runBlocking { factory.provide(chain).transfer(payment.copy(amount = BigDecimal.ONE)) } }
+        assertThrows(NativeSendException::class.java) { runBlocking { factory.provide(chain).transfer(payment.copy(estimateFee = BigDecimal.ZERO)) } }
+        assertEquals(0, signatures)
+        repeat(2) { assertEquals(SIGNED_TRANSACTION_HASH, runBlocking { factory.provide(chain).transfer(payment) }) }
+        assertEquals(1, signatures)
+        assertEquals(1, torii.postCount)
     }
 
     @Test
@@ -333,16 +380,22 @@ class BitcoinTransferServiceProviderTest {
         val fee = runBlocking {
             service.getTransferFee(transfer)
         }
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { service.transfer(transfer.copy(estimateFee = BigDecimal("0.02"))) }
+        }
+        assertNull(signer.lastRequest)
         val hash = runBlocking {
-            service.transfer(transfer)
+            service.transfer(transfer.copy(estimateFee = fee))
         }
 
-        assertEquals(BigDecimal.ZERO, fee)
+        assertEquals(BigDecimal("0.01"), fee)
+        assertEquals("0.01", signer.lastRequest?.approvedMaxFee)
         assertEquals(SIGNED_TRANSACTION_HASH, hash)
         assertEquals(SIGNED_TRANSACTION_BYTES.toList(), toriiClient.lastSubmittedNorito?.toList())
         assertEquals(UniversalWalletRegistry.taira.toriiBaseUrl, toriiClient.lastSubmitBaseUrl)
         assertEquals("1.25", signer.lastRequest?.amount)
-        assertEquals("xor#sora", signer.lastRequest?.assetDefinitionId)
+        assertEquals(UniversalWalletRegistry.taira.nativeAsset.id, signer.lastRequest?.assetDefinitionId)
+        assertEquals(UniversalWalletRegistry.taira.networkId, signer.lastRequest?.networkId)
         assertEquals(sourceAddress, signer.lastRequest?.authority)
         assertEquals(UniversalWalletRegistry.taira.chainId, signer.lastRequest?.chainId)
         assertEquals("m/44'/617'/0'/0'", signer.lastRequest?.derivationPath)
@@ -351,7 +404,7 @@ class BitcoinTransferServiceProviderTest {
         assertEquals("taira", signer.lastRequest?.network)
         assertEquals(IrohaAddressCodec.parse(sourceAddress, UniversalWalletRegistry.taira.chainDiscriminant).publicKeyHex, signer.lastRequest?.signingPublicKeyHex)
         assertEquals(sourceAddress, signer.lastRequest?.sourceAccountId)
-        assertEquals("xor#sora#$sourceAddress", signer.lastRequest?.sourceAssetId)
+        assertEquals(UniversalWalletRegistry.taira.nativeAsset.id + "#$sourceAddress", signer.lastRequest?.sourceAssetId)
         assertTrue(signer.lastRequest?.transactionMetadata?.isEmpty() == true)
     }
 
@@ -381,16 +434,22 @@ class BitcoinTransferServiceProviderTest {
         val fee = runBlocking {
             service.getTransferFee(transfer)
         }
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { service.transfer(transfer.copy(estimateFee = BigDecimal("0.02"))) }
+        }
+        assertNull(signer.lastRequest)
         val hash = runBlocking {
-            service.transfer(transfer)
+            service.transfer(transfer.copy(estimateFee = fee))
         }
 
-        assertEquals(BigDecimal.ZERO, fee)
+        assertEquals(BigDecimal("0.01"), fee)
+        assertEquals("0.01", signer.lastRequest?.approvedMaxFee)
         assertEquals(SIGNED_TRANSACTION_HASH, hash)
         assertEquals(SIGNED_TRANSACTION_BYTES.toList(), toriiClient.lastSubmittedNorito?.toList())
         assertEquals(UniversalWalletRegistry.nexus.toriiBaseUrl, toriiClient.lastSubmitBaseUrl)
         assertEquals("1.25", signer.lastRequest?.amount)
-        assertEquals("xor#sora", signer.lastRequest?.assetDefinitionId)
+        assertEquals(UniversalWalletRegistry.nexus.nativeAsset.id, signer.lastRequest?.assetDefinitionId)
+        assertEquals(UniversalWalletRegistry.nexus.networkId, signer.lastRequest?.networkId)
         assertEquals(sourceAddress, signer.lastRequest?.authority)
         assertEquals(UniversalWalletRegistry.nexus.chainId, signer.lastRequest?.chainId)
         assertEquals("m/44'/617'/0'/0'", signer.lastRequest?.derivationPath)
@@ -399,7 +458,7 @@ class BitcoinTransferServiceProviderTest {
         assertEquals("nexus", signer.lastRequest?.network)
         assertEquals(IrohaAddressCodec.parse(sourceAddress, UniversalWalletRegistry.nexus.chainDiscriminant).publicKeyHex, signer.lastRequest?.signingPublicKeyHex)
         assertEquals(sourceAddress, signer.lastRequest?.sourceAccountId)
-        assertEquals("xor#sora#$sourceAddress", signer.lastRequest?.sourceAssetId)
+        assertEquals(UniversalWalletRegistry.nexus.nativeAsset.id + "#$sourceAddress", signer.lastRequest?.sourceAssetId)
         assertTrue(signer.lastRequest?.transactionMetadata?.isEmpty() == true)
     }
 
@@ -597,7 +656,7 @@ class BitcoinTransferServiceProviderTest {
             irohaToriiClient = toriiClient,
             irohaTransferSigner = signer
         ).provide(chain)
-        val transfer = Transfer(sourceAddress, recipientAddress, BigDecimal.ONE, chain.assets.single())
+        val transfer = Transfer(sourceAddress, recipientAddress, BigDecimal.ONE, chain.assets.single(), estimateFee = BigDecimal("0.01"))
 
         val error = assertThrows(IllegalStateException::class.java) {
             runBlocking {
@@ -707,7 +766,7 @@ class BitcoinTransferServiceProviderTest {
                 irohaTransferSigner = signer
             ).provide(chain)
 
-            runBlocking { service.transfer(Transfer(sourceAddress, recipientAddress, BigDecimal("1.25"), chain.assets.single())) }
+            runBlocking { service.transfer(Transfer(sourceAddress, recipientAddress, BigDecimal("1.25"), chain.assets.single(), estimateFee = BigDecimal("0.01"))) }
 
             assertEquals(passphrase, signer.lastRequest?.passphrase)
             assertEquals(MNEMONIC, signer.lastRequest?.mnemonicOrSeed)
@@ -1084,6 +1143,14 @@ class BitcoinTransferServiceProviderTest {
         assertTrue(relays.all { it["params"].asJsonArray[1].asJsonObject["skipPreflight"].asBoolean })
     }
 
+    @Test
+    fun malformedIrohaChainDoesNotFallThroughToAnotherTransferService() {
+        val chain = irohaChain()
+        assertThrows(IllegalArgumentException::class.java) { provider().provide(chain.copy(id = "unknown-ledger")) }
+        val variant = chain.copy(id = chain.id.uppercase(), externalApi = null)
+        assertThrows(IllegalArgumentException::class.java) { provider().provide(variant) }
+    }
+
     private fun provider(
         accountRepository: AccountRepository = mock(AccountRepository::class.java),
         keyPairProvider: KeypairProvider = mock(KeypairProvider::class.java),
@@ -1154,14 +1221,16 @@ class BitcoinTransferServiceProviderTest {
     private fun rpcError(body: JsonObject, code: Int, message: String): JsonObject =
         JsonParser.parseString("""{"jsonrpc":"2.0","id":${body["id"]},"error":{"code":$code,"message":"$message"}}""").asJsonObject
 
-    private fun testJournal(): WalletSendJournal {
+    private fun testJournal() = WalletSendJournal(testPreferences())
+
+    private fun testPreferences(): Preferences {
         val values = mutableMapOf<String, String>()
         val preferences = mock(Preferences::class.java)
         `when`(preferences.getString(anyString())).thenAnswer { values[it.getArgument<String>(0)] }
         `when`(preferences.replaceStringsDurably(anyMap(), anySet())).thenAnswer {
             values.putAll(it.getArgument<Map<String, String>>(0)); it.getArgument<Set<String>>(1).forEach(values::remove); true
         }
-        return WalletSendJournal(preferences)
+        return preferences
     }
 
     private fun accountRepository(
@@ -1482,6 +1551,8 @@ class BitcoinTransferServiceProviderTest {
     }
 
     private class FakeIrohaTransferSigner : IrohaTransferSigner {
+        override suspend fun quoteNativeFee(request: IrohaTransferFeeRequest) = BigDecimal("0.01")
+
         var lastRequest: IrohaTransferSigningRequest? = null
             private set
 
@@ -1496,6 +1567,8 @@ class BitcoinTransferServiceProviderTest {
     }
 
     private class FakeIrohaToriiClient : IrohaToriiClient {
+        var spendable: String? = null
+        var postCount = 0
         var lastSubmittedNorito: ByteArray? = null
             private set
         var lastSubmitBaseUrl: String? = null
@@ -1521,7 +1594,12 @@ class BitcoinTransferServiceProviderTest {
             limit: Int?,
             cursor: String?,
             network: UniversalWalletRegistry.IrohaNetwork
-        ): IrohaAccountAssetListResponse = error("Unexpected Iroha account-assets call")
+        ): IrohaAccountAssetListResponse {
+            assertEquals(network.toriiBaseUrl, baseUrl)
+            return IrohaAccountAssetListResponse(listOf(IrohaAccountAssetListItem(
+                accountId = accountId, asset = network.nativeAsset.id, scope = "global", quantity = requireNotNull(spendable)
+            )))
+        }
 
         override suspend fun assetDefinitions(baseUrl: String?): IrohaAssetDefinitionListResponse {
             error("Unexpected Iroha asset-definitions call")
@@ -1531,14 +1609,15 @@ class BitcoinTransferServiceProviderTest {
             noritoBytes: ByteArray,
             baseUrl: String?
         ): IrohaTransactionSubmissionReceipt {
+            postCount++
             lastSubmittedNorito = noritoBytes
             lastSubmitBaseUrl = baseUrl
 
             return IrohaTransactionSubmissionReceipt(
                 payload = IrohaTransactionSubmissionPayload(
-                    txHash = RECEIPT_TX_HASH,
-                    entrypointHash = RECEIPT_ENTRYPOINT_HASH,
-                    signedTransactionHash = RECEIPT_SIGNED_TRANSACTION_HASH,
+                    txHash = SIGNED_TRANSACTION_HASH,
+                    entrypointHash = SIGNED_TRANSACTION_HASH,
+                    signedTransactionHash = SIGNED_TRANSACTION_HASH,
                     submittedAtMs = 1L,
                     submittedAtHeight = 2L
                 )
@@ -1549,7 +1628,12 @@ class BitcoinTransferServiceProviderTest {
             hash: String,
             baseUrl: String?,
             scope: IrohaToriiRoutes.TransactionStatusScope
-        ): IrohaPipelineTransactionStatusResponse = error("Unexpected Iroha transaction-status call")
+        ): IrohaPipelineTransactionStatusResponse {
+            assertEquals(lastSubmitBaseUrl, baseUrl)
+            assertEquals(SIGNED_TRANSACTION_HASH, hash)
+            assertEquals(IrohaToriiRoutes.TransactionStatusScope.Global, scope)
+            return IrohaPipelineTransactionStatusResponse(hash, IrohaPipelineTransactionStatus("Applied", 3), "global", "state")
+        }
 
         override suspend fun accountHistory(
             accountId: String,
@@ -1581,10 +1665,7 @@ class BitcoinTransferServiceProviderTest {
         const val IROHA_ADDRESS = "test-i105-address"
         val TXID = "11".repeat(32)
         val SIGNED_TRANSACTION_BYTES = byteArrayOf(1, 2, 3, 4)
-        const val SIGNED_TRANSACTION_HASH = "signed-transaction-hash"
-        const val RECEIPT_TX_HASH = "receipt-tx-hash"
-        const val RECEIPT_ENTRYPOINT_HASH = "receipt-entrypoint-hash"
-        const val RECEIPT_SIGNED_TRANSACTION_HASH = "receipt-signed-transaction-hash"
+        const val SIGNED_TRANSACTION_HASH = "0d13b33099738791e497d16c64d90115d3ddab50abffff887821ffd3c6d4ccd5"
         const val WALLET_SMOKE_ROUTE_HASH =
             "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
         const val WALLET_SMOKE_COMMIT = "0123456789abcdef0123456789abcdef01234567"
@@ -2026,7 +2107,7 @@ class BitcoinTransferServiceProviderTest {
 
         fun irohaAsset(chainId: String): Asset {
             return Asset(
-                id = "xor#sora",
+                id = if (chainId == UniversalWalletRegistry.nexus.id) UniversalWalletRegistry.nexus.nativeAsset.id else UniversalWalletRegistry.taira.nativeAsset.id,
                 name = "XOR",
                 symbol = "XOR",
                 iconUrl = "",
@@ -2035,7 +2116,7 @@ class BitcoinTransferServiceProviderTest {
                 chainIcon = null,
                 isTestNet = chainId != UniversalWalletRegistry.nexus.id,
                 priceId = null,
-                precision = 18,
+                precision = 9,
                 staking = Asset.StakingType.UNSUPPORTED,
                 purchaseProviders = null,
                 supportStakingPool = false,

@@ -4,7 +4,6 @@ import android.graphics.Picture
 import android.graphics.drawable.PictureDrawable
 import android.view.View
 import android.widget.TextView
-import androidx.arch.core.executor.testing.InstantTaskExecutorRule
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.SavedStateHandle
 import io.mockk.coEvery
@@ -13,7 +12,6 @@ import io.mockk.mockk
 import io.mockk.verify
 import jp.co.soramitsu.account.api.presentation.account.AddressDisplayUseCase
 import jp.co.soramitsu.account.api.presentation.actions.ExternalActionsSheet
-import jp.co.soramitsu.androidfoundation.testing.MainCoroutineRule
 import jp.co.soramitsu.common.address.AddressIconGenerator
 import jp.co.soramitsu.common.resources.ClipboardManager
 import jp.co.soramitsu.common.resources.ResourceManager
@@ -41,12 +39,9 @@ import jp.co.soramitsu.wallet.impl.presentation.transaction.detail.transfer.KEY_
 import jp.co.soramitsu.wallet.impl.presentation.transaction.detail.transfer.KEY_TRANSACTION
 import jp.co.soramitsu.wallet.impl.presentation.transaction.detail.transfer.TransactionDetailViewModel
 import jp.co.soramitsu.wallet.impl.presentation.transaction.detail.transfer.TransferDetailFragment
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -56,17 +51,12 @@ import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowLooper
 
 /** The transfer, reward and extrinsic detail screens render their operation and open explorer actions. */
-@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(application = StubHiltApplication::class)
 class TransactionDetailFragmentsRobolectricTest {
 
-    @get:Rule
-    val instantTaskExecutorRule = InstantTaskExecutorRule()
-
-    @get:Rule
-    val mainCoroutineRule = MainCoroutineRule(UnconfinedTestDispatcher())
-
+    // Address icons finish on Dispatchers.Default. Keep the Android main dispatcher so LiveData
+    // delivers them on the view's looper, which the address assertions already drain.
     private val router = mockk<WalletRouter>(relaxed = true)
     private val clipboard = mockk<ClipboardManager>(relaxed = true)
     private val resources = mockk<ResourceManager>(relaxed = true) {
