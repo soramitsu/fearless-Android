@@ -140,6 +140,11 @@ class AssetSelectViewModel @Inject constructor(
         enteredTokenQueryFlow,
         isHiddenExpandedFlow
     ) { pickerAssets, selectedAsset, searchQuery, isHiddenExpanded ->
+        // A legacy selection has no chain. Search must never disambiguate a
+        // shared id by hiding one of its networks (for example TON Testnet).
+        val selection = selectedAsset?.takeIf { selected ->
+            selected.chainId != null || pickerAssets.count { it.model.token.configuration.id == selected.assetId } == 1
+        }
         val query = searchQuery.trim()
         val matching = pickerAssets.filter { pickerAsset ->
             val configuration = pickerAsset.model.token.configuration
@@ -158,8 +163,8 @@ class AssetSelectViewModel @Inject constructor(
         }
 
         AssetSelectScreenViewState(
-            assets = listed.sortedWith(pickerOrder()).map { it.toAssetItemState(selectedAsset) },
-            hiddenAssets = hidden.sortedWith(pickerOrder()).map { it.toAssetItemState(selectedAsset) },
+            assets = listed.sortedWith(pickerOrder()).map { it.toAssetItemState(selection) },
+            hiddenAssets = hidden.sortedWith(pickerOrder()).map { it.toAssetItemState(selection) },
             // A search reveals matching hidden assets without another tap.
             isHiddenExpanded = isHiddenExpanded || query.isNotEmpty(),
             searchQuery = searchQuery,
@@ -190,6 +195,11 @@ class AssetSelectViewModel @Inject constructor(
     )
 
     override fun onAssetSelected(assetItemState: AssetItemState) {
+        if (choiceDone) return
+        val current = state.value
+        fun matches(row: AssetItemState) = row.chainId == assetItemState.chainId && row.id == assetItemState.id
+        if (current.assets.none(::matches) && !(current.isHiddenExpanded && current.hiddenAssets.any(::matches))) return
+
         choiceDone = true
         val selectedAsset = SelectedAsset(chainId = assetItemState.chainId, assetId = assetItemState.id)
         if (selectedAssetFlow.value != selectedAsset) {
@@ -226,7 +236,7 @@ class AssetSelectViewModel @Inject constructor(
     )
 
     private data class SelectedAsset(val chainId: ChainId?, val assetId: String) {
-        // Without a network (a bundle from an older build) the id alone has to do.
+        // The picker resolves legacy ids only if the available network is unambiguous.
         fun matches(chainId: ChainId, assetId: String): Boolean =
             this.assetId == assetId && (this.chainId == null || this.chainId == chainId)
     }

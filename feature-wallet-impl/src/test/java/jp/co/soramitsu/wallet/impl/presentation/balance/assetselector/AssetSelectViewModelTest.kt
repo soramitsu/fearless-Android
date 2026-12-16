@@ -11,6 +11,8 @@ import jp.co.soramitsu.core.models.ChainAssetType
 import jp.co.soramitsu.core.models.CryptoType
 import jp.co.soramitsu.core.models.Ecosystem
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
+import jp.co.soramitsu.runtime.multiNetwork.chain.model.tonMainnetChainId
+import jp.co.soramitsu.runtime.multiNetwork.chain.model.tonTestnetChainId
 import jp.co.soramitsu.wallet.api.presentation.AssetSelectPurpose
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.balance.InMemoryPreferences
 import jp.co.soramitsu.wallet.impl.domain.ChainInteractor
@@ -60,7 +62,12 @@ class AssetSelectViewModelTest {
     private val hubDetected = asset("detected", "USDT", ASSET_HUB_CHAIN_ID, type = ChainAssetType.Unknown)
     private val wnd = asset("wnd", "WND", WESTEND_CHAIN_ID, isUtility = true)
 
+    private val ton = asset(TON_ASSET_ID, "TON", tonMainnetChainId, isUtility = true)
+    private val testTon = asset(TON_ASSET_ID, "TON", tonTestnetChainId, isUtility = true)
+
     private val chains = listOf(
+        chain(tonMainnetChainId, "TON Mainnet", rank = null, ton),
+        chain(tonTestnetChainId, "TON Testnet", rank = null, testTon, isTestNet = true),
         chain(POLKADOT_CHAIN_ID, "Polkadot", rank = 8, dot),
         chain(ASSET_HUB_CHAIN_ID, "Polkadot Asset Hub", rank = null, hubDot, hubUsdt, hubUsdc, hubDetected),
         chain(WESTEND_CHAIN_ID, "Westend", rank = 108, wnd, isTestNet = true)
@@ -241,6 +248,38 @@ class AssetSelectViewModelTest {
     }
 
     @Test
+    fun `a legacy TON id cannot select both networks`() = runTest {
+        preferences.putBoolean(PortfolioPresentationPreferences.showTestnetsKey(WALLET_ID), true)
+        val picker = viewModel(
+            bundle(AssetSelectFragment.KEY_SELECTED_ASSET_ID to TON_ASSET_ID),
+            listOf(walletAsset(ton, BigInteger.ONE), walletAsset(testTon, BigInteger.TEN))
+        )
+        advanceUntilIdle()
+        assertEquals(2, picker.state.value.assets.size)
+        assertTrue(picker.state.value.assets.none { it.isSelected })
+    }
+
+    @Test
+    fun `a stale TON testnet row cannot select mainnet or overwrite a completed choice`() = runTest {
+        val picker = viewModel(sendBundle(), listOf(walletAsset(ton, BigInteger.ONE)))
+        advanceUntilIdle()
+        val mainnet = picker.state.value.assets.single()
+        val stale = mainnet.copy(chainId = tonTestnetChainId, isTestnet = true)
+        picker.onAssetSelected(stale)
+        assertNull(sharedSendState.assetId)
+        picker.onAssetSelected(mainnet)
+        picker.onAssetSelected(stale)
+        assertEquals(tonMainnetChainId, sharedSendState.chainId)
+        assertEquals(TON_ASSET_ID, sharedSendState.assetId)
+        verify(exactly = 1) {
+            router.backWithResult(
+                WalletRouterApi.KEY_CHAIN_ID to tonMainnetChainId,
+                WalletRouterApi.KEY_ASSET_ID to TON_ASSET_ID
+            )
+        }
+    }
+
+    @Test
     fun `selecting returns the exact chain and asset`() = runTest {
         val viewModel = viewModel(
             sendBundle(),
@@ -394,6 +433,7 @@ class AssetSelectViewModelTest {
         const val POLKADOT_CHAIN_ID = "91b171bb158e2d3848fa23a9f1c25182fb8e20313b2c1eb49219da7a70ce90c3"
         const val ASSET_HUB_CHAIN_ID = "68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f"
         const val WESTEND_CHAIN_ID = "e143f23803ac50e8f6f8e62695d1ce9e4e1d68aa36c1cd2cfd15340213f3423e"
+        const val TON_ASSET_ID = "2ba4723a-74b4-4a6f-a888-e51937773807-239"
         const val DOT_ASSET_ID = "887a17c7-1370-4de0-97dd-5422e294fa75"
         const val USDT_ASSET_ID = "ea33432f-9bd9-4d42-93bc-cd45a0e8a44c"
         const val USDC_ASSET_ID = "951ca8aa-c390-4512-a35c-d3851440b580"
