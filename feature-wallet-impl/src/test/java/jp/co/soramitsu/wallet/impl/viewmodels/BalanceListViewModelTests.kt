@@ -552,6 +552,35 @@ class BalanceListViewModelTests {
     }
 
     @Test
+    fun `hero receive keeps explicit TON Testnet and refuses stale mainnet results`() = runTest {
+        val ton = portfolioAsset("ton", "TON", "-3", isUtility = true)
+        initializePortfolio(
+            listOf(portfolioChain("-3", null, ton, isTestNet = true)),
+            assets = listOf(portfolioRow(ton, free = null, enabled = null)),
+            selectedChainId = "-3"
+        )
+        assertTrue(portfolioViewModel.state.value.assetsState is WalletAssetsState.NetworkIssue)
+        val result = kotlinx.coroutines.flow.MutableSharedFlow<String>()
+        every { walletRouter.observeResult<String>(jp.co.soramitsu.wallet.api.presentation.WalletRouter.KEY_CHAIN_ID) } returns result
+        every { walletRouter.observeResult<String>(jp.co.soramitsu.wallet.api.presentation.WalletRouter.KEY_ASSET_ID) } returns flowOf("ton")
+        every { walletRouter.openSelectAssetForReceive("-3") } just runs
+        every { walletRouter.openReceive(any()) } just runs
+
+        portfolioViewModel.onHeroAction(ActionItemType.RECEIVE)
+        advanceUntilIdle()
+        result.emit("-239")
+        advanceUntilIdle()
+        verify(exactly = 0) { walletRouter.openReceive(any()) }
+
+        portfolioViewModel.onHeroAction(ActionItemType.RECEIVE)
+        advanceUntilIdle()
+        result.emit("-3")
+        advanceUntilIdle()
+        verify(exactly = 2) { walletRouter.openSelectAssetForReceive("-3") }
+        verify(exactly = 1) { walletRouter.openReceive(AssetPayload("-3", "ton")) }
+    }
+
+    @Test
     fun `hero receive waits for both selected network and asset before opening the address`() = runTest {
         val chain = kotlinx.coroutines.flow.MutableSharedFlow<String>()
         val asset = kotlinx.coroutines.flow.MutableSharedFlow<String>()
@@ -1077,6 +1106,17 @@ class BalanceListViewModelTests {
         selectedChainId: String? = null,
         walletId: Long = WALLET_ID
     ): AssetsLoadingState.Loaded {
+        initializePortfolio(chains, assets, selectedChainId, walletId)
+        val assetsState = portfolioViewModel.state.value.assetsState as WalletAssetsState.Assets
+        return assetsState.assets as AssetsLoadingState.Loaded
+    }
+
+    private fun kotlinx.coroutines.test.TestScope.initializePortfolio(
+        chains: List<Chain>,
+        assets: List<AssetWithStatus>,
+        selectedChainId: String? = null,
+        walletId: Long = WALLET_ID
+    ) {
         val metaAccount = createMetaAccount(walletId)
         val lightMetaAccount = createLightMetaAccount(walletId)
         every { walletInteractor.assetsFlowAndAccount() } returns flowOf(walletId to assets)
@@ -1093,9 +1133,6 @@ class BalanceListViewModelTests {
 
         portfolioViewModel = createViewModel(networkScanStateStore)
         advanceUntilIdle()
-
-        val assetsState = portfolioViewModel.state.value.assetsState as WalletAssetsState.Assets
-        return assetsState.assets as AssetsLoadingState.Loaded
     }
 
     private fun portfolioAsset(

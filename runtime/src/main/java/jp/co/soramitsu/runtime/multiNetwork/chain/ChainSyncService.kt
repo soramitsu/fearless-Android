@@ -69,12 +69,13 @@ class ChainSyncService(
         var remoteChains: List<Chain> = emptyList()
         var nativeIds: Set<String> = emptySet()
         var catalogSize = 0
+        val tonChains = tonWalletChains()
         val assetsToAdd = dao.replaceCatalog(operation) { freshLocal ->
             // Both fallback data and removals come from this transaction's fresh snapshot.
             // Network fetch and account reads have already finished outside the writer lane.
             val preservedIds = freshLocal.map { it.chain.id } + accountChainIds + fetchedChains.orEmpty().map(Chain::id) +
                 unsupportedEcosystems.keys + malformedIds
-            val nativeChains = nativeWalletChains(preservedIds.toSet()) + tonWalletChains()
+            val nativeChains = nativeWalletChains(preservedIds.toSet()) + tonChains
             nativeIds = nativeChains.map(Chain::id).toSet()
             // Cached operational metadata can omit oversized values or contain unknown cached enums.
             // Keep it out of the domain round trip and preserve its stored catalog rows as a unit.
@@ -95,9 +96,13 @@ class ChainSyncService(
                 unsupportedEcosystemOverrides = unsupportedOverrides)
         }
         val remoteMapping = remoteChains.associateBy(Chain::id)
+        // A wallet restored after the catalog was cached can have a TON key but no balance
+        // rows. Receive works offline. INSERT OR IGNORE keeps existing balances and preferences.
+        val tonAssets = tonChains.flatMap { mapChainToChainLocal(it).assets }
+        val assetsToEnsure = (assetsToAdd + tonAssets).distinctBy { it.chainId to it.id }
         val newLocalAssets = metaAccountDao.getJoinedMetaAccountsInfo().flatMap { accountInfo ->
             val metaAccount = accountInfo.metaAccount
-            assetsToAdd.mapNotNull { asset ->
+            assetsToEnsure.mapNotNull { asset ->
                 val chain = remoteMapping[asset.chainId] ?: return@mapNotNull null
                 val chainAccount = accountInfo.chainAccounts.firstOrNull { it.chainId == chain.id }
                 val native = chain.isUniversalWalletBitcoin() || chain.isUniversalWalletSolana() || chain.isUniversalWalletIroha()

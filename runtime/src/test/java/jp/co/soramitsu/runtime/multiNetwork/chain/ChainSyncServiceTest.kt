@@ -208,6 +208,38 @@ class ChainSyncServiceTest {
     }
 
     @Test
+    fun `offline refresh restores both TON balances for existing keys even with an unchanged catalog`() = runBlocking<Unit> {
+        localReturns(tonWalletChains().map(::mapChainToChainLocal))
+        val failure = IllegalStateException("Offline")
+        `when`(chainFetcher.getChains()).thenThrow(failure)
+        val key = ByteArray(32) { 7 }
+        fun account(id: Long, tonKey: ByteArray?) = RelationJoinedMetaAccountInfo(
+            MetaAccountLocal(
+                null, null, null, null, null, tonKey, "Test", true, 0, false, null, true
+            ).also { it.id = id },
+            emptyList(),
+            emptyList()
+        )
+        `when`(metaAccountDao.getJoinedMetaAccountsInfo()).thenReturn(listOf(account(1, key), account(2, null)))
+        val additions = CompletableDeferred<List<AssetLocal>>()
+        whenever(assetsDao.insertAssets(any())).thenAnswer { invocation ->
+            additions.complete(invocation.getArgument(0))
+            Unit
+        }
+
+        org.junit.Assert.assertSame(failure, runCatching { chainSyncService.syncUp() }.exceptionOrNull())
+        val assets = withTimeout(5_000) { additions.await() }
+        assertEquals(2, assets.size)
+        assertEquals(setOf("-239", "-3"), assets.map { it.chainId }.toSet())
+        assertEquals(1, assets.map { it.id }.distinct().size)
+        assets.forEach {
+            assertEquals(1L, it.metaId)
+            assertArrayEquals(key, it.accountId)
+            assertTrue(it.enabled == null)
+        }
+    }
+
+    @Test
     fun `historical native aliases survive refresh and nodes are compared by chain plus URL`() = runBlocking<Unit> {
         val native = (nativeWalletChains(setOf("solana-mainnet", "solana:mainnet")) + tonWalletChains()).map(::mapChainToChainLocal)
         // Both Solana ids use the same RPC URL; the alias must get its own row.

@@ -1405,22 +1405,29 @@ class BalanceListViewModel @Inject constructor(
         when (action) {
             // Send without an asset opens Send with its own asset choice (as a scanned address does).
             ActionItemType.SEND -> router.openSend(null)
-            ActionItemType.RECEIVE -> pickAssetThen { payload -> receiveClicked(payload) }
+            ActionItemType.RECEIVE -> {
+                // TON shares one asset ID across networks. Preserve an explicit network choice
+                // even when the wallet normally hides testnets in the all-network picker.
+                val tonChain = selectedChainId.value?.takeIf { it == tonMainnetChainId || it == tonTestnetChainId }
+                pickAssetThen(tonChain) { payload -> receiveClicked(payload) }
+            }
             ActionItemType.BUY -> pickAssetThen { payload -> buyOrDetails(payload) }
             ActionItemType.SWAP -> router.openSwapTokensScreen(chainId = null, assetIdFrom = null, assetIdTo = null)
             else -> Unit
         }
     }
 
-    private fun pickAssetThen(action: suspend (AssetPayload) -> Unit) {
+    private fun pickAssetThen(filterChainId: ChainId? = null, action: suspend (AssetPayload) -> Unit) {
         heroPickJob?.cancel()
         // Results are read from this screen's entry, so observe them before the picker opens.
         val chainResult = router.observeResult<String>(WalletRouterApi.KEY_CHAIN_ID)
         val assetResult = router.observeResult<String>(WalletRouterApi.KEY_ASSET_ID)
-        router.openSelectAssetForReceive()
+        router.openSelectAssetForReceive(filterChainId)
         heroPickJob = launch {
             val (chainId, assetId) = combine(chainResult, assetResult) { chain, asset -> chain to asset }.first()
-            action(AssetPayload(chainId, assetId))
+            if (filterChainId == null || chainId == filterChainId) {
+                action(AssetPayload(chainId, assetId))
+            }
         }
     }
 

@@ -1147,9 +1147,11 @@ class Navigator(private val savedEndpointAccess: jp.co.soramitsu.account.impl.do
         navigateInMainTabOrRoot(R.id.chainSelectFragment, bundle)
     }
 
-    override fun openSelectAssetForReceive() {
-        // Every listed asset, funded or not: receiving and buying need no balance.
-        val bundle = bundleOf(AssetSelectFragment.KEY_PURPOSE to AssetSelectPurpose.RECEIVE.name)
+    override fun openSelectAssetForReceive(chainId: ChainId?) {
+        val bundle = bundleOf(
+            AssetSelectFragment.KEY_PURPOSE to AssetSelectPurpose.RECEIVE.name,
+            AssetSelectFragment.KEY_FILTER_CHAIN_ID to chainId
+        )
         navigateInMainTabOrRoot(R.id.assetSelectFragment, bundle)
     }
 
