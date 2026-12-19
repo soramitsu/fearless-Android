@@ -118,6 +118,46 @@ class OwnedConfigTest(unittest.TestCase):
     def test_imported_repository(self):
         self.assertGreater(VERIFY.verify(ROOT), 600)
 
+    def test_retired_hosts_rejected_even_when_repinned(self):
+        for url in (
+            'https://tachi.soramitsu.co.jp/',
+            'https://squid-example-api.squid.TACHI.soramitsu.co.jp.:443/graphql',
+            'https://fearless-ton-bridge.odachi.soramitsu.co.jp/bridge',
+            'wss://node.tachi.soramitsu.co.jp',
+        ):
+            with self.subTest(url=url):
+                self.put('chains.json', json.dumps([{'externalApi': {'history': {'url': url}}}]).encode())
+                self.save()
+                self.rejected()
+
+    def test_other_odachi_hosts_and_similar_names_accepted(self):
+        for url in ('https://other.odachi.soramitsu.co.jp', 'https://tachi.soramitsu.co.jp.example.org'):
+            with self.subTest(url=url):
+                self.put('chains.json', json.dumps({'url': url}).encode())
+                self.save()
+                self.assertEqual(2, VERIFY.verify(self.root))
+
+    def test_history_providers_and_ton_bridge_in_all_live_catalogs(self):
+        history_providers = {
+            'Kusama AssetHub': 'kusama-ah',
+            'Astar': 'astar',
+            'Hydration': 'hydra',
+            'Bifrost Polkadot': 'bifrost-polkadot',
+        }
+        catalogs = list((ROOT / 'remote-config').glob('*/chains/v13/chains*.json'))
+        self.assertGreaterEqual(len(catalogs), 3)
+        for path in catalogs:
+            with self.subTest(catalog=path):
+                by_id = {chain['chainId']: chain for chain in json.loads(path.read_text())}
+                for chain_id in ('-239', '-3'):
+                    self.assertEqual('https://connect.ton.org/bridge', by_id[chain_id]['tonBridgeUrl'])
+                by_name = {chain['name']: chain for chain in by_id.values()}
+                for name, provider in history_providers.items():
+                    self.assertEqual(
+                        {'type': 'subquery', 'url': f'https://subquery-history-{provider}-prod.novasama-tech.org'},
+                        by_name[name]['externalApi']['history'],
+                    )
+
     def test_lcdot_general_key_matches_five_byte_currency_id(self):
         for environment in ('production', 'development'):
             data = json.loads((ROOT / 'remote-config' / environment / 'xcm/v2/xcm_token_locations.json').read_text())

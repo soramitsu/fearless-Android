@@ -6,6 +6,7 @@ import jp.co.soramitsu.common.data.network.solana.SolanaTransactionHistorySync
 import jp.co.soramitsu.runtime.multiNetwork.ChainRegistry
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
 import jp.co.soramitsu.runtime.multiNetwork.chain.remote.TonRemoteSource
+import jp.co.soramitsu.wallet.impl.data.network.subquery.NativeTransferHistoryApi
 import jp.co.soramitsu.wallet.impl.data.network.subquery.OperationsHistoryApi
 import jp.co.soramitsu.xnetworking.lib.datasources.txhistory.api.adapters.HistoryInfoRemoteLoader
 
@@ -18,6 +19,10 @@ class HistorySourceProvider(
     private val solanaTransactionHistorySync: SolanaTransactionHistorySync,
     private val irohaToriiClient: IrohaToriiClient
 ) {
+    internal val nativeTransferHistory: HistorySource by lazy {
+        NativeTransferHistorySource(NativeTransferHistoryApi.instance)
+    }
+
     operator fun invoke(historyUrl: String, historyType: Chain.ExternalApi.Section.Type): HistorySource? {
         return when (historyType) {
             Chain.ExternalApi.Section.Type.SUBQUERY -> SubqueryHistorySource(walletOperationsApi, chainRegistry, historyUrl)

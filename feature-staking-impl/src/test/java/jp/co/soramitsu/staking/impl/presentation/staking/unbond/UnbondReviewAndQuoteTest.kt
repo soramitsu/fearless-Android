@@ -51,7 +51,8 @@ class UnbondReviewAndQuoteTest {
         f.assets.value = f.initial.copy(bondedInPlanksState = AssetAmountState.Missing)
         dispatcher.scheduler.runCurrent()
         val confirm = f.confirm(payload); confirm.confirmClicked()
-        f.await { confirm.errorDialogStateLiveData.value != null }
+        // The click can show the dialog before the background asset flow publishes the fee.
+        f.await { confirm.errorDialogStateLiveData.value != null && confirm.feeStatusLiveData.value != null }
         assertTrue(f.calls.isEmpty()); assertTrue(f.submitted.isEmpty())
         assertSame(FeeStatus.Error, confirm.feeStatusLiveData.value)
     }

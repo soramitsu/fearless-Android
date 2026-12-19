@@ -2,6 +2,48 @@
 
 # Status Summary
 
+## Native transfer history — 20 December 2026
+
+When the catalog omits history, updated Android clients can read native
+transfers for Acala and Karura from Polkawallet and for Heima from Statescan.
+NeuroWeb's explorer supplies only recent cached native transfers. Its results
+are merged into local history without removing older entries. A cache miss
+or a response with no matching transfers leaves the local history intact.
+The client matches the configured chain, native asset and SS58 account before
+making a request. A dedicated client disables redirects and uses neither
+an HTTP disk cache nor HTTP logging. Polkawallet also supplies a genesis
+hash on each page.
+The adapters cover transfer events only. Fees remain unknown, as do
+transaction hashes that the indexers omit. Existing catalog entries take
+precedence, so older clients do not receive incompatible API URLs.
+
+## Unbond confirmation test — 20 December 2026
+
+The stale-review test now waits for both the rejection dialog and the first
+fee status. It still requires a fee error, no transaction construction and
+no submission. The wallet's confirmation logic is unchanged.
+
+## Wallet service endpoints — 19 December 2026
+
+The three Android v13 catalogs retire 31 Tachi transaction history URLs each.
+Kusama AssetHub, Astar, Hydration and Bifrost Polkadot use SubQuery.
+The other affected chains omit the unavailable history service. Chain enablement,
+RPC nodes, staking providers, assets and explorer links are unchanged.
+TON mainnet and testnet use the public TON Connect bridge. Users may need
+to reconnect dApps after the next successful catalog refresh.
+
+These changes reach clients using the Android-owned catalog after publication
+on master. The XCM route snapshot remains pinned and supplies no history
+or TON Connect service. A release using a signed catalog needs its own
+verified manifest before publication.
+
+The Android client also ignores retired history and bridge hosts in cached
+data. QR subscriptions wait for a usable connection. On the four replacement
+services, the client asks for rewards and first tries the last 24 hours.
+An incomplete page or a missing cursor triggers an unrestricted query.
+Subsequent pages have no time limit on transaction dates. These client changes
+require an app update.
+
 ## Local app instrumentation profiles — 26 October 2026
 
 The full local runner now distinguishes ordinary portable tests, mandatory

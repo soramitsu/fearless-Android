@@ -91,6 +91,11 @@ def verify(root):
         if relative.endswith('.json') or relative.endswith('/feature_toggle'):
             document = json.loads(data)
             for value in values(document):
+                if value.lower().startswith(('https://', 'http://', 'wss://', 'ws://')):
+                    host = (urlsplit(value).hostname or '').rstrip('.')
+                    if (host == 'tachi.soramitsu.co.jp' or host.endswith('.tachi.soramitsu.co.jp')
+                            or host == 'fearless-ton-bridge.odachi.soramitsu.co.jp'):
+                        raise ValueError('Retired endpoint in ' + relative + ': ' + host)
                 if value.startswith(('https://', 'http://')) and any(old in value for old in LEGACY):
                     raise ValueError('Legacy config host: ' + value)
                 if value.startswith(PREFIX):

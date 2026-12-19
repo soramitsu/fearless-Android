@@ -57,6 +57,7 @@ import jp.co.soramitsu.wallet.impl.domain.interfaces.WalletRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
@@ -262,12 +263,14 @@ class TonConnectInteractorImpl(
                 )
             }
             .flatMapLatest { connections ->
-                val chain = getChain()
+                // A stale catalog may have no usable bridge. Wait for a new QR connection.
+                if (connections.isEmpty()) return@flatMapLatest emptyFlow()
+                val bridgeUrl = getChain().tonBridgeUrl ?: return@flatMapLatest emptyFlow()
                 val clientIdParams = connections.mapNotNull {
                     val keypair = tonConnectRepository.getConnectionKeypair(it.identity())
                     keypair?.publicKey?.toHexString(false)
                 }.joinToString(",")
-                val bridgeUrl = chain.tonBridgeUrl ?: error("Chain ${chain.name} doesn't support Ton Connect")
+                if (clientIdParams.isEmpty()) return@flatMapLatest emptyFlow()
                 val url = "$bridgeUrl/events?client_id=$clientIdParams"
                 tonSseClient.sse(url, lastEventId).filter { it.type == "message" }
                     .mapNotNull { event ->

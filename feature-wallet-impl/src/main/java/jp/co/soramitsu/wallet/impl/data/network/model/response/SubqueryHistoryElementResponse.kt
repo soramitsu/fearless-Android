@@ -6,6 +6,10 @@ class SubqueryHistoryElementResponse(val query: Query) {
     class Query(val historyElements: HistoryElements) {
 
         class HistoryElements(val nodes: Array<Node>, val pageInfo: PageInfo) {
+            // Other event types can have all three requested payloads absent.
+            val operationNodes: List<Node>
+                get() = nodes.filter { it.reward != null || it.transfer != null || it.extrinsic != null }
+
             class PageInfo(
                 val startCursor: String,
                 val endCursor: String?

@@ -2,6 +2,27 @@
 
 # Roadmap & Technical Debt
 
+## Unbond confirmation test — 20 December 2026
+
+Keep the immediate click after the bonded balance becomes unavailable.
+Check that the stale review is rejected even when the background fee
+update arrives after the dialog.
+
+## Wallet service endpoints — 19 December 2026
+
+Keep incompatible history APIs out of the shared catalog. On updated Android
+clients, verify Acala, Karura and Heima native transfers on a device with
+multiple pages, missing hashes and a previously cached Tachi entry. Check
+NeuroWeb's recent transfers and its behavior on an explorer cache miss.
+Confirm that non-native assets and reward-only filters remain unsupported.
+Restore additional providers only after checking network identity,
+freshness, wallet query compatibility, pagination and representative response
+times. Verify TON Connect pairing and reconnection on a device after the
+production catalog refresh.
+Include a previously cached Tachi entry, a reward-only row, a quiet account
+with older transfers, a busy account with multiple pages and a provider
+timeout in Android device qualification.
+
 ## Local app instrumentation profiles — 26 October 2026
 
 The full local runner now distinguishes ordinary portable tests, mandatory

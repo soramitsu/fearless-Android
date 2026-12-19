@@ -11,6 +11,7 @@ import jp.co.soramitsu.fearless_utils.runtime.definitions.types.composite.DictEn
 import jp.co.soramitsu.fearless_utils.runtime.definitions.types.useScaleWriter
 import jp.co.soramitsu.wallet.impl.data.mappers.mapNodeToOperation
 import jp.co.soramitsu.wallet.impl.data.network.model.request.SubqueryHistoryRequest
+import jp.co.soramitsu.wallet.impl.data.network.model.request.loadSubqueryHistoryPage
 import jp.co.soramitsu.wallet.impl.data.network.subquery.OperationsHistoryApi
 import jp.co.soramitsu.wallet.impl.domain.interfaces.TransactionFilter
 import jp.co.soramitsu.wallet.impl.domain.model.Operation
@@ -30,16 +31,22 @@ class SubqueryHistorySource(
         accountAddress: String
     ): CursorPage<Operation> {
         val requestRewards = chainAsset.staking != Asset.StakingType.UNSUPPORTED
-        val response = walletOperationsApi.getOperationsHistory(
+        val history = loadSubqueryHistoryPage(
             url = url,
-            SubqueryHistoryRequest(
+            pageSize = pageSize,
+            cursor = cursor,
+            requestRewards = requestRewards
+        ) { includeRewards, newerThan ->
+            val request = SubqueryHistoryRequest(
                 accountAddress = accountAddress,
-                pageSize,
-                cursor,
-                filters,
-                requestRewards
+                pageSize = pageSize,
+                cursor = cursor,
+                filters = filters,
+                requestRewards = includeRewards,
+                newerThan = newerThan
             )
-        ).data.query
+            walletOperationsApi.getOperationsHistory(url, request).data.query.historyElements
+        }
 
         val encodedCurrencyId = if (!chainAsset.isUtility) {
             val runtime = chainRegistry.getRuntime(chain.id)
@@ -56,16 +63,17 @@ class SubqueryHistorySource(
             null
         }
 
-        val pageInfo = response.historyElements.pageInfo
+        val pageInfo = history.pageInfo
+        val nodes = history.operationNodes
 
         val filteredOperations = if (chainAsset.isUtility) {
-            response.historyElements.nodes.filter {
+            nodes.filter {
                 it.transfer?.assetId == null &&
                     it.extrinsic?.assetId == null &&
                     it.reward?.assetId == null
             }
         } else {
-            response.historyElements.nodes.filter {
+            nodes.filter {
                 it.transfer?.assetId == encodedCurrencyId ||
                     it.extrinsic?.assetId == encodedCurrencyId ||
                     it.reward?.assetId == encodedCurrencyId

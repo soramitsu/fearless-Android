@@ -252,7 +252,7 @@ fun ChainRemote.toChain(): Chain {
     val externalApi = this.externalApi?.let { externalApi ->
         (externalApi.history ?: externalApi.staking ?: externalApi.crowdloans)?.let {
             Chain.ExternalApi(
-                history = mapSectionRemoteToSection(externalApi.history),
+                history = mapSectionRemoteToSection(externalApi.history?.takeUnless { isRetiredCatalogEndpoint(it.url) }),
                 staking = mapSectionRemoteToSection(externalApi.staking),
                 crowdloans = mapSectionRemoteToSection(externalApi.crowdloans)
             )
@@ -292,7 +292,7 @@ fun ChainRemote.toChain(): Chain {
             else -> null
         },
         ecosystem = admittedEcosystem,
-        tonBridgeUrl = tonBridgeUrl,
+        tonBridgeUrl = tonBridgeUrl?.takeUnless(::isRetiredCatalogEndpoint),
         xcm = xcm?.toXcm()
     )
 }
@@ -377,7 +377,7 @@ fun mapChainLocalToChain(chainLocal: JoinedChainInfo): Chain {
     val externalApi = chainLocal.chain.externalApi?.let { externalApi ->
         Chain.ExternalApi(
             staking = mapSectionLocalToSection(externalApi.staking),
-            history = mapSectionLocalToSection(externalApi.history),
+            history = mapSectionLocalToSection(externalApi.history?.takeUnless { isRetiredCatalogEndpoint(it.url) }),
             crowdloans = mapSectionLocalToSection(externalApi.crowdloans)
         )
     }
@@ -417,7 +417,7 @@ fun mapChainLocalToChain(chainLocal: JoinedChainInfo): Chain {
                 Chain.RemoteAssetsSource.entries.firstOrNull { it.name == source }
             },
             ecosystem = admittedEcosystem,
-            tonBridgeUrl = tonBridgeUrl,
+            tonBridgeUrl = tonBridgeUrl?.takeUnless(::isRetiredCatalogEndpoint),
             xcm = xcm?.let { decodeOptionalCachedJson { gson.fromJson(it, Chain.Xcm::class.java) } }
         )
     }
