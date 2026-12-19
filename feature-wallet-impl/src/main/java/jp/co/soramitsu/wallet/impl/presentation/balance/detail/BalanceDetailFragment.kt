@@ -108,6 +108,7 @@ class BalanceDetailFragment : BaseComposeFragment<BalanceDetailViewModel>() {
                 onExportAccount = viewModel::exportClicked,
                 onSwitchNode = viewModel::switchNode,
                 onCopy = viewModel::copyAddressClicked,
+                wrappedBitcoin = args.wrappedBitcoin,
                 onClaimReward = if (args.supportClaim) {
                     viewModel::claimRewardClicked
                 } else {

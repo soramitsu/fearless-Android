@@ -1,5 +1,6 @@
 package jp.co.soramitsu.wallet.impl.data.historySource
 
+import jp.co.soramitsu.account.api.domain.interfaces.AccountRepository
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinTransactionHistorySync
 import jp.co.soramitsu.common.data.network.iroha.IrohaToriiClient
 import jp.co.soramitsu.common.data.network.solana.SolanaTransactionHistorySync
@@ -16,7 +17,9 @@ class HistorySourceProvider(
     private val tonRemoteSource: TonRemoteSource,
     private val bitcoinTransactionHistorySync: BitcoinTransactionHistorySync,
     private val solanaTransactionHistorySync: SolanaTransactionHistorySync,
-    private val irohaToriiClient: IrohaToriiClient
+    private val irohaToriiClient: IrohaToriiClient,
+    private val accountRepository: AccountRepository? = null,
+    private val wrappedAccounts: jp.co.soramitsu.wallet.impl.data.BitcoinWrappedAccounts? = null
 ) {
     operator fun invoke(historyUrl: String, historyType: Chain.ExternalApi.Section.Type): HistorySource? {
         return when (historyType) {
@@ -33,7 +36,7 @@ class HistorySourceProvider(
             Chain.ExternalApi.Section.Type.VICSCAN -> VicscanHistorySource(walletOperationsApi, historyUrl)
             Chain.ExternalApi.Section.Type.ZCHAINS -> ZchainsHistorySource(walletOperationsApi, historyUrl)
             Chain.ExternalApi.Section.Type.TON -> TonHistorySource(tonRemoteSource, historyUrl)
-            Chain.ExternalApi.Section.Type.BITCOIN -> BitcoinHistorySource(bitcoinTransactionHistorySync, historyUrl)
+            Chain.ExternalApi.Section.Type.BITCOIN -> BitcoinHistorySource(bitcoinTransactionHistorySync, historyUrl, accountRepository, wrappedAccounts)
             Chain.ExternalApi.Section.Type.SOLANA -> SolanaHistorySource(solanaTransactionHistorySync, historyUrl)
             Chain.ExternalApi.Section.Type.IROHA -> IrohaHistorySource(irohaToriiClient, historyUrl)
             else -> null

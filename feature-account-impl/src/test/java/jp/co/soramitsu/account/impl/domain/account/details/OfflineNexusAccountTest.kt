@@ -6,7 +6,9 @@ import jp.co.soramitsu.account.api.domain.model.MetaAccount
 import jp.co.soramitsu.common.model.UniversalWalletRegistry
 import jp.co.soramitsu.common.model.WalletEcosystem
 import jp.co.soramitsu.common.utils.IrohaKeyDerivation
+import jp.co.soramitsu.core.models.Asset
 import jp.co.soramitsu.core.models.CryptoType
+import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
 import jp.co.soramitsu.runtime.multiNetwork.ChainRegistry
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -60,6 +62,39 @@ class OfflineNexusAccountTest {
         assertEquals(1, rows.count { it.isOffline })
         assertFalse(rows.single { it.chain.id == UniversalWalletRegistry.taira.id }.isOffline)
         assertEquals(listOf(WalletEcosystem.Iroha to 2), interactor.getChainAccountsSummaryFlow(wallet.id).first())
+    }
+
+    @Test
+    fun `the enrolled Minamoto account replaces its offline fallback exactly once`() = runBlocking {
+        val profile = UniversalWalletRegistry.nexus
+        val wallet = wallet(mapOf(profile.id to account()))
+        val xor = mock(Asset::class.java)
+        `when`(xor.id).thenReturn(profile.nativeAsset.id)
+        val chain = offlineNexusAccount(wallet)!!.chain.copy(
+            assets = listOf(xor),
+            externalApi = Chain.ExternalApi(null, Chain.ExternalApi.Section(Chain.ExternalApi.Section.Type.IROHA, requireNotNull(profile.toriiBaseUrl)), null)
+        )
+        val repository = mock(AccountRepository::class.java)
+        val registry = mock(ChainRegistry::class.java)
+        `when`(repository.getMetaAccount(wallet.id)).thenReturn(wallet)
+        val unenrolledTaira = chain.copy(id = UniversalWalletRegistry.taira.id, isTestNet = true)
+        val legacyAlias = chain.copy(id = profile.chainId)
+        `when`(registry.getChains()).thenReturn(listOf(chain, legacyAlias, unenrolledTaira))
+        val interactor = AccountDetailsInteractor(repository, registry, mock(AssetNotNeedAccountUseCase::class.java))
+        val row = interactor.getChainProjectionsFlow(wallet.id, WalletEcosystem.Iroha).first().values.flatten().single()
+        assertFalse(row.isOffline)
+        assertEquals("SORA Minamoto Mainnet", row.chain.name)
+        assertTrue(row.projection!!.address.startsWith("sora"))
+        assertEquals(listOf(WalletEcosystem.Iroha to 1), interactor.getChainAccountsSummaryFlow(wallet.id).first())
+
+        // A wallet waiting for the upgrade cannot show a Taira-derived address on the active mainnet.
+        val pending = this@OfflineNexusAccountTest.wallet(mapOf(UniversalWalletRegistry.taira.id to account()))
+        val taira = chain.copy(id = UniversalWalletRegistry.taira.id, isTestNet = true)
+        `when`(repository.getMetaAccount(wallet.id)).thenReturn(pending)
+        `when`(registry.getChains()).thenReturn(listOf(taira, chain))
+        val rows = interactor.getChainProjectionsFlow(wallet.id, WalletEcosystem.Iroha).first().values.flatten()
+        assertEquals(unenrolledTaira.id, rows.single().chain.id)
+        assertEquals(listOf(WalletEcosystem.Iroha to 1), interactor.getChainAccountsSummaryFlow(wallet.id).first())
     }
 
     @Test

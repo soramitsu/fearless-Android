@@ -3,6 +3,8 @@ package jp.co.soramitsu.wallet.impl.presentation.transaction.history.mixin
 import jp.co.soramitsu.account.api.presentation.account.AddressDisplayUseCase
 import jp.co.soramitsu.common.address.AddressIconGenerator
 import jp.co.soramitsu.common.data.model.CursorPage
+import jp.co.soramitsu.common.data.network.bitcoin.BitcoinTransactionHistorySync
+import jp.co.soramitsu.common.data.network.solana.SolanaTransactionHistorySync
 import jp.co.soramitsu.common.resources.ResourceManager
 import jp.co.soramitsu.common.utils.daysFromMillis
 import jp.co.soramitsu.core.models.Ecosystem
@@ -21,6 +23,7 @@ import jp.co.soramitsu.wallet.impl.presentation.transaction.detail.TransactionDe
 import jp.co.soramitsu.wallet.impl.presentation.transaction.filter.HistoryFiltersProvider
 import jp.co.soramitsu.wallet.impl.presentation.transaction.history.model.DayHeader
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -58,7 +61,8 @@ class TransactionHistoryProvider(
         const val NEXT_PAGE_LOADING_OFFSET = PAGE_SIZE / 2
     }
 
-    private var nextCursor: String? = null
+    @Volatile private var nextCursor: String? = null
+    private val manualPageLoading = AtomicBoolean(false)
 
     // Set while the network's history service cannot serve this account; the explorer link stands in for the list.
     @Volatile private var explorerOnlyMessage: String? = null
@@ -124,12 +128,13 @@ class TransactionHistoryProvider(
             val filtersApplied = historyFiltersProvider.currentFilters()
             val filteredPageItems = page.items.filter { it.matchesHistoryFilters(filtersApplied) }
 
-            if (filteredPageItems.isEmpty()) {
+            val continuation = manualContinuation(asset, page.nextCursor, page.items)
+            if (filteredPageItems.isEmpty() && continuation == null) {
                 _state.emit(explorerOnlyMessage?.let { TransactionHistoryUi.State.Empty(it, explorerOnly = true) }
                     ?: TransactionHistoryUi.State.Empty())
             } else {
                 currentData.putAll(page.items.associateBy(Operation::id))
-                _state.emit(TransactionHistoryUi.State.Data(transformData(filteredPageItems, ecosystem)))
+                _state.emit(TransactionHistoryUi.State.Data(transformData(filteredPageItems, ecosystem), continuation))
             }
         }.launchIn(this)
     }
@@ -191,7 +196,45 @@ class TransactionHistoryProvider(
 
     private var nextPageLoading = false
 
+    // Empty RPC scans have no row to scroll to. One tap advances at most one bounded page.
+    private fun manualContinuation(asset: AssetPayload, cursor: String?, previous: Collection<Operation>): (() -> Unit)? {
+        if (!SolanaTransactionHistorySync.isRpcCursor(cursor) && !BitcoinTransactionHistorySync.isAccountCursor(cursor)) return null
+        return action@{
+            if (asset != assetPayloadStateFlow.value || nextCursor != cursor || !manualPageLoading.compareAndSet(false, true)) return@action
+            launch {
+                try {
+                    val filters = historyFiltersProvider.currentFilters()
+                    val page = walletInteractor.getOperations(asset.chainId, asset.chainAssetId, PAGE_SIZE, cursor, filters).getOrThrow()
+                    val ecosystem = walletInteractor.getChain(asset.chainId).ecosystem
+                    if (asset != assetPayloadStateFlow.value || nextCursor != cursor || filters != historyFiltersProvider.currentFilters()) return@launch
+                    // Bind visible rows to this account's page. currentData can still contain a previous wallet.
+                    val combined = previous.associateBy(Operation::id) + page.items.associateBy(Operation::id)
+                    val rows = transformData(combined.values.filter { it.matchesHistoryFilters(filters) }, ecosystem)
+                    if (asset != assetPayloadStateFlow.value || nextCursor != cursor || filters != historyFiltersProvider.currentFilters()) return@launch
+                    currentData.clear()
+                    currentData.putAll(combined)
+                    nextCursor = page.nextCursor?.takeUnless { it == cursor }
+                    val more = manualContinuation(asset, nextCursor, combined.values)
+                    _state.emit(if (rows.isEmpty() && more == null) TransactionHistoryUi.State.Empty()
+                        else TransactionHistoryUi.State.Data(rows, more))
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // The existing rows, More action and explorer link remain available for a retry.
+                    if (asset == assetPayloadStateFlow.value && cursor == nextCursor) {
+                        _sideEffects.emit(TransactionHistoryUi.SideEffect.Error(
+                            resourceManager.getString(R.string.wallet_transaction_history_error_message)
+                        ))
+                    }
+                } finally {
+                    manualPageLoading.set(false)
+                }
+            }
+        }
+    }
+
     override fun scrolled(currentIndex: Int, assetPayload: AssetPayload) {
+        if (SolanaTransactionHistorySync.isRpcCursor(nextCursor) || BitcoinTransactionHistorySync.isAccountCursor(nextCursor)) return
         val pageLoaded = currentData.size / PAGE_SIZE
         val currentPage = (currentIndex / PAGE_SIZE) + 1
         val currentPageOffset = (PAGE_SIZE * currentPage) - NEXT_PAGE_LOADING_OFFSET

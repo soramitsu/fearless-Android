@@ -223,6 +223,21 @@ class WalletConnectSummaryPresenterTest {
         assertTrue(presenter.present(ethereumChain, summary.copy(gasPrice = null)).showsRawData)
     }
 
+    @Test
+    fun `dynamic price already includes the tip when presenting the maximum fee`() {
+        val summary = WalletConnectRequestSummary.EvmTransaction(
+            TOKEN, BigInteger.ZERO, null, null, gasLimit = BigInteger.TEN,
+            maxFeePerGas = BigInteger.valueOf(17), maxPriorityFeePerGas = BigInteger.valueOf(2)
+        )
+        val result = presenter.present(ethereumChain, summary)
+        val rows = result.sections.flatMap { it.rows }
+        assertTrue(rows.single { it.title == "string:${R.string.signing_field_max_gas_price}" }.value.endsWith(":17"))
+        assertTrue(rows.single { it.title == "string:${R.string.signing_field_max_priority_fee}" }.value.endsWith(":2"))
+        assertTrue(rows.single { it.title == "string:${R.string.signing_field_max_fee}" }.value.endsWith(":170"))
+        assertFalse(result.showsRawData)
+        assertTrue(presenter.present(ethereumChain, summary.copy(maxPriorityFeePerGas = null)).showsRawData)
+    }
+
     private companion object {
         const val TOKEN = "0x1111111111111111111111111111111111111111"
         const val SPENDER = "0x2222222222222222222222222222222222222222"

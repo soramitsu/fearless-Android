@@ -1,12 +1,16 @@
 package jp.co.soramitsu.walletconnect.impl.presentation
 
+import co.jp.soramitsu.walletconnect.domain.WalletConnectEvmReview
 import co.jp.soramitsu.walletconnect.model.WalletConnectRequest
 import co.jp.soramitsu.walletconnect.model.WalletConnectValidation
 import co.jp.soramitsu.walletconnect.model.WalletConnectVerifyContext
 import io.mockk.MockKMatcherScope
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
+import io.mockk.verify
 import jp.co.soramitsu.account.api.domain.interfaces.AccountRepository
 import jp.co.soramitsu.common.data.network.config.FeatureToggleConfig
 import jp.co.soramitsu.core.extrinsic.keypair_provider.KeypairProvider
@@ -21,9 +25,13 @@ import jp.co.soramitsu.fearless_utils.extensions.toHexString
 import jp.co.soramitsu.fearless_utils.ss58.SS58Encoder
 import jp.co.soramitsu.runtime.multiNetwork.chain.ChainsRepository
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
+import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumChainConnection
+import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumConnectionPool
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EthereumRemoteSource
 import jp.co.soramitsu.walletconnect.impl.presentation.ParityRuntimes.cases
 import jp.co.soramitsu.walletconnect.impl.presentation.ParityRuntimes.text
+import jp.co.soramitsu.walletconnect.impl.presentation.summary.WalletConnectRequestDecoder
+import jp.co.soramitsu.walletconnect.impl.presentation.summary.WalletConnectRequestSummary
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.add
@@ -38,9 +46,18 @@ import org.junit.Assert.fail
 import org.junit.Test
 import org.web3j.crypto.Credentials
 import org.web3j.crypto.Keys
+import org.web3j.crypto.RawTransaction
 import org.web3j.crypto.Sign
+import org.web3j.crypto.TransactionDecoder
 import org.web3j.crypto.StructuredDataEncoder
+import org.web3j.crypto.transaction.type.Transaction1559
+import org.web3j.protocol.Web3j
+import org.web3j.protocol.core.methods.response.EthEstimateGas
+import org.web3j.protocol.core.methods.response.EthGasPrice
+import org.web3j.protocol.core.methods.response.EthGetTransactionCount
 import java.math.BigInteger
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
 
 class WalletConnectInteractorImplTest {
 
@@ -327,14 +344,276 @@ class WalletConnectInteractorImplTest {
     }
 
     @Test
+    fun `a bridge call without an inline chain id gets the approved network and the supplied fee limits`() {
+        val address = approveEvmAccount()
+        val raw = slot<RawTransaction>()
+        coEvery { ethereumSource.signRawTransaction("1", capture(raw), any()) } returns Result.success("0xsigned")
+        val request = ethTransaction(
+            id = 40, from = address,
+            extra = """"nonce":"0x3", "gas":"0x30d40", "maxFeePerGas":"0x20", "maxPriorityFeePerGas":"0x3", "input":"0x12345678","""
+        )
+
+        assertTrue(signReviewedTransaction(request).succeeded)
+
+        val tx = raw.captured.transaction as Transaction1559
+        assertEquals(1L, tx.chainId)
+        assertEquals(BigInteger.valueOf(32), tx.maxFeePerGas)
+        assertEquals(BigInteger.valueOf(3), tx.maxPriorityFeePerGas)
+        assertEquals(BigInteger.valueOf(200_000), tx.gasLimit)
+        assertEquals("12345678", tx.data)
+        assertEquals(listOf("0xsigned"), transactionSender.sent)
+    }
+
+    @Test
+    fun `legacy and type two calls sign exactly the gas and fee fields presented for review`() {
+        val address = approveEvmAccount()
+        val node = mockk<EthereumChainConnection> {
+            coEvery { awaitWeb3j() } returns mockk()
+            every { service } returns mockk()
+        }
+        val pool = mockk<EthereumConnectionPool> { coEvery { await("1") } returns node }
+        val signer = interactor(signingSource = EthereumRemoteSource(pool))
+        val decoder = WalletConnectRequestDecoder { null }
+
+        for ((index, fields) in listOf(
+            """"gasPrice":"0x1"""",
+            """"type":"0x2","maxFeePerGas":"0x773594000","maxPriorityFeePerGas":"0x77359400""""
+        ).withIndex()) {
+            val request = ethTransaction(
+                id = 100L + index, from = address,
+                extra = """$fields,"nonce":"0x2","gas":"0x7530","input":"0xdeadbeef","""
+            )
+            val review = runBlocking { decoder.summary(ethereumChain, request) } as WalletConnectRequestSummary.EvmTransaction
+
+            assertTrue(signReviewedTransaction(request, signer).succeeded)
+
+            // Only the local fake sender receives these synthetic bytes.
+            val signed = TransactionDecoder.decode(transactionSender.sent[index])
+            assertEquals(review.to.lowercase(), signed.to)
+            assertEquals(review.value, signed.value)
+            assertEquals(review.selector, "0x" + signed.data)
+            assertEquals(review.gasLimit, signed.gasLimit)
+            assertEquals(BigInteger.valueOf(2), signed.nonce)
+            assertEquals(BigInteger.valueOf(30_000), signed.gasLimit)
+            assertEquals("deadbeef", signed.data)
+            if (index == 0) {
+                assertEquals(review.gasPrice, signed.gasPrice)
+            } else {
+                val typed = signed.transaction as Transaction1559
+                assertEquals(1L, typed.chainId)
+                assertEquals(review.maxFeePerGas, typed.maxFeePerGas)
+                assertEquals(review.maxPriorityFeePerGas, typed.maxPriorityFeePerGas)
+            }
+        }
+    }
+
+    @Test
+    fun `sign only keeps the reviewed gas price even if the node price changes`() {
+        val address = approveEvmAccount()
+        val web3 = mockk<Web3j>()
+        val node = mockk<EthereumChainConnection> {
+            coEvery { awaitWeb3j() } returns web3
+            every { service } returns mockk()
+        }
+        val pool = mockk<EthereumConnectionPool> { coEvery { await("1") } returns node }
+        every { web3.ethGetBlockByNumber(any(), any()) } throws IllegalStateException("legacy only")
+        var price = "0x2a"
+        every { web3.ethGasPrice() } returns mockk {
+            every { send() } answers { EthGasPrice().apply { result = price } }
+        }
+        val signer = interactor(signingSource = EthereumRemoteSource(pool))
+        val send = ethTransaction(145, address, """"nonce":"0x2","gas":"0x7530","input":"0xdeadbeef",""")
+        val request = send.copy(request = send.request.copy(method = "eth_signTransaction"))
+
+        val review = runBlocking { signer.prepareEvmTransaction(ethereumChain, request) }
+        assertEquals(BigInteger.valueOf(42), review.gasPrice)
+        coVerify(exactly = 0) { keypairProvider.getKeypairFor(any(), any()) }
+        price = "0x99"
+        assertTrue(sign(ethereumChain, request, signer, review).succeeded)
+        val signed = TransactionDecoder.decode(singleResult())
+        assertEquals(review.gasPrice, signed.gasPrice)
+        assertEquals(review.gasLimit, signed.gasLimit)
+        assertEquals(BigInteger.valueOf(2), signed.nonce)
+        assertTrue(transactionSender.sent.isEmpty())
+        coVerify(exactly = 1) { pool.await("1") }
+        verify(exactly = 1) { web3.ethGasPrice() }
+        verify(exactly = 0) { web3.ethGetTransactionCount(any(), any()) }
+    }
+
+    @Test
+    fun `parallel previews only fetch an omitted nonce in signing order`() {
+        val address = approveEvmAccount()
+        val web3 = mockk<Web3j>()
+        val node = mockk<EthereumChainConnection> {
+            coEvery { awaitWeb3j() } returns web3
+            every { service } returns mockk()
+        }
+        val pool = mockk<EthereumConnectionPool> { coEvery { await("1") } returns node }
+        every { web3.ethGetTransactionCount(address, any()) } returns mockk {
+            every { send() } answers {
+                EthGetTransactionCount().apply { result = if (transactionSender.sent.isEmpty()) "0x7" else "0x8" }
+            }
+        }
+        val signer = interactor(signingSource = EthereumRemoteSource(pool))
+        val requests = listOf(152L, 153L).map { ethTransaction(it, address, """"gas":"0x7530","gasPrice":"0x1",""") }
+        val previews = runBlocking { requests.map { signer.prepareEvmTransaction(ethereumChain, it) } }
+        coVerify(exactly = 0) { pool.await(any()) }
+
+        requests.zip(previews).forEach { (request, review) ->
+            assertTrue(sign(ethereumChain, request, signer, review).succeeded)
+        }
+        assertEquals(listOf(7L, 8L), transactionSender.sent.map { TransactionDecoder.decode(it).nonce.toLong() })
+        verify(exactly = 2) { web3.ethGetTransactionCount(address, any()) }
+        verify(exactly = 0) { web3.ethEstimateGas(any()) }
+        verify(exactly = 0) { web3.ethGasPrice() }
+    }
+
+    @Test
+    fun `gas and nonce are resolved before the key is read and reused after a failed response`() {
+        val address = approveEvmAccount()
+        val web3 = mockk<Web3j>()
+        val node = mockk<EthereumChainConnection> {
+            coEvery { awaitWeb3j() } returns web3
+            every { service } returns mockk()
+        }
+        val pool = mockk<EthereumConnectionPool> { coEvery { await("1") } returns node }
+        every { web3.ethGetTransactionCount(address, any()) } returns mockk {
+            every { send() } returns EthGetTransactionCount().apply { result = "0x7" }
+        }
+        every { web3.ethEstimateGas(any()) } returns mockk {
+            every { send() } returns EthEstimateGas().apply { result = "0x30d40" }
+        }
+        val signer = interactor(signingSource = EthereumRemoteSource(pool))
+        val request = ethTransaction(146, address, """"input":"0x1234","maxFeePerGas":"0x20","maxPriorityFeePerGas":"0x2",""")
+        val review = runBlocking { signer.prepareEvmTransaction(ethereumChain, request) }
+        assertEquals(BigInteger.valueOf(200_000), review.gasLimit)
+        verify(exactly = 0) { web3.ethGetTransactionCount(any(), any()) }
+        coVerify(exactly = 0) { keypairProvider.getKeypairFor(any(), any()) }
+        sessionClient.failNextResponses = 1
+        assertTrue(sign(ethereumChain, request, signer, review).requestError != null)
+        val reopened = runBlocking { signer.prepareEvmTransaction(ethereumChain, request) }
+        assertTrue(reopened === review)
+        assertTrue(sign(ethereumChain, request, signer, reopened).succeeded)
+        val signed = TransactionDecoder.decode(transactionSender.sent.single()).transaction as Transaction1559
+        assertEquals(BigInteger.valueOf(7), signed.nonce)
+        assertEquals(review.gasLimit, signed.gasLimit)
+        assertEquals(review.maxFeePerGas, signed.maxFeePerGas)
+        assertEquals(review.maxPriorityFeePerGas, signed.maxPriorityFeePerGas)
+        coVerify(exactly = 2) { pool.await("1") }
+        verify(exactly = 1) { web3.ethEstimateGas(any()) }
+        verify(exactly = 1) { web3.ethGetTransactionCount(address, any()) }
+    }
+
+    @Test
+    fun `expired automatic fee cannot reach the signing key and a fixed price has no timer`() {
+        val address = approveEvmAccount()
+        val request = ethTransaction(161, address, """"nonce":"0x5","gas":"0x7530",""")
+        val signer = interactor()
+        val raw = RawTransaction.createTransaction(BigInteger.valueOf(5), BigInteger.ONE, BigInteger.valueOf(30_000), evmAddress, BigInteger.ONE, "")
+        val clock = TestTimeSource()
+        val review = PreparedEvmTransaction(request, raw, estimated = true, clock = clock)
+        assertEquals(60_000L, review.remainingFeeMillis)
+        clock += 60.seconds
+        assertEquals(0L, review.remainingFeeMillis)
+        assertTrue(sign(ethereumChain, request, signer, review).signError is EvmFeeExpired)
+        assertTrue(sessionClient.responses.isEmpty())
+        coVerify(exactly = 0) { keypairProvider.getKeypairFor(any(), any()) }
+        val fixed = runBlocking { signer.prepareEvmTransaction(ethereumChain, ethTransaction(162, address)) }
+        assertEquals(null, fixed.remainingFeeMillis)
+    }
+
+    @Test
+    fun `review that expires while fetching the pending nonce is refused before key access`() {
+        val address = approveEvmAccount()
+        val request = ethTransaction(163, address, """"input":"0xdeadbeef",""")
+        val clock = TestTimeSource()
+        val raw = RawTransaction.createTransaction(null, BigInteger.ONE, BigInteger.valueOf(30_000), evmAddress, BigInteger.ONE, "deadbeef")
+        val review = PreparedEvmTransaction(request, raw, estimated = true, clock = clock)
+        coEvery { ethereumSource.prepareRawTransaction("1", raw, address) } answers {
+            clock += 61.seconds
+            Result.success(raw)
+        }
+        assertTrue(sign(ethereumChain, request, interactor(), review).signError is EvmFeeExpired)
+        coVerify(exactly = 0) { keypairProvider.getKeypairFor(any(), any()) }
+        assertTrue(sessionClient.responses.isEmpty())
+    }
+
+    @Test
+    fun `unknown status on reopening checks the original signed request and never re-estimates or re-signs`() {
+        val address = approveEvmAccount()
+        val request = ethTransaction(164, address, """"input":"0xdeadbeef",""")
+        val raw = RawTransaction.createTransaction(BigInteger.ONE, BigInteger.ONE, BigInteger.valueOf(30_000), evmAddress, BigInteger.ONE, "deadbeef")
+        coEvery { ethereumSource.prepareRawTransaction("1", any(), address, false) } returns Result.success(raw)
+        coEvery { ethereumSource.signRawTransaction("1", raw, any()) } returns Result.success("0xdeadbeef")
+        val recovery = mockk<EvmTransactionSender>()
+        coEvery { recovery.send(any(), any()) } coAnswers {
+            val signed = firstArg<SignedRequest.Transaction>()
+            if (!signed.needsLookup) {
+                signed.needsLookup = true
+                throw EvmBroadcastUnknown("0xhash")
+            }
+            "0xhash"
+        }
+        val signer = interactor(sender = recovery)
+        val review = runBlocking { signer.prepareEvmTransaction(ethereumChain, request) }
+        assertTrue(requireNotNull(review.remainingFeeMillis) > 0L)
+        assertTrue(sign(ethereumChain, request, signer, review).signError is EvmBroadcastUnknown)
+        assertTrue(sessionClient.responses.isEmpty())
+        val reopened = interactor(sender = recovery)
+        val restored = runBlocking { reopened.prepareEvmTransaction(ethereumChain, request) }
+        assertTrue(restored === review && restored.needsTransactionLookup)
+        assertEquals(null, restored.remainingFeeMillis)
+        assertTrue(sign(ethereumChain, request, reopened, restored).succeeded)
+        assertEquals("0xhash", singleResult())
+        assertTrue(!restored.needsTransactionLookup)
+        coVerify(exactly = 1) { ethereumSource.prepareRawTransaction(any(), any(), any(), any()) }
+        coVerify(exactly = 1) { ethereumSource.signRawTransaction(any(), any(), any()) }
+        coVerify(exactly = 1) { keypairProvider.getKeypairFor(any(), any()) }
+    }
+
+    @Test
+    fun `a changed transaction or missing approval never reads a key`() {
+        val address = approveEvmAccount()
+        val signer = interactor()
+        val request = ethTransaction(147, address)
+        val review = runBlocking { signer.prepareEvmTransaction(ethereumChain, request) }
+        val other = ethTransaction(147, address, """"input":"0xaaaa",""")
+        assertTrue(sign(ethereumChain, other, signer, review).signError is WalletConnectRequestRejectedException)
+        assertTrue(sign(ethereumChain, request, signer).signError is WalletConnectRequestRejectedException)
+        coVerify(exactly = 0) { keypairProvider.getKeypairFor(any(), any()) }
+        assertTrue(transactionSender.sent.isEmpty())
+    }
+
+    @Test
+    fun `fee preparation refuses an account the session has not approved before any RPC`() {
+        val address = approveEvmAccount()
+        val request = ethTransaction(148, address)
+        sessionClient.activeSession = null
+        val failure = runBlocking { runCatching { interactor().prepareEvmTransaction(ethereumChain, request) } }
+        assertTrue(failure.exceptionOrNull() is WalletConnectRequestRejectedException)
+        coVerify(exactly = 0) { ethereumSource.prepareRawTransaction(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { keypairProvider.getKeypairFor(any(), any()) }
+    }
+
+    @Test
+    fun `a request with conflicting gas limits is refused before any key is read`() {
+        val address = approveEvmAccount()
+        val request = ethTransaction(id = 44, from = address, extra = """"gas":"0x1", "gasLimit":"0x2",""")
+
+        assertTrue(sign(ethereumChain, request).signError is WalletConnectRequestRejectedException)
+        coVerify(exactly = 0) { keypairProvider.getKeypairFor(any(), any()) }
+        assertTrue(transactionSender.sent.isEmpty())
+    }
+
+    @Test
     fun `send transaction retried after a failed response sends the same hash and never signs again`() {
         val address = approveEvmAccount()
         coEvery { ethereumSource.signRawTransaction("1", any(), any()) } returns Result.success("0xsigned")
         sessionClient.failNextResponses = 1
         val request = ethTransaction(id = 41, from = address)
 
-        val first = sign(ethereumChain, request)
-        val retry = sign(ethereumChain, request)
+        val first = signReviewedTransaction(request)
+        val retry = signReviewedTransaction(request)
 
         assertTrue(first.requestError != null)
         assertTrue(retry.succeeded)
@@ -345,14 +624,14 @@ class WalletConnectInteractorImplTest {
     }
 
     @Test
-    fun `failed broadcast is retried with the same signed transaction instead of a new one`() {
+    fun `connection failure before submission keeps the same signed bytes for retry`() {
         val address = approveEvmAccount()
         coEvery { ethereumSource.signRawTransaction("1", any(), any()) } returns Result.success("0xsigned")
         transactionSender.failNextSends = 1
         val request = ethTransaction(id = 42, from = address)
 
-        val first = sign(ethereumChain, request)
-        val retry = sign(ethereumChain, request)
+        val first = signReviewedTransaction(request)
+        val retry = signReviewedTransaction(request)
 
         assertTrue(first.signError != null)
         assertTrue(retry.succeeded)
@@ -367,8 +646,8 @@ class WalletConnectInteractorImplTest {
         sessionClient.failNextResponses = 1
         val request = ethTransaction(id = 43, from = address)
 
-        sign(ethereumChain, request, interactor())
-        val retry = sign(ethereumChain, request, interactor())
+        signReviewedTransaction(request, interactor())
+        val retry = signReviewedTransaction(request, interactor())
 
         assertTrue(retry.succeeded)
         assertEquals(listOf("0xsigned"), transactionSender.sent)
@@ -417,7 +696,7 @@ class WalletConnectInteractorImplTest {
         transactionSender.failNextSends = 1
         val request = ethTransaction(id = 63, from = address)
 
-        val first = sign(ethereumChain, request)
+        val first = signReviewedTransaction(request)
         featureToggles.rememberRemoteVetoes(FeatureToggleConfig(evmDappSigningEnabled = false))
         val retry = sign(ethereumChain, request)
 
@@ -452,7 +731,7 @@ class WalletConnectInteractorImplTest {
             Result.success("0xsigned")
         }
 
-        val outcome = sign(ethereumChain, ethTransaction(id = 68, from = address))
+        val outcome = signReviewedTransaction(ethTransaction(id = 68, from = address))
 
         assertTrue(outcome.signError is DappSigningPausedException)
         assertEquals(emptyList<String>(), transactionSender.sent)
@@ -467,7 +746,7 @@ class WalletConnectInteractorImplTest {
             featureToggles.rememberRemoteVetoes(FeatureToggleConfig(evmDappSigningEnabled = false))
         }
 
-        val outcome = sign(ethereumChain, ethTransaction(id = 69, from = address))
+        val outcome = signReviewedTransaction(ethTransaction(id = 69, from = address))
 
         assertTrue(outcome.signError is DappSigningPausedException)
         assertEquals(emptyList<String>(), transactionSender.sent)
@@ -498,22 +777,189 @@ class WalletConnectInteractorImplTest {
         var requestError: Throwable? = null
     }
 
-    private fun interactor(runtimeSource: PolkadotRuntimeSource = { null }) = WalletConnectInteractorImpl(
+    @Test
+    fun `restarting after lost reply cannot sign or submit the same payment under a new id`() {
+        val address = approveEvmAccount()
+        val web3 = mockk<Web3j>()
+        val connection = mockk<EthereumChainConnection> {
+            coEvery { awaitWeb3j() } returns web3
+            every { service } returns mockk()
+        }
+        val pool = mockk<EthereumConnectionPool> { coEvery { await("1") } returns connection }
+        every { web3.ethSendRawTransaction(any()) } returns mockk {
+            every { send() } throws java.io.IOException("lost reply")
+        }
+        coEvery { ethereumSource.signRawTransaction("1", any(), any()) } returns Result.success("0xdeadbeef")
+        val storage = broadcastStorage()
+        fun restarted() = interactor(
+            sender = PoolEvmTransactionSender(pool),
+            ledger = WalletConnectSignedRequests(),
+            journal = WalletConnectBroadcastJournal(storage, pool)
+        )
+        val first = signReviewedTransaction(ethTransaction(200L, address), restarted())
+        assertTrue(first.signError is EvmBroadcastUnknown)
+        val next = ethTransaction(201L, address, """"nonce":"0x5","gas":"0x6000","gasPrice":"0x3",""")
+        coEvery { ethereumSource.prepareRawTransaction("1", any(), address, any()) } returns
+            Result.failure(java.io.IOException("offline"))
+        val recovery = restarted()
+        val lookup = runBlocking { recovery.prepareEvmTransaction(ethereumChain, next) }
+        assertTrue(lookup.needsTransactionLookup)
+        val retry = sign(ethereumChain, next, recovery, lookup)
+        assertTrue(retry.signError is EvmBroadcastUnknown)
+        assertEquals((first.signError as EvmBroadcastUnknown).transactionHash, (retry.signError as EvmBroadcastUnknown).transactionHash)
+        verify(exactly = 1) { web3.ethSendRawTransaction(any()) }
+        coVerify(exactly = 1) { ethereumSource.signRawTransaction("1", any(), any()) }
+        val changed = sessionRequest(200L, "personal_sign", """["0x68656c6c6f", "$address"]""", "eip155:1")
+        assertTrue(sign(ethereumChain, changed, restarted()).signError is WalletConnectRequestRejectedException)
+        coVerify(exactly = 1) { keypairProvider.getKeypairFor(any(), any()) }
+    }
+
+    @Test fun aFinalizedCancellationAfterRestartRequiresANewRequestAndExplicitApproval() {
+        val address = approveEvmAccount()
+        val firstSigned = "0xdeadbeef"
+        val secondSigned = "0xcafefeed"
+        val hash = org.web3j.crypto.Hash.sha3(firstSigned)
+        val web3 = mockk<Web3j>()
+        val connection = mockk<EthereumChainConnection> {
+            coEvery { awaitWeb3j() } returns web3
+            every { service } returns mockk()
+        }
+        val pool = mockk<EthereumConnectionPool> { coEvery { await("1") } returns connection }
+        val storage = broadcastStorage()
+        fun restarted() = interactor(
+            sender = PoolEvmTransactionSender(pool),
+            ledger = WalletConnectSignedRequests(),
+            journal = WalletConnectBroadcastJournal(storage, pool)
+        )
+        every { web3.ethSendRawTransaction(firstSigned) } returns mockk {
+            every { send() } throws java.io.IOException("lost reply")
+        }
+        coEvery { ethereumSource.signRawTransaction("1", any(), any()) } returns Result.success(firstSigned) andThen
+            Result.success(secondSigned)
+        // The dApp omitted the nonce. The signed transaction resolved it at approval.
+        val original = ethTransaction(401, address, """"gas":"0x5208","gasPrice":"0x2",""")
+        coEvery { ethereumSource.prepareRawTransaction("1", any(), address, true) } returns Result.success(
+            RawTransaction.createEtherTransaction(BigInteger.valueOf(4), BigInteger.TWO, BigInteger.valueOf(21_000),
+                "0x1111111111111111111111111111111111111111", BigInteger.ONE)
+        )
+        assertTrue(signReviewedTransaction(original, restarted()).signError is EvmBroadcastUnknown)
+        web3.cancellationFixture(address, hash)
+        val next = ethTransaction(402, address, """"nonce":"0x5","gas":"0x6000","gasPrice":"0x3",""")
+        sessionClient.failNextResponses = 1
+        for (request in listOf(next, original, next)) {
+            val restored = restarted()
+            val lookup = runBlocking { restored.prepareEvmTransaction(ethereumChain, request) }
+            assertTrue(lookup.needsTransactionLookup)
+            assertTrue(sign(ethereumChain, request, restored, lookup).signError is ReplacedEvmSubmission)
+        }
+        assertTrue(sessionClient.responses.all { it is WalletConnectResponse.Error })
+        assertEquals(3, sessionClient.responses.size)
+        val fresh = ethTransaction(403, address, """"nonce":"0x5","gas":"0x6000","gasPrice":"0x3",""")
+        val signer = restarted()
+        val review = runBlocking { signer.prepareEvmTransaction(ethereumChain, fresh) }
+        assertTrue(!review.needsTransactionLookup)
+        coVerify(exactly = 1) { ethereumSource.signRawTransaction(any(), any(), any()) }
+        verify(exactly = 1) { web3.ethSendRawTransaction(any()) }
+        val secondHash = org.web3j.crypto.Hash.sha3(secondSigned)
+        every { web3.ethSendRawTransaction(secondSigned) } returns mockk {
+            every { send() } returns org.web3j.protocol.core.methods.response.EthSendTransaction().apply { result = secondHash }
+        }
+        assertEquals(secondHash, sign(ethereumChain, fresh, signer, review).operationHash)
+        verify(exactly = 1) { web3.ethSendRawTransaction(secondSigned) }
+    }
+
+    @Test fun aCachedReplyCannotBeSentToARevokedSession() {
+        val address = approveEvmAccount()
+        coEvery { ethereumSource.signRawTransaction("1", any(), any()) } returns Result.success("0xsigned")
+        val request = ethTransaction(302, address)
+        val signer = interactor()
+        val review = runBlocking { signer.prepareEvmTransaction(ethereumChain, request) }
+        sessionClient.failNextResponses = 1
+        assertTrue(sign(ethereumChain, request, signer, review).requestError != null)
+        sessionClient.activeSession = null
+        assertTrue(sign(ethereumChain, request, signer, review).signError is WalletConnectRequestRejectedException)
+        assertEquals(1, sessionClient.responses.filterIsInstance<WalletConnectResponse.Result>().size)
+        assertEquals(1, transactionSender.sent.size)
+    }
+
+    @Test fun aLostRelayReplyCanBeRecoveredAfterRestartWhenFeeEstimationIsUnavailable() {
+        val address = approveEvmAccount()
+        val signed = "0xdeadbeef"
+        val hash = org.web3j.crypto.Hash.sha3(signed)
+        val web3 = mockk<Web3j>()
+        val connection = mockk<EthereumChainConnection> {
+            coEvery { awaitWeb3j() } returns web3
+            every { service } returns mockk()
+        }
+        val pool = mockk<EthereumConnectionPool> { coEvery { await("1") } returns connection }
+        every { web3.ethSendRawTransaction(signed) } returns mockk {
+            every { send() } returns org.web3j.protocol.core.methods.response.EthSendTransaction().apply { result = hash }
+        }
+        val raw = RawTransaction.createTransaction(BigInteger.ONE, BigInteger.TEN, BigInteger.valueOf(30_000),
+            "0x1111111111111111111111111111111111111111", BigInteger.ONE, "deadbeef")
+        coEvery { ethereumSource.prepareRawTransaction("1", any(), address, false) } returns Result.success(raw)
+        coEvery { ethereumSource.signRawTransaction("1", any(), any()) } returns Result.success(signed)
+        val storage = broadcastStorage()
+        fun restarted() = interactor(
+            sender = PoolEvmTransactionSender(pool),
+            ledger = WalletConnectSignedRequests(),
+            journal = WalletConnectBroadcastJournal(storage, pool)
+        )
+        val request = ethTransaction(301, address, """"data":"0xdeadbeef",""")
+        sessionClient.failNextResponses = 1
+        assertTrue(signReviewedTransaction(request, restarted()).requestError != null)
+        coEvery { ethereumSource.prepareRawTransaction("1", any(), address, any()) } returns
+            Result.failure(java.io.IOException("already spent"))
+        val retry = restarted()
+        var closed = false
+        retry.rejectSessionRequest(request.topic, request.request.id, onSuccess = { closed = true }, onError = { throw it })
+        assertTrue(closed)
+        assertEquals(listOf(hash), results())
+        val restored = runBlocking { retry.prepareEvmTransaction(ethereumChain, request) } as PreparedEvmTransaction
+        assertEquals(hash, restored.replyHash)
+        assertEquals(null, restored.gasLimit)
+        assertEquals(null, restored.remainingFeeMillis)
+        val second = sign(ethereumChain, request, retry, restored)
+        assertEquals(hash, second.operationHash)
+        assertEquals(listOf(hash, hash), results())
+        coVerify(exactly = 1) { ethereumSource.prepareRawTransaction(any(), any(), any(), any()) }
+        coVerify(exactly = 1) { keypairProvider.getKeypairFor(any(), any()) }
+        coVerify(exactly = 1) { ethereumSource.signRawTransaction("1", any(), any()) }
+        verify(exactly = 1) { web3.ethSendRawTransaction(any()) }
+    }
+
+    private fun interactor(
+        signingSource: EthereumRemoteSource = ethereumSource,
+        sender: EvmTransactionSender = transactionSender,
+        runtimeSource: PolkadotRuntimeSource = { null },
+        journal: WalletConnectBroadcastJournal = WalletConnectBroadcastJournal(broadcastStorage(), mockk()),
+        ledger: WalletConnectSignedRequests = signedRequests
+    ) = WalletConnectInteractorImpl(
         chainsRepository = chainsRepository,
-        ethereumSource = ethereumSource,
+        ethereumSource = signingSource,
         accountRepository = accountRepository,
         keypairProvider = keypairProvider,
         runtimeSource = runtimeSource,
-        transactionSender = transactionSender,
+        broadcastJournal = journal,
+        transactionSender = sender,
         featureToggles = featureToggles,
         sessionClient = sessionClient,
-        signedRequests = signedRequests
+        signedRequests = ledger
     )
+
+    private fun signReviewedTransaction(
+        request: WalletConnectRequest,
+        interactor: WalletConnectInteractorImpl = interactor()
+    ): Outcome {
+        val review = runBlocking { interactor.prepareEvmTransaction(ethereumChain, request) }
+        return sign(ethereumChain, request, interactor, review)
+    }
 
     private fun sign(
         chain: Chain,
         request: WalletConnectRequest,
-        interactor: WalletConnectInteractorImpl = interactor()
+        interactor: WalletConnectInteractorImpl = interactor(),
+        review: WalletConnectEvmReview? = null
     ): Outcome = Outcome().also { outcome ->
         runBlocking {
             interactor.handleSignAction(
@@ -525,7 +971,8 @@ class WalletConnectInteractorImplTest {
                     outcome.succeeded = true
                     outcome.operationHash = hash
                 },
-                onRequestError = { outcome.requestError = it }
+                onRequestError = { outcome.requestError = it },
+                evmReview = review
             )
         }
         if (outcome.signError == null && !outcome.succeeded && outcome.requestError == null) fail("no outcome was reported")
@@ -613,7 +1060,7 @@ class WalletConnectInteractorImplTest {
     private fun ethTransaction(
         id: Long,
         from: String,
-        extra: String = ""
+        extra: String = """"nonce":"0x4","gas":"0x5208","gasPrice":"0x2","""
     ) = sessionRequest(
         id = id,
         method = "eth_sendTransaction",
@@ -626,6 +1073,7 @@ class WalletConnectInteractorImplTest {
         val address = Credentials.create(keypair.privateKey.toHexString()).address
         sessionClient.activeSession = session("eip155:1:$address")
         coEvery { keypairProvider.getKeypairFor(ethereumChain, sameBytes(address.fromHex())) } returns keypair
+        coEvery { ethereumSource.prepareRawTransaction("1", any(), address, any()) } answers { Result.success(secondArg()) }
         return address
     }
 
@@ -638,13 +1086,12 @@ class WalletConnectInteractorImplTest {
         var whileConnecting: () -> Unit = {}
 
         override suspend fun send(
-            chainId: String,
-            signedTransaction: String,
+            transaction: SignedRequest.Transaction,
             beforeSend: () -> Unit
         ): String {
             whileConnecting()
             beforeSend()
-            sent += signedTransaction
+            sent += transaction.signedTransaction
             if (failNextSends > 0) {
                 failNextSends -= 1
                 error("node unreachable")

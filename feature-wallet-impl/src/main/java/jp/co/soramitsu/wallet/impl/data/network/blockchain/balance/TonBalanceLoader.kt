@@ -213,7 +213,7 @@ class TonBalanceLoader(
             chainIcon = chain.icon,
             isTestNet = chain.isTestNet,
             // A trusted price id is the canonical master address, never the ticker.
-            priceId = jetton.address.takeIf { verified },
+            priceId = jetton.address.takeIf { verified && !chain.isTestNet },
             precision = jetton.decimals,
             staking = Asset.StakingType.UNSUPPORTED,
             purchaseProviders = null,

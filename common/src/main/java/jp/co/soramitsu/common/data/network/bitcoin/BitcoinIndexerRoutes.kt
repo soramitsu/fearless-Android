@@ -12,7 +12,7 @@ object BitcoinIndexerRoutes {
         network: Network = Network.Mainnet,
         baseUrl: String = baseUrl(network)
     ): String {
-        return "${normalizeBaseUrl(baseUrl)}/address/${normalizeAddress(address, network)}"
+        return "${normalizeBaseUrl(baseUrl)}/address/${normalizeSourceAddress(address, network)}"
     }
 
     fun utxosUrl(
@@ -30,7 +30,7 @@ object BitcoinIndexerRoutes {
         lastSeenTxid: String? = null,
         mempool: Boolean = false
     ): String {
-        val normalizedAddress = normalizeAddress(address, network)
+        val normalizedAddress = normalizeSourceAddress(address, network)
         val base = "${normalizeBaseUrl(baseUrl)}/address/$normalizedAddress/txs"
 
         return when {
@@ -81,6 +81,18 @@ object BitcoinIndexerRoutes {
         return trimmed.trimEnd('/')
     }
 
+    /** Source routes preserve case-sensitive Base58. Recovery consent is checked before discovery or spend. */
+    fun normalizeSourceAddress(address: String, network: Network): String {
+        return try {
+            val decoded = BitcoinPaymentAddress.decode(address, network)
+            require(decoded.type == BitcoinPaymentAddress.Type.P2WPKH || decoded.type == BitcoinPaymentAddress.Type.P2SH)
+            decoded.address
+        } catch (_: IllegalArgumentException) {
+            throw BitcoinIndexerRouteException(ErrorCode.INVALID_ADDRESS)
+        }
+    }
+
+    /** Wallet identity, new receive addresses and change remain native SegWit. */
     fun normalizeAddress(address: String, network: Network): String {
         return try {
             BitcoinP2wpkhAddress.normalize(address, network)

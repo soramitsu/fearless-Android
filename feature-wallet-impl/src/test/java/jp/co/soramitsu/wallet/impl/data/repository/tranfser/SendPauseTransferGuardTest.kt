@@ -59,6 +59,20 @@ class SendPauseTransferGuardTest {
     }
 
     @Test
+    fun `both native SORA ledgers refuse sending before signing or quoting`() {
+        for (profile in listOf(UniversalWalletRegistry.taira, UniversalWalletRegistry.nexus)) {
+            val chain = BitcoinTransferServiceProviderTest.irohaChain(profile)
+            assertTrue(policy.isPaused(chain))
+            val service = provider().provide(chain)
+            assertTrue(service is PausedTransferService)
+            val transfer = Transfer("sender", "recipient", BigDecimal.ONE, chain.assets.single())
+            assertThrows(SendPausedException::class.java) { runBlocking { service.getTransferFee(transfer) } }
+            assertThrows(SendPausedException::class.java) { runBlocking { service.transfer(transfer) } }
+        }
+        verifyNoInteractions(accountRepository)
+    }
+
+    @Test
     fun `bitcoin veto pauses only bitcoin`() {
         bitcoinSendEnabled = false
 

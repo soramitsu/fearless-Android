@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="swap_status_unknown">Обмен мог быть отправлен. Проверьте статус перед новым обменом.</string>
+    <string name="swap_status_submitted">Узел принял обмен. Ждём его включения в финализированный блок.</string>
+    <string name="swap_status_included">Транзакция включена в финализированный блок. Проверьте баланс или историю, чтобы узнать, прошёл ли обмен.</string>
+    <string name="swap_status_succeeded">Сеть SORA подтвердила успешный обмен.</string>
+    <string name="swap_status_failed">Обмен в сети SORA не удался. Комиссия сети могла быть списана.</string>
+    <string name="swap_status_expired">Срок действия обмена истёк без включения в финализированный блок. Можно подготовить новый обмен.</string>
+    <string name="swap_status_unavailable">Не удалось проверить обмен. Проверьте выбранный аккаунт SORA и соединение, затем повторите попытку.</string>
+    <string name="swap_status_pending">Итог пока неизвестен. Повторите проверку, чтобы продолжить поиск.</string>
+</resources>

@@ -40,6 +40,7 @@ class WalletConnectSessionOperationsTest {
         accountRepository = accountRepository,
         keypairProvider = mockk(),
         runtimeSource = { null },
+        broadcastJournal = WalletConnectBroadcastJournal(broadcastStorage(), mockk()),
         transactionSender = mockk(),
         featureToggles = featureToggleStore(),
         sessionClient = sessionClient,

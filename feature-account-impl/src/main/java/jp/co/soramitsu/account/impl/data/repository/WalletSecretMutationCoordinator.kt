@@ -1805,7 +1805,7 @@ class WalletSecretMutationCoordinator private constructor(
 
         private val KEYPAIR_BINDING_MESSAGE =
             "fearless-wallet-secret-binding-v1".encodeToByteArray()
-        private val TON_CHAIN_ALIASES = setOf("ton-mainnet", "ton:mainnet", "-239", "-3")
+        private val TON_CHAIN_ALIASES = setOf("ton-mainnet", "ton:mainnet", "ton-testnet", "ton:testnet", "-239", "-3")
         private val VALID_MNEMONIC_WORD_COUNTS = setOf(12, 15, 18, 21, 24)
         private val CANONICAL_SCALE_HEX = Regex("^0x(?:[0-9a-f]{2})+$")
         private val LOWERCASE_HEX = Regex("^[0-9a-f]+$")

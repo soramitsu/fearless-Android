@@ -166,6 +166,13 @@ class DappScreenViewModelTest {
     }
 
     @Test
+    fun missingTestnetSessionNeverFallsBackToSelectedWalletMainnetSession() = runBlocking {
+        interactor.selectedWalletConnection = SELECTED_CONNECTION
+        viewModel.sessionConnection = TonConnectionIdentity(PICKED_CONNECTION.copy(source = ConnectionSource.WEB_TESTNET))
+        assertNull(viewModel.activeConnection(PAGE))
+    }
+
+    @Test
     fun shouldFallBackToTheSelectedWalletConnection_whenTheSessionConnectionIsGone() = runBlocking {
         interactor.selectedWalletConnection = SELECTED_CONNECTION
         viewModel.sessionConnection = TonConnectionIdentity(PICKED_CONNECTION)
@@ -199,13 +206,13 @@ class DappScreenViewModelTest {
             return storedConnections.firstOrNull { TonConnectionIdentity(it) == identity }
         }
 
-        override suspend fun prepareSignRequest(params: List<String>, metaId: Long): TonConnectSignRequest {
+        override suspend fun prepareSignRequest(params: List<String>, metaId: Long, testnet: Boolean): TonConnectSignRequest {
             preparedFor += metaId
             validationError?.let { throw it }
             return SIGN_REQUEST
         }
 
-        override suspend fun getChain(): Chain = TON_CHAIN
+        override suspend fun getChain(testnet: Boolean): Chain = TON_CHAIN
 
         override suspend fun sendBlockchainMessage(chain: Chain, boc: String) {
             broadcast += boc
@@ -224,7 +231,8 @@ class DappScreenViewModelTest {
         override suspend fun requestProof(
             selectedWalletId: Long,
             app: AppEntity,
-            proofPayload: String
+            proofPayload: String,
+            testnet: Boolean
         ): TONProof.Result = unused()
         override fun eventsFlow(): Flow<BridgeEvent> = emptyFlow()
         override suspend fun disconnect(identity: TonConnectionIdentity) = unused()

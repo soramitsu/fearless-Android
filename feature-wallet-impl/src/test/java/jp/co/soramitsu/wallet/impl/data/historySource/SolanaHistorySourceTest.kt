@@ -1,6 +1,11 @@
 package jp.co.soramitsu.wallet.impl.data.historySource
 
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import java.math.BigInteger
+import jp.co.soramitsu.common.data.network.solana.RetrofitSolanaRpcClient
+import jp.co.soramitsu.common.data.network.solana.SolanaRpcApi
+import jp.co.soramitsu.core.models.ChainNode
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinIndexerClient
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinTransactionHistorySync
 import jp.co.soramitsu.common.data.network.iroha.IrohaToriiClient
@@ -36,6 +41,40 @@ import org.junit.Test
 import org.mockito.Mockito.mock
 
 class SolanaHistorySourceTest {
+
+    @Test
+    fun rpcMapsFinalizedTransferAmountFeeAndPeerWithoutCallingIndexer() = runBlocking {
+        val signature = "1".repeat(63) + "2"
+        val methods = mutableListOf<String>()
+        val api = object : SolanaRpcApi {
+            override suspend fun postJsonRpc(url: String, body: JsonObject): JsonObject {
+                val method = body["method"].asString
+                methods += method
+                val result = when (method) {
+                    "getGenesisHash" -> "\"${UniversalWalletRegistry.solanaMainnet.genesisHash}\""
+                    "getSignaturesForAddress" -> """[{"signature":"$signature","slot":15}]"""
+                    "getTransaction" -> """{"slot":15,"blockTime":1710000000,"meta":{"err":null,"fee":5000},
+                        "transaction":{"signatures":["$signature"],"message":{"accountKeys":[{"pubkey":"$WALLET"},{"pubkey":"$OTHER_WALLET"}],
+                        "instructions":[{"programId":"11111111111111111111111111111111","parsed":{"type":"transfer",
+                        "info":{"source":"$WALLET","destination":"$OTHER_WALLET","lamports":1000000}}}]}}}"""
+                    else -> error("unexpected RPC")
+                }
+                return JsonParser.parseString("""{"id":${body["id"]},"jsonrpc":"2.0","result":$result}""").asJsonObject
+            }
+        }
+        val source = SolanaHistorySource(SolanaTransactionHistorySync(RetrofitSolanaRpcClient(api)), INDEXER_URL)
+        val network = UniversalWalletRegistry.solanaMainnet
+        val chain = solanaChain().copy(nodes = listOf(ChainNode(network.rpcUrl, "Selected fixture", true, true)))
+        val page = source.getOperations(100, null, setOf(TransactionFilter.TRANSFER), byteArrayOf(), chain, solanaAsset(), WALLET)
+        assertEquals(listOf("getGenesisHash", "getSignaturesForAddress", "getGenesisHash", "getTransaction"), methods)
+        val transfer = page.items.single().type as Operation.Type.Transfer
+        assertEquals(signature, transfer.hash)
+        assertEquals(WALLET, transfer.sender)
+        assertEquals(OTHER_WALLET, transfer.receiver)
+        assertEquals(BigInteger("1000000"), transfer.amount)
+        assertEquals(BigInteger("5000"), transfer.fee)
+        assertEquals(Operation.Status.COMPLETED, transfer.status)
+    }
 
     @Test
     fun `maps solana history entries to native transfer operations and preserves cursor`() = runBlocking {

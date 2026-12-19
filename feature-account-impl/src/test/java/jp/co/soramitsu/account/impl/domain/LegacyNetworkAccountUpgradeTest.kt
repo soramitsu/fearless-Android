@@ -64,7 +64,7 @@ class LegacyNetworkAccountUpgradeTest {
         val firstWallet = fixture.wallets.getValue(1)
         fixture.wallets.clear()
         fixture.walletFlow.value = emptyList()
-        val catalog = MutableStateFlow(setOf(BTC, BTC_TEST, SOL, TAIRA))
+        val catalog = MutableStateFlow(setOf(BTC, BTC_TEST, SOL, TAIRA, MINAMOTO))
         val observer = fixture.upgrade.observeWallets(backgroundScope, catalog)
         runCurrent()
         assertTrue(fixture.inserts.isEmpty())
@@ -72,16 +72,16 @@ class LegacyNetworkAccountUpgradeTest {
         fixture.wallets[1] = firstWallet
         fixture.walletFlow.value = listOf(firstWallet)
         runCurrent()
-        assertEquals(setOf(BTC, BTC_TEST, SOL, TAIRA), fixture.inserts.map { it.chainId }.toSet())
+        assertEquals(setOf(BTC, BTC_TEST, SOL, TAIRA, MINAMOTO), fixture.inserts.map { it.chainId }.toSet())
 
         fixture.walletFlow.value = fixture.wallets.values.toList()
         runCurrent()
-        assertEquals(4, fixture.inserts.size)
+        assertEquals(5, fixture.inserts.size)
 
         fixture.wallets[2] = firstWallet.copy(id = 2)
         fixture.walletFlow.value = fixture.wallets.values.toList()
         runCurrent()
-        assertEquals(8, fixture.inserts.size)
+        assertEquals(10, fixture.inserts.size)
         observer.cancel()
     }
 
@@ -90,14 +90,14 @@ class LegacyNetworkAccountUpgradeTest {
     fun `a locked wallet reads no secret and upgrades right after the PIN`() = runTest {
         jp.co.soramitsu.common.data.storage.pin.WalletSessionLock.lock()
         val fixture = Fixture()
-        val observer = fixture.upgrade.observeWallets(backgroundScope, MutableStateFlow(setOf(BTC, BTC_TEST, SOL, TAIRA)))
+        val observer = fixture.upgrade.observeWallets(backgroundScope, MutableStateFlow(setOf(BTC, BTC_TEST, SOL, TAIRA, MINAMOTO)))
         runCurrent()
         assertTrue(fixture.inserts.isEmpty())
         assertTrue(fixture.fallbackReads.isEmpty())
 
         jp.co.soramitsu.common.data.storage.pin.WalletSessionLock.unlock()
         runCurrent()
-        assertEquals(4, fixture.inserts.size)
+        assertEquals(5, fixture.inserts.size)
         observer.cancel()
     }
 
@@ -112,9 +112,9 @@ class LegacyNetworkAccountUpgradeTest {
         assertTrue(fixture.inserts.isEmpty())
 
         fixture.catalogUnavailable = false
-        catalog.value = setOf(BTC, SOL, TAIRA)
+        catalog.value = setOf(BTC, SOL, TAIRA, MINAMOTO)
         runCurrent()
-        assertEquals(4, fixture.inserts.size)
+        assertEquals(5, fixture.inserts.size)
         observer.cancel()
     }
 
@@ -124,7 +124,7 @@ class LegacyNetworkAccountUpgradeTest {
         val legacy = fixture.wallets.getValue(1)
         fixture.upgrade.upgrade()
         val upgraded = fixture.wallets.getValue(1)
-        assertEquals(setOf("legacy-chain", BTC, BTC_TEST, SOL, TAIRA), upgraded.chainAccounts.keys)
+        assertEquals(setOf("legacy-chain", BTC, BTC_TEST, SOL, TAIRA, MINAMOTO), upgraded.chainAccounts.keys)
         assertSame(legacy.substratePublicKey, upgraded.substratePublicKey)
         assertSame(legacy.ethereumPublicKey, upgraded.ethereumPublicKey)
         assertSame(legacy.tonPublicKey, upgraded.tonPublicKey)
@@ -137,9 +137,9 @@ class LegacyNetworkAccountUpgradeTest {
         assertArrayEquals(IrohaKeyDerivation.deriveAccount(MNEMONIC).publicKey, upgraded.chainAccounts.getValue(TAIRA).publicKey)
         // Only the Ethereum path is consulted for a password, since the Substrate path has none.
         assertEquals(listOf("getEthereumSecrets"), fixture.fallbackReads)
-        assertEquals(4, fixture.inserts.size)
+        assertEquals(5, fixture.inserts.size)
         fixture.upgrade.upgrade()
-        assertEquals(4, fixture.inserts.size)
+        assertEquals(5, fixture.inserts.size)
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -191,6 +191,7 @@ class LegacyNetworkAccountUpgradeTest {
         assertArrayEquals(UniversalWalletSlot.BITCOIN_TESTNET.publicKey(MNEMONIC, ""), accounts.getValue(BTC_TEST).publicKey)
         assertArrayEquals(UniversalWalletSlot.SOLANA.publicKey(MNEMONIC, PASSWORD), accounts.getValue(SOL).publicKey)
         assertArrayEquals(UniversalWalletSlot.TAIRA.publicKey(MNEMONIC, PASSWORD), accounts.getValue(TAIRA).publicKey)
+        assertArrayEquals(UniversalWalletSlot.MINAMOTO.publicKey(MNEMONIC, ""), accounts.getValue(MINAMOTO).publicKey)
         // The probe saw the accounts the words alone open, never the password ones.
         for (slot in UniversalWalletSlot.chainRowSlots) {
             assertArrayEquals(slot.publicKey(MNEMONIC, ""), fixture.probed.getValue(slot))
@@ -198,7 +199,7 @@ class LegacyNetworkAccountUpgradeTest {
         // Each slot is decided once: later runs never replace an existing account.
         fixture.funds = UniversalWalletSlot.entries.associateWith { UniversalWalletFundsProbe.Funds.EMPTY }
         fixture.upgrade.upgrade()
-        assertEquals(4, fixture.inserts.size)
+        assertEquals(5, fixture.inserts.size)
         assertArrayEquals(UniversalWalletSlot.BITCOIN_MAINNET.publicKey(MNEMONIC, ""), fixture.wallets.getValue(1).chainAccounts.getValue(BTC).publicKey)
     }
 
@@ -211,6 +212,10 @@ class LegacyNetworkAccountUpgradeTest {
 
         val accounts = fixture.wallets.getValue(1).chainAccounts
         val expected = passphraseVector().getAsJsonObject("expected")
+        assertEquals(
+            expected.getAsJsonObject("iroha").getAsJsonObject("nexus")["i105"].asString,
+            UniversalWalletSlot.MINAMOTO.address(accounts.getValue(MINAMOTO).publicKey)
+        )
         assertEquals(
             expected.getAsJsonObject("bitcoin").getAsJsonObject("mainnet")["firstReceiveAddress"].asString,
             UniversalWalletSlot.BITCOIN_MAINNET.address(accounts.getValue(BTC).publicKey)
@@ -239,7 +244,7 @@ class LegacyNetworkAccountUpgradeTest {
         val accounts = fixture.wallets.getValue(1).chainAccounts
         for ((slot, chainId) in listOf(
             UniversalWalletSlot.BITCOIN_MAINNET to BTC, UniversalWalletSlot.BITCOIN_TESTNET to BTC_TEST,
-            UniversalWalletSlot.SOLANA to SOL, UniversalWalletSlot.TAIRA to TAIRA
+            UniversalWalletSlot.SOLANA to SOL, UniversalWalletSlot.TAIRA to TAIRA, UniversalWalletSlot.MINAMOTO to MINAMOTO
         )) {
             assertArrayEquals(slot.publicKey(MNEMONIC, PASSWORD), accounts.getValue(chainId).publicKey)
         }
@@ -275,7 +280,7 @@ class LegacyNetworkAccountUpgradeTest {
         fixture.wallets.remove(1)
         assertEquals(2L, creation.create(payload(fresh = false)))
         fixture.wallets[2] = template.copy(id = 2)
-        fixture.catalogIds = setOf(BTC, BTC_TEST, SOL, TAIRA)
+        fixture.catalogIds = setOf(BTC, BTC_TEST, SOL, TAIRA, MINAMOTO)
         fixture.upgrade.upgrade()
 
         assertEquals(UniversalWalletSlot.chainRowSlots.toSet(), fixture.probed.keys)
@@ -320,7 +325,7 @@ class LegacyNetworkAccountUpgradeTest {
         val older = fixture.wallets.getValue(1).let { wallet ->
             wallet.copy(tonPublicKey = legacyTon, chainAccounts = wallet.chainAccounts + listOf(
                 BTC to UniversalWalletSlot.BITCOIN_MAINNET, BTC_TEST to UniversalWalletSlot.BITCOIN_TESTNET,
-                SOL to UniversalWalletSlot.SOLANA, TAIRA to UniversalWalletSlot.TAIRA
+                SOL to UniversalWalletSlot.SOLANA, TAIRA to UniversalWalletSlot.TAIRA, MINAMOTO to UniversalWalletSlot.MINAMOTO
             ).associate { (chainId, slot) ->
                 val key = slot.publicKey(MNEMONIC, "")
                 chainId to MetaAccount.ChainAccount(1, null, key, key.clone(), CryptoType.ED25519, "Legacy wallet")
@@ -366,7 +371,7 @@ class LegacyNetworkAccountUpgradeTest {
         fixture.probeFails = true
         fixture.wallets[1] = fixture.wallets.getValue(1).copy(tonPublicKey = null)
         fixture.upgrade.upgrade()
-        assertEquals(4, fixture.inserts.size)
+        assertEquals(5, fixture.inserts.size)
         assertTrue(fixture.probed.isEmpty())
         assertArrayEquals(SolanaKeyDerivation.deriveAccount(MNEMONIC).publicKey, fixture.wallets.getValue(1).chainAccounts.getValue(SOL).publicKey)
     }
@@ -420,11 +425,11 @@ class LegacyNetworkAccountUpgradeTest {
         val fixture = Fixture()
         fixture.failedChain = BTC
         fixture.upgrade.upgrade()
-        assertEquals(setOf("legacy-chain", BTC_TEST, SOL, TAIRA), fixture.wallets.getValue(1).chainAccounts.keys)
+        assertEquals(setOf("legacy-chain", BTC_TEST, SOL, TAIRA, MINAMOTO), fixture.wallets.getValue(1).chainAccounts.keys)
         fixture.failedChain = null
         fixture.upgrade.upgrade()
-        assertEquals(setOf("legacy-chain", BTC, BTC_TEST, SOL, TAIRA), fixture.wallets.getValue(1).chainAccounts.keys)
-        assertEquals(4, fixture.inserts.size)
+        assertEquals(setOf("legacy-chain", BTC, BTC_TEST, SOL, TAIRA, MINAMOTO), fixture.wallets.getValue(1).chainAccounts.keys)
+        assertEquals(5, fixture.inserts.size)
     }
 
     @Test
@@ -444,7 +449,7 @@ class LegacyNetworkAccountUpgradeTest {
                 fixture.upgrade.upgrade()
                 assertSame(independent, fixture.wallets.getValue(1).chainAccounts[alias])
                 assertTrue(fixture.inserts.none { it.chainId == network.id })
-                assertEquals(3, fixture.inserts.size)
+                assertEquals(4, fixture.inserts.size)
             }
         }
     }
@@ -467,7 +472,7 @@ class LegacyNetworkAccountUpgradeTest {
         fixture.unreadableWallet = 1
         fixture.upgrade.upgrade()
         assertEquals(setOf("legacy-chain"), fixture.wallets.getValue(1).chainAccounts.keys)
-        assertEquals(setOf(BTC, BTC_TEST, SOL, TAIRA), fixture.wallets.getValue(2).chainAccounts.keys)
+        assertEquals(setOf(BTC, BTC_TEST, SOL, TAIRA, MINAMOTO), fixture.wallets.getValue(2).chainAccounts.keys)
     }
 
     @Test
@@ -479,7 +484,7 @@ class LegacyNetworkAccountUpgradeTest {
         assertSame(original, fixture.wallets[1])
         fixture.catalogUnavailable = false
         fixture.upgrade.upgrade()
-        assertEquals(4, fixture.inserts.size)
+        assertEquals(5, fixture.inserts.size)
     }
 
     @Test
@@ -600,6 +605,7 @@ class LegacyNetworkAccountUpgradeTest {
         private val BTC_TEST = UniversalWalletRegistry.bitcoinTestnet.id
         private val SOL = UniversalWalletRegistry.solanaMainnet.id
         private val TAIRA = UniversalWalletRegistry.taira.id
+        private val MINAMOTO = UniversalWalletRegistry.nexus.id
 
         /** The shared import12-trezor vector: the same words and password as [MNEMONIC] and [PASSWORD]. */
         private fun passphraseVector(): JsonObject {

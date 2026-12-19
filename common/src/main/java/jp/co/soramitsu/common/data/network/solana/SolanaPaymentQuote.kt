@@ -16,5 +16,6 @@ data class SolanaPaymentQuote(
     val accountRentLamports: Long,
     val priority: SolanaPriorityFee,
     val blockhash: SolanaLatestBlockhash,
-    val message: SolanaPaymentMessage
+    val message: SolanaPaymentMessage,
+    val tokenProgram: SolanaTokenProgram? = null
 )

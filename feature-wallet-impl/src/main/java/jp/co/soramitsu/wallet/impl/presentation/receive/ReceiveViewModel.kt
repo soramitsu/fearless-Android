@@ -13,6 +13,10 @@ import javax.inject.Inject
 import jp.co.soramitsu.common.base.BaseViewModel
 import jp.co.soramitsu.common.compose.component.AmountInputViewState
 import jp.co.soramitsu.common.compose.component.MultiToggleButtonState
+import jp.co.soramitsu.common.data.network.bitcoin.BitcoinIndexerRoutes
+import jp.co.soramitsu.common.data.network.bitcoin.BitcoinPaymentRequest
+import jp.co.soramitsu.common.data.network.bitcoin.BitcoinUtxoSelector
+import jp.co.soramitsu.common.model.UniversalWalletRegistry
 import jp.co.soramitsu.common.feedback.FeedbackCue
 import jp.co.soramitsu.common.feedback.TransferFeedback
 import jp.co.soramitsu.common.presentation.LoadingState
@@ -49,6 +53,8 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.onStart
@@ -78,7 +84,6 @@ class ReceiveViewModel @Inject constructor(
 
     private val assetPayload = savedStateHandle.get<AssetPayload>(ReceiveFragment.KEY_ASSET_PAYLOAD)!!
 
-    private val accountFlow = interactor.selectedAccountFlow(assetPayload.chainId)
     private val assetFlow = chainAssetsManager.assetFlow.onStart {
         emit(interactor.getCurrentAsset(assetPayload.chainId, assetPayload.chainAssetId))
     }.mapNotNull { it }.shareIn(viewModelScope, SharingStarted.Eagerly, replay = 1)
@@ -125,27 +130,62 @@ class ReceiveViewModel @Inject constructor(
         )
     }
 
-    private val receiveInputs = combine(
-        accountFlow,
-        assetFlow,
-        receiveTypeSelectorState,
-        enteredAmountFlow
-    ) { account, asset, receiveType, amount ->
-        asset to ReceiveScreenViewState(
-            account = account,
-            qrCode = null,
-            assetSymbol = asset.token.configuration.symbol.orEmpty().uppercase(),
-            multiToggleButtonState = receiveType,
-            amountInputViewState = amountInputState(asset, amount),
-            requestAllowed = asset.token.configuration.chainId in listOf(soraMainChainId, soraTestChainId),
-            networkName = chainRegistry.getChain(asset.token.configuration.chainId).name
-        )
+    private fun bitcoinNetwork(chainId: String): BitcoinIndexerRoutes.Network? = when (chainId) {
+        UniversalWalletRegistry.bitcoinMainnet.id, UniversalWalletRegistry.bitcoinMainnet.chainId -> BitcoinIndexerRoutes.Network.Mainnet
+        UniversalWalletRegistry.bitcoinTestnet.id, UniversalWalletRegistry.bitcoinTestnet.chainId -> BitcoinIndexerRoutes.Network.Testnet
+        else -> null
     }
 
-    val state = receiveInputs.transformLatest<Pair<Asset, ReceiveScreenViewState>, LoadingState<ReceiveScreenViewState>> { (asset, snapshot) ->
+    // Resolve the address and QR against the selected asset, even after a network change.
+    private val selectedChainIds = assetFlow.map { it.token.configuration.chainId }.distinctUntilChanged()
+    private val receiveInputs = selectedChainIds.transformLatest<String, Pair<Asset, ReceiveScreenViewState>?> { chainId ->
+        // A new network can take time to resolve. Retire the prior QR, clipboard and share action immediately.
+        emit(null)
+        // A request amount has units on one network only.
+        enteredAmountFlow.value = initialAmount
+        receiveTypeSelectorState.value = receiveTypeSelectorState.value.copy(currentSelection = ReceiveToggleType.Receive)
+        emitAll(combine(
+            assetFlow.filter { it.token.configuration.chainId == chainId },
+            interactor.selectedAccountFlow(chainId),
+            receiveTypeSelectorState,
+            enteredAmountFlow
+        ) { asset, account, receiveType, amount ->
+            asset to ReceiveScreenViewState(
+                account = account,
+                qrCode = null,
+                assetSymbol = asset.token.configuration.symbol.orEmpty().uppercase(),
+                multiToggleButtonState = receiveType,
+                amountInputViewState = amountInputState(asset, amount),
+                requestAllowed = chainId in listOf(soraMainChainId, soraTestChainId) ||
+                    (bitcoinNetwork(chainId) != null && asset.token.configuration.precision == 8 && asset.token.configuration.isNative == true),
+                networkName = chainRegistry.getChain(chainId).name
+            )
+        })
+    }
+
+    val state = receiveInputs.transformLatest<Pair<Asset, ReceiveScreenViewState>?, LoadingState<ReceiveScreenViewState>> { input ->
+        if (input == null) {
+            emit(LoadingState.Loading())
+            return@transformLatest
+        }
+        val (asset, snapshot) = input
         // Keep the form mounted, but never show an earlier QR beside new asset/account text.
         emit(LoadingState.Loaded(snapshot))
-        val qrString = if (snapshot.requestAllowed) {
+        val bitcoin = bitcoinNetwork(asset.token.configuration.chainId)
+        val qrString = if (bitcoin != null && snapshot.requestAllowed) {
+            val address = runCatching { BitcoinIndexerRoutes.normalizeAddress(snapshot.account.address, bitcoin) }.getOrNull()
+                ?: return@transformLatest
+            if (snapshot.multiToggleButtonState.currentSelection == ReceiveToggleType.Receive) {
+                address
+            } else {
+                val amount = snapshot.amountInputViewState.tokenAmount.stripTrailingZeros()
+                if (amount.scale() > 8 || amount.movePointRight(8) < BigDecimal.valueOf(BitcoinUtxoSelector.BITCOIN_P2WPKH_DUST_SATS) ||
+                    amount > BigDecimal.valueOf(BitcoinUtxoSelector.MAX_SATOSHI, 8)) return@transformLatest
+                val request = "bitcoin:$address?amount=${amount.toPlainString()}"
+                if (BitcoinPaymentRequest.parse(request)?.network != bitcoin) return@transformLatest
+                request
+            }
+        } else if (snapshot.requestAllowed) {
             val amount = if (snapshot.multiToggleButtonState.currentSelection == ReceiveToggleType.Receive) {
                 null
             } else if (asset.token.configuration.currencyId == bokoloCashTokenId) {
@@ -174,9 +214,7 @@ class ReceiveViewModel @Inject constructor(
     // a while after (ChainRegistry.watchForDeposits).
     private fun watchForDepositsOnShownNetwork() {
         viewModelScope.launch {
-            assetFlow.map { it.token.configuration.chainId }
-                .distinctUntilChanged()
-                .collectLatest { chainId -> chainRegistry.watchForDeposits(chainId) }
+            selectedChainIds.collectLatest { chainId -> chainRegistry.watchForDeposits(chainId) }
         }
     }
 
@@ -211,7 +249,7 @@ class ReceiveViewModel @Inject constructor(
     }
 
     override fun onAmountInput(amount: BigDecimal?) {
-        enteredAmountFlow.value = amount
+        enteredAmountFlow.value = amount ?: BigDecimal.ZERO
     }
 
     private fun copyAddress() {

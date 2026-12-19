@@ -76,12 +76,17 @@ enum class UniversalWalletSlot(val networkName: String, val chainIds: Set<String
     BITCOIN_MAINNET(UniversalWalletRegistry.bitcoinMainnet.name, UniversalWalletRegistry.bitcoinMainnet.aliases()),
     BITCOIN_TESTNET(UniversalWalletRegistry.bitcoinTestnet.name, UniversalWalletRegistry.bitcoinTestnet.aliases()),
     SOLANA(UniversalWalletRegistry.solanaMainnet.name, UniversalWalletRegistry.solanaMainnet.aliases()),
-    TAIRA("Taira", setOf(UniversalWalletRegistry.taira.id, UniversalWalletRegistry.taira.chainId)),
+    TAIRA(UniversalWalletRegistry.tairaRegistryEntry.displayName, UniversalWalletRegistry.taira.chainIds),
+    MINAMOTO(UniversalWalletRegistry.nexusRegistryEntry.displayName, UniversalWalletRegistry.nexus.chainIds),
 
     /** Stored as the wallet's TON root, not as a chain row. */
     TON(
         UniversalWalletRegistry.tonMainnetRegistryEntry.displayName,
-        setOf(UniversalWalletRegistry.tonMainnetRegistryEntry.id, UniversalWalletRegistry.tonMainnetRegistryEntry.chainId, "-239", "-3")
+        setOf(
+            UniversalWalletRegistry.tonMainnetRegistryEntry.id, UniversalWalletRegistry.tonMainnetRegistryEntry.chainId,
+            UniversalWalletRegistry.tonTestnetRegistryEntry.id, UniversalWalletRegistry.tonTestnetRegistryEntry.chainId,
+            "-239", "-3"
+        )
     );
 
     /** The public key the wallet stores for this slot when it derives with [passphrase]. */
@@ -96,7 +101,7 @@ enum class UniversalWalletSlot(val networkName: String, val chainIds: Set<String
             it.chainCode.fill(0)
             it.publicKey
         }
-        TAIRA -> IrohaKeyDerivation.deriveAccount(mnemonic, passphrase).let {
+        TAIRA, MINAMOTO -> IrohaKeyDerivation.deriveAccount(mnemonic, passphrase).let {
             it.privateKey.fill(0)
             it.chainCode.fill(0)
             it.publicKey
@@ -113,6 +118,7 @@ enum class UniversalWalletSlot(val networkName: String, val chainIds: Set<String
         BITCOIN_MAINNET, BITCOIN_TESTNET -> BitcoinKeyDerivation.addressFromPublicKey(publicKey, bitcoinNetwork())
         SOLANA -> SolanaKeyDerivation.addressFromPublicKey(publicKey)
         TAIRA -> IrohaAddressCodec.encode(publicKey.toHex(), UniversalWalletRegistry.taira.chainDiscriminant)
+        MINAMOTO -> IrohaAddressCodec.encode(publicKey.toHex(), UniversalWalletRegistry.nexus.chainDiscriminant)
         TON -> TonKeyDerivation.addressFromPublicKey(publicKey)
     }
 
@@ -122,7 +128,7 @@ enum class UniversalWalletSlot(val networkName: String, val chainIds: Set<String
     fun matches(chainId: String): Boolean = chainId.lowercase() in chainIds
 
     companion object {
-        val chainRowSlots = listOf(BITCOIN_MAINNET, BITCOIN_TESTNET, SOLANA, TAIRA)
+        val chainRowSlots = listOf(BITCOIN_MAINNET, BITCOIN_TESTNET, SOLANA, TAIRA, MINAMOTO)
     }
 }
 
@@ -156,6 +162,16 @@ fun interface UniversalWalletFundsProbe {
     /** Like [probe], with the balance when the network reported one. */
     suspend fun read(slot: UniversalWalletSlot, mnemonic: String, passphrase: String, publicKey: ByteArray): Reading =
         Reading(probe(slot, mnemonic, passphrase, publicKey))
+
+    /** Settings such as Bitcoin recovery belong to one wallet, chain and primary address. */
+    suspend fun readScoped(
+        metaId: Long,
+        chainId: String?,
+        slot: UniversalWalletSlot,
+        mnemonic: String,
+        passphrase: String,
+        publicKey: ByteArray
+    ): Reading = read(slot, mnemonic, passphrase, publicKey)
 }
 
 /** The one notice about slots of a password wallet that still hold their no-password account. */

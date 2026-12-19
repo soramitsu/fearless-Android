@@ -170,6 +170,7 @@ class WalletConnectPayloadAlignmentTest {
         accountRepository = mockk(),
         keypairProvider = keypairProvider,
         runtimeSource = { runtime },
+        broadcastJournal = WalletConnectBroadcastJournal(broadcastStorage(), mockk()),
         transactionSender = mockk(),
         featureToggles = featureToggleStore(),
         sessionClient = sessionClient,

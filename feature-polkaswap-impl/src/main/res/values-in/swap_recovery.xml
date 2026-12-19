@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="swap_status_unknown">Penukaran mungkin sudah dikirim. Periksa status sebelum memulai penukaran lain.</string>
+    <string name="swap_status_submitted">Node menerima penukaran. Menunggu konfirmasi dalam blok final.</string>
+    <string name="swap_status_included">Transaksi ada dalam blok final. Periksa saldo atau riwayat untuk mengetahui apakah penukaran berhasil.</string>
+    <string name="swap_status_succeeded">SORA mengonfirmasi bahwa penukaran berhasil.</string>
+    <string name="swap_status_failed">Penukaran di SORA gagal. Biaya jaringan mungkin tetap dikenakan.</string>
+    <string name="swap_status_expired">Penukaran kedaluwarsa tanpa masuk ke blok final. Anda dapat meninjau penukaran baru.</string>
+    <string name="swap_status_unavailable">Penukaran tidak dapat diperiksa. Periksa akun SORA yang dipilih dan koneksi, lalu coba lagi.</string>
+    <string name="swap_status_pending">Belum ada hasil akhir. Periksa lagi untuk melanjutkan pencarian.</string>
+</resources>

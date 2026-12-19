@@ -12,6 +12,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.web3j.crypto.TransactionEncoder
+import org.web3j.crypto.transaction.type.Transaction1559
 import java.math.BigInteger
 
 class EvmSigningSummaryTest {
@@ -85,6 +86,82 @@ class EvmSigningSummaryTest {
     }
 
     @Test
+    fun `standard gas and input fields describe the same call in review and raw transaction`() = runBlocking {
+        val json = """{"to":"$RECIPIENT","gas":"0x30d40","input":"0xdeadbeef0011","gasPrice":"0x3"}"""
+        val summary = decode(json) as WalletConnectRequestSummary.EvmTransaction
+        val raw = WalletConnectEvmTransaction.parse(json).rawTransaction()
+        assertEquals(BigInteger.valueOf(200_000), summary.gasLimit)
+        assertEquals(summary.gasLimit, raw.gasLimit)
+        assertEquals(summary.gasPrice, raw.gasPrice)
+        assertEquals("0xdeadbeef", summary.selector)
+        assertEquals("deadbeef0011", raw.data)
+        assertEquals(BigInteger.ZERO, raw.value)
+        assertFalse(summary.isComplete)
+    }
+
+    @Test
+    fun `an unused null alias leaves the valid contract input and gas limit intact`() = runBlocking {
+        for (fields in listOf(
+            """"data":null,"input":"0xdeadbeef","gas":"0x30d40","gasLimit":null""",
+            """"input":null,"data":"0xdeadbeef","gasLimit":"0x30d40","gas":null""",
+            """"input":"0xDEADBEEF","data":"0xdeadbeef","gas":"0x30d40","gasLimit":"0x30d40""""
+        )) {
+            val json = """{"to":"$RECIPIENT",$fields}"""
+            val summary = decode(json) as WalletConnectRequestSummary.EvmTransaction
+            val raw = WalletConnectEvmTransaction.parse(json).rawTransaction()
+            assertEquals("0xdeadbeef", summary.selector)
+            assertEquals("deadbeef", raw.data)
+            assertEquals(BigInteger.valueOf(200_000), summary.gasLimit)
+            assertEquals(summary.gasLimit, raw.gasLimit)
+        }
+    }
+
+    @Test
+    fun `a null alias needs a valid counterpart and malformed aliases are never ignored`() = runBlocking {
+        for (fields in listOf(
+            """"data":null""", """"input":null""", """"gas":null""", """"gasLimit":null""",
+            """"input":null,"data":null""", """"gas":null,"gasLimit":null""",
+            """"input":"0x1","data":"0xdeadbeef"""", """"gas":"bad","gasLimit":"0x30d40"""",
+            """"data":null,"input":"0xfffff"""", """"gasLimit":null,"gas":false"""
+        )) {
+            val json = """{"to":"$RECIPIENT",$fields}"""
+            assertEquals(fields, WalletConnectRequestSummary.Undecoded, decode(json))
+            assertTrue(fields, runCatching { WalletConnectEvmTransaction.parse(json) }.isFailure)
+        }
+    }
+
+    @Test
+    fun `typed calls preserve the supplied network gas and fee caps`() {
+        val json = """{"chainId":"0x1","to":"$RECIPIENT","data":"0x12345678","gas":"0x5208","type":"0x2","maxFeePerGas":"0x20","maxPriorityFeePerGas":"0x3"}"""
+        val raw = WalletConnectEvmTransaction.parse(json).rawTransaction()
+        val payload = raw.transaction as Transaction1559
+        assertEquals(1L, payload.chainId)
+        assertEquals(BigInteger.valueOf(21_000), payload.gasLimit)
+        assertEquals(BigInteger.valueOf(32), payload.maxFeePerGas)
+        assertEquals(BigInteger.valueOf(3), payload.maxPriorityFeePerGas)
+        assertEquals("12345678", payload.data)
+    }
+
+    @Test
+    fun `ambiguous or unsupported transaction fields are refused before signing`() {
+        for (fields in listOf(
+            """"input":"0x1234","data":"0x5678"""",
+            """"gas":"0x02","gasLimit":"0x1"""",
+            """"gas":"invalid"""",
+            """"input":"0x1"""",
+            """"gasPrice":"0x1","maxFeePerGas":"0x2"""",
+            """"maxFeePerGas":"0x3","maxPriorityFeePerGas":"0x4"""",
+            """"type":"0x0","maxPriorityFeePerGas":"0x2"""",
+            """"type":"0x2","gasPrice":"0x1"""",
+            """"type":"0x3"""",
+            """"accessList":[{}]"""
+        )) {
+            val json = """{"to":"$RECIPIENT",$fields}"""
+            assertTrue(fields, runCatching { WalletConnectEvmTransaction.parse(json) }.isFailure)
+        }
+    }
+
+    @Test
     fun `unknown calldata preserves attached native value and needs raw review`() = runBlocking {
         val summary = decode("""{"to":"$RECIPIENT","value":"0x7","data":"0xdeadbeef0102"}""") as WalletConnectRequestSummary.EvmTransaction
         assertEquals(BigInteger.valueOf(7), summary.value)
@@ -112,7 +189,7 @@ class EvmSigningSummaryTest {
 
     @Test
     fun `supplied unreadable quantities are rejected instead of guessing zero or an estimate`() = runBlocking {
-        for (field in listOf("value", "nonce", "gasPrice", "gasLimit")) {
+        for (field in listOf("value", "nonce", "gasPrice", "gas", "gasLimit", "maxFeePerGas", "maxPriorityFeePerGas")) {
             for (invalid in listOf("null", "123", "\"not-a-quantity\"", "\"-0x1\"", "{}")) {
                 val json = """{"to":"$RECIPIENT","$field":$invalid}"""
                 assertEquals("$field=$invalid", WalletConnectRequestSummary.Undecoded, decode(json))

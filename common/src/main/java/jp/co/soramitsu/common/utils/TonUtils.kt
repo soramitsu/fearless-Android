@@ -137,7 +137,7 @@ fun String.toUserFriendly(
         if (wallet) {
             addr.toWalletAddress(testnet)
         } else {
-            addr.toString(userFriendly = true, bounceable = bounceable)
+            addr.toString(userFriendly = true, bounceable = bounceable, testOnly = testnet)
         }
     } catch (e: Exception) {
         this

@@ -2,6 +2,8 @@ package jp.co.soramitsu.tonconnect.impl.presentation.tonconnectiondetails
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,6 +20,8 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.compose.component.AccentButton
+import jp.co.soramitsu.common.compose.component.FearlessSwitch
+import jp.co.soramitsu.common.compose.component.H3
 import jp.co.soramitsu.common.compose.component.BottomSheetScreen
 import jp.co.soramitsu.common.compose.component.CollapsibleView
 import jp.co.soramitsu.common.compose.component.GrayButton
@@ -40,7 +44,8 @@ data class TonConnectionDetailsViewState(
     val requiredNetworksSelectorState: SelectorState?,
     val wallets: List<WalletNameItemViewState>,
     val approving: Boolean,
-    val rejecting: Boolean
+    val rejecting: Boolean,
+    val testnet: Boolean = false
 ) {
 
     companion object {
@@ -58,6 +63,7 @@ data class TonConnectionDetailsViewState(
 interface TonConnectionDetailsScreenInterface {
     fun onClose()
     fun onApproveClick()
+    fun onTestnetChanged(testnet: Boolean)
     fun onRejectClicked()
     fun onWalletSelected(item: WalletNameItemViewState)
 }
@@ -92,9 +98,15 @@ fun TonConnectionDetailsContent(state: TonConnectionDetailsViewState, callback: 
                 )
 
                 state.requiredNetworksSelectorState?.let {
-                    SelectorWithBorder(
-                        state = it
-                    )
+                    SelectorWithBorder(state = it)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        H3(text = stringResource(R.string.label_testnet))
+                        FearlessSwitch(isChecked = state.testnet, onCheckedChange = callback::onTestnetChanged)
+                    }
                 }
 
                 state.reviewDappInfo?.let {
@@ -184,6 +196,7 @@ private fun TonConnectionDetailsPreview() {
     val emptyCallback = object : TonConnectionDetailsScreenInterface {
         override fun onClose() {}
         override fun onApproveClick() {}
+        override fun onTestnetChanged(testnet: Boolean) {}
         override fun onRejectClicked() {}
         override fun onWalletSelected(item: WalletNameItemViewState) {}
     }

@@ -101,6 +101,60 @@ class IrohaHistorySourceTest {
     }
 
     @Test
+    fun `only a matching account settlement receipt yields an exact native fee on either ledger`() = runBlocking {
+        val gson = com.google.gson.Gson()
+        for (network in listOf(UniversalWalletRegistry.taira, UniversalWalletRegistry.nexus)) {
+            val payer = address(MNEMONIC, network)
+            val other = address(COUNTERPARTY_MNEMONIC, network)
+            val asset = irohaAsset(network).copy(precision = network.nativeAsset.decimals)
+            val base = movement(account = payer, counterparty = other, assetDefinitionId = asset.id)
+            val bytes = TX_HASH.chunked(2).map { it.toInt(16) }
+            val receipt = com.google.gson.JsonParser.parseString(
+                """{"version":2,"source_id":"${TX_HASH.uppercase()}","block_height":13,"debit_source":{"kind":"account","value":"$payer"},
+                    "program_revision":null,"fee_asset_id":"${asset.id}","fee_amount":"0.000001234","settlement":{"kind":"burn","value":null}}"""
+            ).asJsonObject
+            suspend fun fee(row: IrohaAccountHistoryItem): BigInteger? {
+                val client = FakeIrohaToriiClient(IrohaAccountHistoryPage(items = listOf(row)))
+                val page = IrohaHistorySource(client, requireNotNull(network.toriiBaseUrl)).getOperations(
+                    20, null, setOf(TransactionFilter.TRANSFER), byteArrayOf(), irohaChain(network), asset, payer
+                )
+                return (page.items.single().type as Operation.Type.Transfer).fee
+            }
+            val json = gson.toJsonTree(base).asJsonObject
+            json.add("fee_payment", com.google.gson.JsonParser.parseString("""{"max_amount":"100"}"""))
+            assertNull(fee(gson.fromJson(json, IrohaAccountHistoryItem::class.java)))
+            json.add("nexus_fee_receipt", receipt)
+            val valid = gson.fromJson(json, IrohaAccountHistoryItem::class.java)
+            assertEquals(BigInteger.valueOf(1234), fee(valid))
+            assertNull(fee(valid.copy(txHash = TX_HASH_2)))
+            assertNull(fee(valid.copy(blockHeight = 14)))
+            assertNull(fee(valid.copy(resultOk = false)))
+            assertNull(fee(valid.copy(direction = "incoming")))
+            for (bad in listOf(
+                receipt.deepCopy().apply { addProperty("version", 1) },
+                receipt.deepCopy().apply { addProperty("fee_asset_id", "wrong-ledger-XOR") },
+                receipt.deepCopy().apply { addProperty("program_revision", 1) },
+                receipt.deepCopy().apply { addProperty("lease_id", "cross-lane") },
+                receipt.deepCopy().apply { getAsJsonObject("debit_source").addProperty("value", other) },
+                receipt.deepCopy().apply { getAsJsonObject("debit_source").addProperty("kind", "sponsor_program") },
+                receipt.deepCopy().apply { getAsJsonObject("settlement").addProperty("kind", "unknown") },
+                receipt.deepCopy().apply { remove("settlement") },
+                receipt.deepCopy().apply { getAsJsonObject("settlement").addProperty("value", 1) },
+                receipt.deepCopy().apply { remove("source_id") },
+                receipt.deepCopy().apply { addProperty("source_id", TX_HASH) },
+                receipt.deepCopy().apply { addProperty("source_id", TX_HASH.uppercase().dropLast(1)) },
+                receipt.deepCopy().apply { addProperty("source_id", "G" + TX_HASH.uppercase().drop(1)) },
+                receipt.deepCopy().apply { addProperty("source_id", TX_HASH_2.uppercase()) },
+                receipt.deepCopy().apply { add("source_id", gson.toJsonTree(bytes)) },
+                receipt.deepCopy().apply { add("source_id", gson.toJsonTree(bytes.map(Int::toString))) }
+            )) assertNull(fee(valid.copy(nexusFeeReceipt = bad)))
+            for (bad in listOf("0", "-1", "1e3", "0.0000000001", "NaN", "1".repeat(161))) {
+                assertNull(fee(valid.copy(nexusFeeReceipt = receipt.deepCopy().apply { addProperty("fee_amount", bad) })))
+            }
+        }
+    }
+
+    @Test
     fun `passes torii cursors through and caps taira page size`() = runBlocking {
         val client = FakeIrohaToriiClient(IrohaAccountHistoryPage(items = listOf(movement()), nextCursor = "AQ-next_2"))
         val source = IrohaHistorySource(client, INDEXER_URL)
@@ -241,7 +295,10 @@ class IrohaHistorySourceTest {
     fun `selects nexus network address and default torii url`() = runBlocking {
         val client = FakeIrohaToriiClient(
             IrohaAccountHistoryPage(
-                items = listOf(movement(account = NEXUS_ADDRESS, counterparty = NEXUS_COUNTERPARTY))
+                items = listOf(
+                    movement(account = NEXUS_ADDRESS, counterparty = NEXUS_COUNTERPARTY, assetDefinitionId = UniversalWalletRegistry.nexus.nativeAsset.id),
+                    movement(account = NEXUS_ADDRESS, counterparty = NEXUS_COUNTERPARTY, assetDefinitionId = ASSET_ID)
+                )
             )
         )
         val source = IrohaHistorySource(client, historyUrl = "")
@@ -261,7 +318,7 @@ class IrohaHistorySourceTest {
         assertEquals(NEXUS_ADDRESS, request.accountId)
         assertNull(request.baseUrl)
         assertEquals(
-            transfer(TX_HASH, "1000000000000000000", sender = NEXUS_ADDRESS, receiver = NEXUS_COUNTERPARTY, myAddress = NEXUS_ADDRESS),
+            transfer(TX_HASH, "1000000000", sender = NEXUS_ADDRESS, receiver = NEXUS_COUNTERPARTY, myAddress = NEXUS_ADDRESS),
             page.items.single().type
         )
     }
@@ -571,7 +628,7 @@ class IrohaHistorySourceTest {
                 receiver = receiver,
                 sender = sender,
                 status = status,
-                fee = BigInteger.ZERO
+                fee = null
             )
         }
 
@@ -587,7 +644,7 @@ class IrohaHistorySourceTest {
                 explorers = emptyList(),
                 externalApi = Chain.ExternalApi(
                     staking = null,
-                    history = Chain.ExternalApi.Section(Chain.ExternalApi.Section.Type.IROHA, INDEXER_URL),
+                    history = Chain.ExternalApi.Section(Chain.ExternalApi.Section.Type.IROHA, requireNotNull(network.toriiBaseUrl)),
                     crowdloans = null
                 ),
                 icon = "",
@@ -609,7 +666,7 @@ class IrohaHistorySourceTest {
 
         fun irohaAsset(network: UniversalWalletRegistry.IrohaNetwork = UniversalWalletRegistry.taira): Asset {
             return Asset(
-                id = ASSET_ID,
+                id = network.nativeAsset.id,
                 name = "XOR",
                 symbol = "XOR",
                 iconUrl = "",
@@ -618,7 +675,7 @@ class IrohaHistorySourceTest {
                 chainIcon = null,
                 isTestNet = network == UniversalWalletRegistry.taira,
                 priceId = null,
-                precision = 18,
+                precision = if (network == UniversalWalletRegistry.nexus) 9 else 18,
                 staking = Asset.StakingType.UNSUPPORTED,
                 purchaseProviders = null,
                 supportStakingPool = false,

@@ -31,6 +31,9 @@ import jp.co.soramitsu.runtime.multiNetwork.chain.model.bokoloCashTokenId
 import jp.co.soramitsu.wallet.api.domain.TransferValidationResult
 import jp.co.soramitsu.wallet.api.domain.ValidateTransferUseCase
 import jp.co.soramitsu.wallet.api.presentation.mixin.TransferValidityChecks
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmBroadcastUnknown
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmFeeChanged
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmSendJournal
 import jp.co.soramitsu.wallet.impl.data.repository.tranfser.NativeSendException
 import jp.co.soramitsu.wallet.impl.data.repository.tranfser.NativeSendQuoteStore
 import jp.co.soramitsu.wallet.impl.data.repository.tranfser.NativeSendReview
@@ -329,6 +332,104 @@ class ConfirmSendViewModelCoverageTest {
         assertNull(performed.single().quoteId)
     }
 
+    @Test fun `an uncertain Ethereum transfer displays its hash and disables a second submission`() {
+        every { chain.ecosystem } returns Ecosystem.Ethereum
+        val hash = "0x" + "a".repeat(64)
+        submission = Result.failure(EvmBroadcastUnknown(hash))
+        val vm = viewModel()
+        vm.onNextClick()
+        await { vm.errorLiveData.value != null && !vm.state.value.isLoading && !vm.state.value.buttonState.enabled }
+        verify { resources.getString(R.string.signing_transaction_unconfirmed, hash) }
+        vm.onNextClick()
+        assertEquals(1, performed.size)
+        verify(exactly = 0) { router.finishSendFlow() }
+    }
+
+    @Test fun `reopened uncertain Ethereum confirmation is still blocked`() {
+        val hash = "0x" + "b".repeat(64)
+        val vm = viewModel(extras = mapOf("unknown_evm_hash" to hash), waitForReady = false)
+        await { vm.errorLiveData.value != null }
+        vm.onNextClick()
+        verify { resources.getString(R.string.signing_transaction_unconfirmed, hash) }
+        assertTrue(!vm.state.value.buttonState.enabled)
+        assertTrue(performed.isEmpty())
+    }
+
+    @Test fun `new Ethereum draft finds a previous hash and checks it without signing again`() {
+        every { chain.ecosystem } returns Ecosystem.Ethereum
+        val hash = "0x" + "3".repeat(64)
+        val journal = mockk<EvmSendJournal>()
+        every { journal.pending(any()) } returns hash
+        coEvery { journal.checkStatus(CHAIN, SENDER, "native", hash) } returnsMany listOf(
+            EvmSendJournal.Status.Unknown, EvmSendJournal.Status.Pending, EvmSendJournal.Status.Confirmed
+        )
+        val vm = viewModel(waitForReady = false, journal = journal)
+        await { vm.state.value.pendingEvmHash == hash }
+        assertFalse(vm.state.value.buttonState.enabled)
+        vm.onNextClick()
+        vm.onItemClick(ConfirmSendViewState.CODE_CHECK_TRANSACTION)
+        await { vm.messageLiveData.value != null }
+        vm.onItemClick(ConfirmSendViewState.CODE_CHECK_TRANSACTION)
+        await { vm.messageLiveData.value?.peekContent()?.startsWith(text(R.string.transaction_status_pending)) == true }
+        verify(exactly = 0) { router.finishSendFlow() }
+        vm.onItemClick(ConfirmSendViewState.CODE_CHECK_TRANSACTION)
+        verify(timeout = 5_000) { router.finishSendFlow() }
+        assertTrue(performed.isEmpty())
+    }
+
+    @Test fun `a proven replacement closes the review without signing again`() {
+        every { chain.ecosystem } returns Ecosystem.Ethereum
+        val hash = "0x" + "4".repeat(64)
+        val journal = mockk<EvmSendJournal>()
+        every { journal.pending(any()) } returns hash
+        coEvery { journal.checkStatus(CHAIN, SENDER, "native", hash) } returns EvmSendJournal.Status.Replaced
+        val vm = viewModel(waitForReady = false, journal = journal)
+        await { vm.state.value.pendingEvmHash == hash }
+        vm.onItemClick(ConfirmSendViewState.CODE_CHECK_TRANSACTION)
+        verify(timeout = 5_000) { router.finishSendFlow() }
+        verify { resources.getString(R.string.send_evm_replaced) }
+        vm.onNextClick()
+        assertTrue(performed.isEmpty())
+    }
+
+    @Test fun `an EVM quote remains fixed while validation suspends and stale rendered fees cannot confirm`() {
+        every { chain.ecosystem } returns Ecosystem.Ethereum
+        val original = BigDecimal("0.000000001234")
+        val fees = MutableStateFlow(original)
+        coEvery { interactor.observeTransferFee(any()) } returns fees
+        val deferred = kotlinx.coroutines.CompletableDeferred<Unit>()
+        coEvery { validator.validateExistentialDeposit(any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            deferred.await()
+            validation
+        }
+        val vm = viewModel()
+        assertEquals("0.000000001234 LOCAL", vm.state.value.feeInfoItem?.value)
+        vm.confirmFee(BigDecimal.TEN)
+        assertTrue(performed.isEmpty())
+        vm.confirmFee(original)
+        await { vm.state.value.isLoading }
+        fees.value = BigDecimal.ONE
+        await { vm.state.value.reviewedEvmFee == BigDecimal.ONE }
+        deferred.complete(Unit)
+        await { performed.size == 1 }
+        assertEquals(original, performed.single().estimateFee)
+    }
+
+    @Test fun `an increased gas estimate requires reviewing the refreshed fee`() {
+        every { chain.ecosystem } returns Ecosystem.Ethereum
+        coEvery { interactor.observeTransferFee(any()) } returnsMany listOf(flowOf(BigDecimal.ONE), flowOf(BigDecimal.TEN))
+        submission = Result.failure(EvmFeeChanged())
+        val vm = viewModel()
+        vm.onNextClick()
+        await { vm.state.value.reviewedEvmFee == BigDecimal.TEN && vm.state.value.buttonState.enabled }
+        assertEquals(text(R.string.signing_estimate_expired), vm.errorLiveData.value?.peekContent())
+        assertEquals(BigDecimal.ONE, performed.single().estimateFee)
+        submission = Result.success(HASH)
+        vm.onNextClick()
+        await { performed.size == 2 }
+        assertEquals(BigDecimal.TEN, performed.last().estimateFee)
+    }
+
     @Test fun `an Ethereum transfer carries no extra parameters`() {
         every { chain.ecosystem } returns Ecosystem.Ethereum
         val vm = viewModel()
@@ -337,7 +438,7 @@ class ConfirmSendViewModelCoverageTest {
         await { performed.size == 1 }
 
         assertNull(performed.single().additionalParams)
-        assertEquals(BigDecimal("1.01"), performed.single().estimateFee)
+        assertEquals(BigDecimal.ONE, performed.single().estimateFee)
     }
 
     @Test fun `bokolo cash without enough fee asset reserves a quoted swap for the fee`() {
@@ -376,6 +477,7 @@ class ConfirmSendViewModelCoverageTest {
         transferDraft: TransferDraft = draftOf(),
         extras: Map<String, Any?> = emptyMap(),
         nativeQuotes: NativeSendQuoteStore = NativeSendQuoteStore(),
+        journal: EvmSendJournal? = null,
         waitForReady: Boolean = true
     ): ConfirmSendViewModel {
         val arguments = mutableMapOf<String, Any?>(ConfirmSendFragment.KEY_DRAFT to transferDraft, QUOTE_KEY to QUOTE_ID)
@@ -392,7 +494,8 @@ class ConfirmSendViewModelCoverageTest {
             resourceManager = resources,
             currentAccountAddress = currentAddress,
             validateTransferUseCase = validator,
-            nativeQuotes = nativeQuotes
+            nativeQuotes = nativeQuotes,
+            evmJournal = journal
         ).also { vm ->
             owned += vm
             if (waitForReady) await { vm.state.value.buttonState.enabled }

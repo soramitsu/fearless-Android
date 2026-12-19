@@ -1,6 +1,18 @@
 package jp.co.soramitsu.common.data.network.iroha
 
+import com.google.gson.JsonElement
+import com.google.gson.JsonParseException
+import com.google.gson.TypeAdapter
+import com.google.gson.annotations.JsonAdapter
 import com.google.gson.annotations.SerializedName
+import com.google.gson.stream.JsonReader
+import com.google.gson.stream.JsonToken
+import com.google.gson.stream.JsonWriter
+
+data class IrohaAccountCapabilities(
+    @SerializedName("network_id") val networkId: String,
+    @SerializedName("network_prefix") val networkPrefix: Int
+)
 
 data class IrohaAccountListResponse(
     @SerializedName("items")
@@ -8,6 +20,56 @@ data class IrohaAccountListResponse(
     @SerializedName("next_cursor")
     val nextCursor: String? = null
 )
+
+/** The account detail endpoint returns account_id. Collection rows keep their id field. */
+@JsonAdapter(IrohaAccountDetailsAdapter::class, nullSafe = false)
+data class IrohaAccountDetails(val account: IrohaAccountListItem)
+
+class IrohaAccountDetailsAdapter : TypeAdapter<IrohaAccountDetails>() {
+    override fun read(reader: JsonReader): IrohaAccountDetails {
+        if (reader.peek() != JsonToken.BEGIN_OBJECT) throw JsonParseException("Expected Torii account")
+        val seen = mutableSetOf<String>()
+        val text = mutableMapOf<String, String>()
+        var hasAlias: Boolean? = null
+        reader.beginObject()
+        while (reader.hasNext()) {
+            val key = reader.nextName()
+            if (!seen.add(key)) throw JsonParseException("Duplicate account field")
+            if (key == "id") throw JsonParseException("Unexpected collection ID")
+            if (reader.peek() == JsonToken.NULL) {
+                reader.nextNull()
+                continue
+            }
+            when (key) {
+                "account_id", "primary_alias", "primary_alias_name", "primary_alias_dataspace", "primary_alias_domain" -> {
+                    if (reader.peek() != JsonToken.STRING) throw JsonParseException("Invalid account text")
+                    text[key] = reader.nextString()
+                }
+                "has_primary_alias" -> {
+                    if (reader.peek() != JsonToken.BOOLEAN) throw JsonParseException("Invalid alias flag")
+                    hasAlias = reader.nextBoolean()
+                }
+                else -> reader.skipValue()
+            }
+        }
+        reader.endObject()
+        val id = text["account_id"]?.takeIf(String::isNotBlank) ?: throw JsonParseException("Missing account ID")
+        return IrohaAccountDetails(
+            IrohaAccountListItem(
+                id = id,
+                primaryAlias = text["primary_alias"],
+                primaryAliasName = text["primary_alias_name"],
+                primaryAliasDataspace = text["primary_alias_dataspace"],
+                primaryAliasDomain = text["primary_alias_domain"],
+                hasPrimaryAlias = hasAlias
+            )
+        )
+    }
+
+    override fun write(writer: JsonWriter, value: IrohaAccountDetails) {
+        throw UnsupportedOperationException("Account details are read only")
+    }
+}
 
 data class IrohaAccountListItem(
     @SerializedName("id")
@@ -67,7 +129,9 @@ data class IrohaAssetDefinitionListItem(
     @SerializedName("metadata")
     val metadata: Map<String, Any?>? = null,
     @SerializedName("alias_binding")
-    val aliasBinding: Map<String, Any?>? = null
+    val aliasBinding: Map<String, Any?>? = null,
+    @SerializedName("spec")
+    val spec: Map<String, Any?>? = null
 )
 
 data class IrohaTransactionSubmissionReceipt(
@@ -78,8 +142,9 @@ data class IrohaTransactionSubmissionReceipt(
 )
 
 data class IrohaTransactionSubmissionPayload(
+    // New external receipts can omit this legacy alias. A supplied alias must agree with both required hashes.
     @SerializedName("tx_hash")
-    val txHash: String,
+    val txHash: String? = null,
     @SerializedName("entrypoint_hash")
     val entrypointHash: String,
     @SerializedName("signed_transaction_hash")
@@ -157,5 +222,8 @@ data class IrohaAccountHistoryItem(
     @SerializedName("block_height")
     val blockHeight: Long? = null,
     @SerializedName("movement_index")
-    val movementIndex: Long? = null
+    val movementIndex: Long? = null,
+    // Keep unsupported or malformed receipt projections local to the fee, without dropping the movement.
+    @SerializedName("nexus_fee_receipt")
+    val nexusFeeReceipt: JsonElement? = null
 )

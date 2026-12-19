@@ -108,7 +108,7 @@ internal fun selectChainsForBackgroundSync(
 
     return (popularChains + enabledChains + chainsWithStaking + identityHolders + stakingClocks)
         .distinctBy(Chain::id)
-        .filter { it.nodes.isNotEmpty() || it.isUniversalWalletBitcoin() }
+        .filter { it.nodes.isNotEmpty() || it.isUniversalWalletBitcoin() || it.isUniversalWalletIroha() }
 }
 
 /**

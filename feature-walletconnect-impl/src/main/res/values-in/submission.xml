@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="signing_retry_response">Kirim ulang jawaban</string>
+    <string name="signing_response_pending">Jaringan telah menerima transaksi ini. Mencoba lagi hanya akan mengirim hash transaksi ke aplikasi. Tidak ada transaksi baru yang akan ditandatangani.\n\n%1$s</string>
+</resources>

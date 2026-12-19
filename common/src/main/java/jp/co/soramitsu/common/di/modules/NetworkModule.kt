@@ -266,8 +266,8 @@ class NetworkModule {
 
     @Provides
     @Singleton
-    fun provideSolanaTransactionHistorySync(client: SolanaIndexerClient): SolanaTransactionHistorySync {
-        return SolanaTransactionHistorySync(client)
+    fun provideSolanaTransactionHistorySync(api: SolanaRpcApi): SolanaTransactionHistorySync {
+        return SolanaTransactionHistorySync(RetrofitSolanaRpcClient(api))
     }
 
     @Provides
@@ -285,7 +285,7 @@ class NetworkModule {
     @Provides
     @Singleton
     fun provideIrohaToriiApi(apiCreator: NetworkApiCreator): IrohaToriiApi {
-        return apiCreator.create(IrohaToriiApi::class.java)
+        return apiCreator.create(IrohaToriiApi::class.java, followRedirects = false)
     }
 
     @Provides

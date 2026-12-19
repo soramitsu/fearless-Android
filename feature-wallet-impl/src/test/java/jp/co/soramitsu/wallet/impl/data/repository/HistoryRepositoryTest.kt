@@ -46,6 +46,67 @@ class HistoryRepositoryTest {
     )
 
     @Test
+    fun boundedSolanaHistoryDoesNotFetchFiftyRowsBeforeDisplayingTheFirstPayment(): Unit = runBlocking {
+        val rpc = Chain.ExternalApi(null, Chain.ExternalApi.Section(Chain.ExternalApi.Section.Type.SOLANA, "https://h"), null)
+        val wallet = "HAgk14JpMQLgt6rVgv7cBQFJWFto5Dqxi472uT3DKpqk"
+        val solana = chain.copy(id = "solana-mainnet", externalApi = rpc)
+        val first = CursorPage("solrpc1:next", listOf(transfer("1")))
+        coEvery { source.getOperations(100, null, any(), accountId, solana, dot, wallet) } returns first
+        val page = repository.syncOperationsFirstPage(100, setOf(TransactionFilter.TRANSFER), accountId, solana, dot, wallet)
+        assertEquals(first.nextCursor, page.nextCursor)
+        coVerify(exactly = 1) { source.getOperations(any(), any(), any(), any(), any(), any(), any()) }
+        assertEquals(first.nextCursor, cursors.awaitCursor(solana.id, dot.id, accountId))
+    }
+
+    @Test
+    fun boundedBitcoinHistoryDoesNotFetchFiftyRowsBeforeDisplayingTheFirstPayment(): Unit = runBlocking {
+        val rpc = Chain.ExternalApi(null, Chain.ExternalApi.Section(Chain.ExternalApi.Section.Type.BITCOIN, "https://h"), null)
+        val wallet = "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu"
+        val bitcoin = chain.copy(id = "bitcoin-mainnet", externalApi = rpc)
+        val first = CursorPage("btc84:next", listOf(transfer("1")))
+        coEvery { source.getOperations(100, null, any(), accountId, bitcoin, dot, wallet) } returns first
+        val page = repository.syncOperationsFirstPage(100, setOf(TransactionFilter.TRANSFER), accountId, bitcoin, dot, wallet)
+        assertEquals(first.nextCursor, page.nextCursor)
+        coVerify(exactly = 1) { source.getOperations(any(), any(), any(), any(), any(), any(), any()) }
+        assertEquals(first.nextCursor, cursors.awaitCursor(bitcoin.id, dot.id, accountId))
+    }
+
+    @Test
+    fun bitcoinRefreshReplacesWrappedHistoryOnlyAfterSuccessfulDiscovery(): Unit = runBlocking {
+        val rpc = Chain.ExternalApi(null, Chain.ExternalApi.Section(Chain.ExternalApi.Section.Type.BITCOIN, "https://h"), null)
+        val wallet = "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu"
+        val bitcoin = chain.copy(id = "bitcoin-mainnet", externalApi = rpc)
+        val pages = mutableListOf<List<OperationLocal>>()
+        coEvery { dao.replaceBitcoinHistory(wallet, bitcoin.id, dot.id, capture(pages)) } returns Unit
+        coEvery { source.getOperations(100, null, any(), accountId, bitcoin, dot, wallet) } returns
+            CursorPage("btc84:wrapped", listOf(transfer("1"))) andThenThrows
+            IllegalStateException("provider offline") andThen CursorPage(null, emptyList())
+        suspend fun refresh() = repository.syncOperationsFirstPage(
+            100, setOf(TransactionFilter.TRANSFER), accountId, bitcoin, dot, wallet
+        )
+        refresh()
+        assertTrue(runCatching { refresh() }.isFailure)
+        assertEquals("0x1", pages.single().single().hash)
+        assertEquals("btc84:wrapped", cursors.awaitCursor(bitcoin.id, dot.id, accountId))
+        refresh()
+        assertTrue(pages.last().isEmpty())
+        assertEquals(2, pages.size)
+        coVerify(exactly = 0) { dao.insertFromSubquery(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun bitcoinReplacementNeverPurgesPendingAppRowsByAgeOrSource(): Unit = runBlocking {
+        val real = org.mockito.Mockito.mock(OperationDao::class.java, org.mockito.Mockito.CALLS_REAL_METHODS)
+        real.replaceBitcoinHistory("me", "bitcoin-mainnet", "btc", emptyList())
+        val calls = org.mockito.Mockito.mockingDetails(real).invocations
+        assertEquals(
+            setOf(OperationLocal.Source.BLOCKCHAIN, OperationLocal.Source.SUBQUERY),
+            calls.filter { it.method.name == "clearBySource" }.map { it.arguments[3] }.toSet()
+        )
+        assertTrue(calls.none { it.method.name == "clearOld" || it.method.name == "clearByHashes" })
+    }
+
+    @Test
     fun operationsComeFromTheChainsHistorySource(): Unit = runBlocking {
         coEvery { source.getOperations(10, "c", any(), accountId, chain, dot, "me") } returns CursorPage("next", listOf(transfer("1")))
 

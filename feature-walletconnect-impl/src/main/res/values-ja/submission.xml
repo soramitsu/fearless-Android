@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="signing_retry_response">応答を再送</string>
+    <string name="signing_response_pending">ネットワークがこの取引を受け付けました。再試行するとアプリに取引ハッシュだけを送信します。新しい取引には署名しません。\n\n%1$s</string>
+</resources>

@@ -1035,7 +1035,8 @@ class BalanceListViewModelTests {
         assertTrue(isNetworkSelectionAllowed(null, 2))
         assertTrue(isNetworkSelectionAllowed(POLKADOT_CHAIN_ID, 1))
         assertFalse(isNetworkSelectionAllowed(null, 1))
-        assertFalse(isNetworkSelectionAllowed(tonMainnetChainId, 5))
+        assertTrue(isNetworkSelectionAllowed(tonMainnetChainId, 5))
+        assertTrue(isNetworkSelectionAllowed("-3", 2))
     }
 
     @Test

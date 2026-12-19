@@ -205,14 +205,8 @@ class AndroidUniversalWalletMigrationSnapshotBuilder(
             UniversalWalletRegistry.solanaDevnet.chainId
         )
 
-        private val TAIRA_CHAIN_IDS = setOf(
-            UniversalWalletRegistry.taira.id,
-            UniversalWalletRegistry.taira.chainId
-        )
+        private val TAIRA_CHAIN_IDS = UniversalWalletRegistry.taira.chainIds
 
-        private val NEXUS_CHAIN_IDS = setOf(
-            UniversalWalletRegistry.nexus.id,
-            UniversalWalletRegistry.nexus.chainId
-        )
+        private val NEXUS_CHAIN_IDS = UniversalWalletRegistry.nexus.chainIds
     }
 }

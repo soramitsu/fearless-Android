@@ -33,6 +33,62 @@ import org.junit.Test
 /** A history service without data for the account is replaced by the explorer link, never an error or "no operations". */
 class TransactionHistoryProviderExplorerTest {
     @Test
+    fun sparseRpcScansWaitForAnExplicitTapAndAdvanceOnePageAtATime() =
+        verifyManualPaging("solrpc1", AssetPayload("solana-mainnet", "SOL"))
+
+    @Test
+    fun emptyBitcoinPagesContinueOnlyAfterAnExplicitTap() =
+        verifyManualPaging("btc84", AssetPayload("bitcoin-mainnet", "BTC"))
+
+    private fun verifyManualPaging(prefix: String, asset: AssetPayload) = runBlocking {
+        val calls = java.util.concurrent.CopyOnWriteArrayList<String?>()
+        val chain = mockk<Chain>(relaxed = true)
+        every { chain.ecosystem } returns Ecosystem.Substrate
+        val page = CursorPage<Operation>("$prefix:first", emptyList())
+        val interactor = object : WalletInteractor by mockk(relaxed = true) {
+            override suspend fun getChain(chainId: String): Chain = chain
+            override suspend fun syncOperationsFirstPage(chainId: String, chainAssetId: String, pageSize: Int,
+                filters: Set<TransactionFilter>): Result<CursorPage<Operation>> = Result.success(page)
+            override fun operationsFirstPageFlow(chainId: String, chainAssetId: String): Flow<OperationsPageChange> =
+                flowOf(OperationsPageChange(page, accountChanged = false))
+            override suspend fun getOperations(chainId: String, chainAssetId: String, pageSize: Int, cursor: String?,
+                filters: Set<TransactionFilter>): Result<CursorPage<Operation>> {
+                calls.add(cursor)
+                delay(50)
+                val next = if (cursor == "$prefix:first") "$prefix:second" else null
+                return Result.success(CursorPage(next, emptyList()))
+            }
+        }
+        val provider = TransactionHistoryProvider(interactor, mockk(relaxed = true), mockk(relaxed = true),
+            HistoryFiltersProvider(), mockk(relaxed = true), mockk(relaxed = true), MutableStateFlow(asset))
+        try {
+            withTimeout(20_000) {
+                while (provider.state().value !is TransactionHistoryUi.State.Data) {
+                    provider.tryReloadHistory()
+                    delay(300)
+                }
+                val first = provider.state().value as TransactionHistoryUi.State.Data
+                assertTrue(first.items.isEmpty())
+                provider.scrolled(99, asset)
+                delay(100)
+                assertTrue(calls.isEmpty())
+                val tap = requireNotNull(first.loadMore)
+                tap()
+                tap()
+                while (provider.state().value === first) delay(10)
+                assertEquals(listOf("$prefix:first"), calls.toList())
+                val second = provider.state().value as TransactionHistoryUi.State.Data
+                tap()
+                requireNotNull(second.loadMore).invoke()
+                while (provider.state().value !is TransactionHistoryUi.State.Empty) delay(10)
+                assertEquals(listOf("$prefix:first", "$prefix:second"), calls.toList())
+            }
+        } finally {
+            provider.cancel()
+        }
+    }
+
+    @Test
     fun `missing indexer data shows the explorer state and reports no error`() = runBlocking {
         val (state, effects) = settle(ExplorerOnlyHistoryException())
         assertTrue(state.explorerOnly)

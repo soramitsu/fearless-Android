@@ -844,6 +844,14 @@
   <string name="signing_field_forward_amount">TON encaminhado</string>
   <string name="signing_field_gas_limit">Limite de gas</string>
   <string name="signing_field_gas_price">Preço do gas por unidade</string>
+  <string name="signing_refresh_fee">Atualizar taxa</string>
+  <string name="signing_estimate_expired">A estimativa da taxa de rede expirou. Atualize a taxa e revise a transação novamente.</string>
+  <string name="signing_check_transaction">Verificar transação</string>
+  <string name="signing_transaction_unconfirmed">A rede ainda não confirmou se aceitou esta transação. Confira o status antes de enviar novamente para evitar pagar duas vezes.\n\n%1$s</string>
+  <string name="signing_prior_submission_found">A rede encontrou sua transação anterior. Nenhuma nova transação foi enviada.\n\n%1$s</string>
+  <string name="signing_refused_evm_format">Esta carteira suporta transações legadas e EIP-1559 sem listas de acesso. Peça ao dApp que crie uma transação compatível.</string>
+  <string name="signing_field_max_gas_price">Preço máximo por unidade de gas</string>
+  <string name="signing_field_max_priority_fee">Taxa de prioridade máxima por unidade de gas</string>
   <string name="signing_field_jetton_wallet">Carteira de jetton</string>
   <string name="signing_field_max_fee">Taxa máxima de rede</string>
   <string name="signing_field_function">Função</string>
@@ -1625,10 +1633,10 @@
     <string name="send_existing_pending">Um pagamento anterior precisa ser verificado. Abra Pagamento recente na tela de saldo para conferir o valor original e reenviar o mesmo pagamento. Esta nova cotação não será enviada.</string>
     <string name="send_review_changed">A carteira, a taxa, o saldo ou a cotação mudou. Volte à tela de valor e revise o pagamento novamente.</string>
     <string name="send_pending_network_unavailable">Não é possível verificar a rede original deste pagamento salvo. O pagamento é mantido neste dispositivo. A consulta de status e o reenvio estão indisponíveis.</string>
-    <string name="send_unsupported_account">Esta conta ou este token não pode enviar com esta carteira. Tokens SPL padrão são aceitos; envios de Token-2022 não estão disponíveis.</string>
-    <string name="send_solana_token2022_unsupported">Este token ainda não pode ser enviado. Esta versão envia SOL e tokens SPL padrão, e este token usa Token-2022. Ele continua na sua carteira, e você ainda pode recebê-lo.</string>
+    <string name="send_unsupported_account">Esta conta ou este token não pode enviar com esta carteira.</string>
+    <string name="send_solana_token2022_unsupported">O envio com esta extensão do Token-2022 não é compatível. Você ainda pode receber este token.</string>
     <string name="send_storage_unavailable">Não foi possível verificar o pagamento preservado. O envio está bloqueado para evitar duplicação. Mantenha os dados deste aplicativo e tente novamente.</string>
-    <string name="send_bitcoin_address_help">O envio de Bitcoin aceita apenas endereços SegWit nativos: bc1q no Bitcoin ou tb1q no Bitcoin Testnet. Outros tipos de endereço não podem receber este envio.</string>
+    <string name="send_bitcoin_address_help">Use um endereço Bitcoin desta rede. São aceitos Legacy, P2SH, SegWit nativo e Taproot.</string>
     <string name="send_insufficient_spendable">O saldo disponível não cobre este valor e a taxa de rede. Os fundos Bitcoin pendentes precisam ser confirmados primeiro.</string>
     <string name="send_bitcoin_dust">Este valor de Bitcoin está abaixo do valor mínimo de saída. Aumente o valor.</string>
     <string name="send_solana_rent">Reserve SOL suficiente para o saldo mínimo da conta, a taxa de rede e a criação de contas de token. Reduza o valor ou adicione SOL.</string>
@@ -1861,7 +1869,7 @@
   <string name="iroha_connect_permissions">Permissões solicitadas</string>
   <string name="iroha_connect_resources">Recursos</string>
   <string name="iroha_connect_choose_account">Escolha a conta para conectar</string>
-  <string name="iroha_connect_no_accounts">Nenhuma das suas carteiras tem uma conta Taira.</string>
+  <string name="iroha_connect_no_accounts">Nenhuma das suas carteiras tem uma conta nesta rede.</string>
   <string name="iroha_connect_connected_account">Conta conectada</string>
   <string name="iroha_connect_waiting_requests">Conectado. As solicitações do dApp aparecem aqui.</string>
   <string name="iroha_connect_review_transfer">Solicitação de transferência</string>
@@ -1884,7 +1892,7 @@
   <string name="iroha_connect_error_invalid_link">Este link do IrohaConnect é inválido.</string>
   <string name="iroha_connect_error_retired_link">Este dApp usa uma versão desativada do IrohaConnect. Peça que ele atualize.</string>
   <string name="iroha_connect_error_unknown_network">Este link é de uma rede que o Fearless não suporta.</string>
-  <string name="iroha_connect_error_network_unavailable">A SORA Nexus ainda não está disponível para o IrohaConnect.</string>
+  <string name="iroha_connect_error_network_unavailable">A SORA Minamoto ainda não está disponível para o IrohaConnect.</string>
   <string name="iroha_connect_error_wrong_node">Este link indica um relay que não é o nó da própria rede.</string>
   <string name="iroha_connect_error_connection_lost">A conexão com o dApp foi perdida.</string>
   <string name="iroha_connect_error_open_timeout">O dApp não abriu a sessão a tempo.</string>

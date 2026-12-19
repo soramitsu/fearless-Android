@@ -18,6 +18,7 @@ import jp.co.soramitsu.common.address.AddressIconGenerator
 import jp.co.soramitsu.common.compose.component.RecipientAddressInput
 import jp.co.soramitsu.common.resources.ClipboardManager
 import jp.co.soramitsu.common.resources.ResourceManager
+import jp.co.soramitsu.common.utils.formatting.shortenAddress
 import jp.co.soramitsu.core.models.Ecosystem
 import jp.co.soramitsu.feature_wallet_impl.BuildConfig
 import jp.co.soramitsu.feature_wallet_impl.R
@@ -271,6 +272,28 @@ class SendSetupInteractionTest {
         vm.qrCodeScanned("not an address")
         await { vm.errorDialogStateLiveData.value != null }
         assertEquals("res:" + R.string.error_invalid_address, vm.errorDialogStateLiveData.value!!.peekContent().message)
+    }
+
+    @Test
+    fun bitcoinQrPreservesLegacyCaseAndAmountAndRejectsAWrongNetworkWithoutReplacingThem() {
+        val fixtures = jp.co.soramitsu.wallet.impl.data.repository.tranfser.BitcoinTransferServiceProviderTest.Companion
+        chain = fixtures.bitcoinChain()
+        config = chain.assets.single()
+        asset = WalletTestModels.fundedAsset(config)
+        coEvery { wallet.getSelectedMetaAccount() } returns fixtures.bitcoinMetaAccount(chain)
+        val vm = model()
+        val recipient = "31h38a54tFMrR8kzBnP2241MFD2EUHtGha"
+        vm.qrCodeScanned("bitcoin:$recipient?amount=0.00012345")
+        await {
+            vm.state.value.addressInputState is RecipientAddressInput.Filled &&
+                vm.state.value.amountInputState.tokenAmount == BigDecimal("0.00012345")
+        }
+        vm.qrCodeScanned("bitcoin:mfWyW5fc9NUj75YAnFgoRLrjxgLDn2MMth?amount=10")
+        await { vm.errorDialogStateLiveData.value != null }
+        assertEquals("res:" + R.string.error_invalid_address, vm.errorDialogStateLiveData.value!!.peekContent().message)
+        assertEquals(BigDecimal("0.00012345"), vm.state.value.amountInputState.tokenAmount)
+        assertEquals(recipient.shortenAddress(), (vm.state.value.addressInputState as RecipientAddressInput.Filled).address)
+        coVerify { wallet.validateSendAddress(chain.id, recipient) }
     }
 
     @Test

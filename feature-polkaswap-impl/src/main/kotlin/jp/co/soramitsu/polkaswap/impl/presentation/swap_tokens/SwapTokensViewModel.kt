@@ -7,6 +7,10 @@ import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.math.BigDecimal
+import java.math.BigInteger
+import java.math.RoundingMode
+import javax.inject.Inject
 import jp.co.soramitsu.common.base.BaseViewModel
 import jp.co.soramitsu.common.base.errors.ValidationException
 import jp.co.soramitsu.common.compose.component.AmountInputViewState
@@ -29,10 +33,12 @@ import jp.co.soramitsu.common.validation.NotEnoughResultedAmountToPayFeeExceptio
 import jp.co.soramitsu.common.validation.SpendInsufficientBalanceException
 import jp.co.soramitsu.common.validation.UnableToPayFeeException
 import jp.co.soramitsu.common.validation.WaitForFeeCalculationException
+import jp.co.soramitsu.fearless_utils.extensions.toHexString
 import jp.co.soramitsu.feature_polkaswap_impl.R
 import jp.co.soramitsu.polkaswap.api.domain.InsufficientLiquidityException
 import jp.co.soramitsu.polkaswap.api.domain.PathUnavailableException
 import jp.co.soramitsu.polkaswap.api.domain.PolkaswapInteractor
+import jp.co.soramitsu.polkaswap.api.domain.SwapScope
 import jp.co.soramitsu.polkaswap.api.domain.models.SwapDetails
 import jp.co.soramitsu.polkaswap.api.models.Market
 import jp.co.soramitsu.polkaswap.api.models.WithDesired
@@ -41,6 +47,8 @@ import jp.co.soramitsu.polkaswap.api.presentation.models.SwapDetailsParcelModel
 import jp.co.soramitsu.polkaswap.api.presentation.models.SwapDetailsViewState
 import jp.co.soramitsu.polkaswap.api.presentation.models.TransactionSettingsModel
 import jp.co.soramitsu.polkaswap.api.presentation.models.detailsToViewState
+import jp.co.soramitsu.polkaswap.impl.data.SwapSubmissions
+import jp.co.soramitsu.polkaswap.impl.presentation.SwapRecovery
 import jp.co.soramitsu.polkaswap.impl.presentation.transaction_settings.TransactionSettingsFragment
 import jp.co.soramitsu.wallet.api.presentation.AssetSelectPurpose
 import jp.co.soramitsu.wallet.api.presentation.WalletRouter
@@ -48,6 +56,7 @@ import jp.co.soramitsu.wallet.impl.domain.interfaces.QuickInputsUseCase
 import jp.co.soramitsu.wallet.impl.domain.model.Asset
 import jp.co.soramitsu.wallet.impl.domain.model.amountFromPlanks
 import jp.co.soramitsu.wallet.impl.domain.model.planksFromAmount
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -65,11 +74,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.math.BigDecimal
-import java.math.BigInteger
-import java.math.RoundingMode
-import javax.inject.Inject
-import kotlin.coroutines.cancellation.CancellationException
 
 typealias TooltipEvent = Event<Pair<String, String>>
 
@@ -79,8 +83,15 @@ class SwapTokensViewModel @Inject constructor(
     private val polkaswapInteractor: PolkaswapInteractor,
     private val polkaswapRouter: PolkaswapRouter,
     private val quickInputsUseCase: QuickInputsUseCase,
-    savedStateHandle: SavedStateHandle
+    savedStateHandle: SavedStateHandle,
+    private val submissions: SwapSubmissions
 ) : BaseViewModel(), SwapTokensCallbacks {
+
+    internal val recovery = SwapRecovery(
+        submissions, viewModelScope,
+        selection = { submissions.selection(polkaswapInteractor.polkaswapChainId) },
+        onDismissed = ::resetFieldsState
+    )
 
     private val _showMarketsWarningEvent = MutableLiveData<Event<Unit>>()
     val showMarketsWarningEvent: LiveData<Event<Unit>> = _showMarketsWarningEvent
@@ -523,6 +534,7 @@ class SwapTokensViewModel @Inject constructor(
     }
 
     override fun onPreviewClick() {
+        if (recovery.state.value.blocksSwap) return
         viewModelScope.launch {
             isLoading.value = true
             val bestDexId = (polkaswapInteractor.bestDexIdFlow.value as? LoadingState.Loaded)?.data
@@ -571,13 +583,28 @@ class SwapTokensViewModel @Inject constructor(
                 else -> return@launch
             }
 
+            // Pin the exact account backing both balances, without looking up a new selection
+            // between calculating the amounts and opening the review.
+            val input = fromAssetFlow.value
+            val output = toAssetFlow.value
+            val chainId = polkaswapInteractor.polkaswapChainId
+            if (input == null || output == null || input.metaId != output.metaId ||
+                !input.accountId.contentEquals(output.accountId) ||
+                input.token.configuration.chainId != chainId || output.token.configuration.chainId != chainId
+            ) {
+                isLoading.value = false
+                showError(WaitForFeeCalculationException(resourceManager))
+                return@launch
+            }
+            val review = SwapScope(input.metaId, chainId, input.accountId.toHexString(withPrefix = false))
             val detailsParcelModel = SwapDetailsParcelModel(
                 amountInPlanks,
                 selectedMarket.value,
                 requireNotNull(desired),
                 requireNotNull(bestDexId),
                 minMaxInPlanks,
-                requireNotNull(networkFeeViewStateFlow.value.dataOrNull())
+                requireNotNull(networkFeeViewStateFlow.value.dataOrNull()),
+                review
             )
             isLoading.value = false
             polkaswapRouter.openSwapPreviewForResult(requireNotNull(swapDetailsViewState.value), detailsParcelModel)
@@ -587,7 +614,7 @@ class SwapTokensViewModel @Inject constructor(
     }
 
     private fun handleSwapPreviewResult(result: Int) {
-        if (result == Activity.RESULT_OK) {
+        if (result == Activity.RESULT_OK || result == Activity.RESULT_FIRST_USER) {
             resetFieldsState()
         } else {
             /* nothing */

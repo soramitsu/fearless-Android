@@ -142,7 +142,7 @@ class LegacyNetworkAccountUpgrade(
             }
             pending
         }
-        val probed = probeLegacy(toProbe.root, toProbe.targets.map { it.first })
+        val probed = probeLegacy(walletId, toProbe.root, toProbe.targets)
         WalletCrossStoreMutationMutex.instance.withLock {
             val pending = pendingSlots(walletId, availableIds) ?: return
             insert(pending) { slot ->
@@ -207,14 +207,15 @@ class LegacyNetworkAccountUpgrade(
 
     /** The no-password public key of each slot and whether it holds anything, probed in parallel. */
     private suspend fun probeLegacy(
+        metaId: Long,
         root: UniversalWalletRoot,
-        slots: List<UniversalWalletSlot>
+        slots: List<Pair<UniversalWalletSlot, String>>
     ): Map<UniversalWalletSlot, Pair<ByteArray, UniversalWalletFundsProbe.Funds>> = coroutineScope {
-        slots.map { slot ->
+        slots.map { (slot, chainId) ->
             async {
                 val legacy = slot.publicKey(root.mnemonic, "")
                 val funds = try {
-                    fundsProbe.probe(slot, root.mnemonic, "", legacy)
+                    fundsProbe.readScoped(metaId, chainId, slot, root.mnemonic, "", legacy).funds
                 } catch (failure: CancellationException) {
                     throw failure
                 } catch (_: Exception) {

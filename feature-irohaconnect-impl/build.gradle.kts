@@ -41,6 +41,7 @@ dependencies {
     // OkHttp WebSocket relay; no SDK and no native code.
     implementation(libs.bouncycastle)
     implementation(libs.okhttp)
+    implementation(libs.gson)
     implementation(libs.coroutines.core)
 
     implementation(projects.featureIrohaconnectApi)

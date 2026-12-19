@@ -110,6 +110,28 @@ class TonBalanceLoaderTest {
         assertEquals(BigInteger.ZERO, fromCompleteList.single { it.id == "master-usdt" }.freeInPlanks)
     }
 
+    @Test
+    fun `testnet balances and detected jettons stay separate from cached mainnet prices`() = runBlocking {
+        val native = nativeTonAsset().copy(chainId = "-3", isTestNet = true)
+        val chain = tonChain().copy(id = "-3", isTestNet = true, assets = listOf(native))
+        val account = tonAccount()
+        val repository = mock(TonSyncDataRepository::class.java)
+        val chainsRepository = mock(ChainsRepository::class.java)
+        `when`(chainsRepository.getChain(chain.id)).thenReturn(chain)
+        `when`(repository.getAccountData(chain, account.tonAccountId())).thenReturn(accountData(55))
+        `when`(repository.getJettonBalances(chain, account.tonAccountId())).thenReturn(
+            JettonsBalances(listOf(jetton("master-a", "DUP", "verified", "7")))
+        )
+        val discovered = mutableListOf<Asset>()
+        val updates = TonBalanceLoader(
+            chain, repository, chainsRepository, persistDiscoveredAssets = { discovered += it }
+        ).loadBalance(setOf(account))
+
+        assertEquals(2, updates.size)
+        assertTrue(updates.all { it.chainId == "-3" })
+        assertNull(discovered.single().priceId)
+    }
+
     private fun MetaAccount.tonAccountId(): String =
         requireNotNull(tonPublicKey).tonAccountId(false)
 

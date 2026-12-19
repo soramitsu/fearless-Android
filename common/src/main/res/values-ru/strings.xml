@@ -913,6 +913,14 @@
   <string name="signing_field_forward_amount">Пересылаемые TON</string>
   <string name="signing_field_gas_limit">Лимит газа</string>
   <string name="signing_field_gas_price">Цена за единицу газа</string>
+  <string name="signing_refresh_fee">Обновить комиссию</string>
+  <string name="signing_estimate_expired">Расчёт комиссии сети устарел. Обновите комиссию и ещё раз проверьте транзакцию.</string>
+  <string name="signing_check_transaction">Проверить статус</string>
+  <string name="signing_transaction_unconfirmed">Пока неизвестно, приняла ли сеть эту транзакцию. Проверьте статус перед повторной отправкой, чтобы не заплатить дважды.\n\n%1$s</string>
+  <string name="signing_prior_submission_found">В сети найдена ваша предыдущая транзакция. Новая транзакция не отправлена.\n\n%1$s</string>
+  <string name="signing_refused_evm_format">Кошелёк поддерживает обычные транзакции и EIP-1559 без списков доступа. Попросите dApp создать совместимую транзакцию.</string>
+  <string name="signing_field_max_gas_price">Максимальная цена за единицу газа</string>
+  <string name="signing_field_max_priority_fee">Максимальная плата за приоритет за единицу газа</string>
   <string name="signing_field_jetton_wallet">Кошелёк джеттона</string>
   <string name="signing_field_max_fee">Максимальная комиссия сети</string>
   <string name="signing_field_function">Функция</string>
@@ -1579,10 +1587,10 @@
     <string name="send_existing_pending">Нужно проверить предыдущий платёж. Откройте «Последний платёж» на экране баланса, чтобы увидеть исходную сумму и повторить тот же платёж. Новая расчётная транзакция не будет отправлена.</string>
     <string name="send_review_changed">Кошелёк, комиссия, баланс или расчёт изменились. Вернитесь к вводу суммы и проверьте платёж заново.</string>
     <string name="send_pending_network_unavailable">Не удаётся проверить исходную сеть сохранённого платежа. Запись платежа сохранена на этом устройстве. Проверка статуса и повторная отправка недоступны.</string>
-    <string name="send_unsupported_account">Этот счёт или токен не поддерживает отправку из данного кошелька. Поддерживаются стандартные токены SPL; отправка Token-2022 недоступна.</string>
-    <string name="send_solana_token2022_unsupported">Этот токен пока нельзя отправить. Эта версия отправляет SOL и стандартные токены SPL, а этот токен использует Token-2022. Он остаётся в вашем кошельке, и вы по-прежнему можете его получать.</string>
+    <string name="send_unsupported_account">Этот счёт или токен не поддерживает отправку из данного кошелька.</string>
+    <string name="send_solana_token2022_unsupported">Отправка токенов с этим расширением Token-2022 не поддерживается. Получать токен по-прежнему можно.</string>
     <string name="send_storage_unavailable">Не удалось проверить сохранённый платёж. Отправка заблокирована во избежание дублирования. Сохраните данные приложения и повторите попытку.</string>
-    <string name="send_bitcoin_address_help">Отправка Bitcoin поддерживает только адреса native SegWit: bc1q в Bitcoin или tb1q в Bitcoin Testnet. Другие типы адресов не могут получить этот перевод.</string>
+    <string name="send_bitcoin_address_help">Введите адрес Bitcoin этой сети. Поддерживаются Legacy, P2SH, native SegWit и Taproot.</string>
     <string name="send_insufficient_spendable">Доступного баланса недостаточно для этой суммы и сетевой комиссии. Неподтверждённые средства Bitcoin сначала должны получить подтверждение.</string>
     <string name="send_bitcoin_dust">Сумма Bitcoin ниже минимального размера выхода. Увеличьте сумму.</string>
     <string name="send_solana_rent">Оставьте достаточно SOL для минимального баланса счёта, сетевой комиссии и создания счёта токена. Уменьшите сумму или добавьте SOL.</string>
@@ -1816,7 +1824,7 @@
   <string name="iroha_connect_permissions">Запрошенные разрешения</string>
   <string name="iroha_connect_resources">Ресурсы</string>
   <string name="iroha_connect_choose_account">Выберите аккаунт для подключения</string>
-  <string name="iroha_connect_no_accounts">Ни в одном кошельке нет аккаунта Taira.</string>
+  <string name="iroha_connect_no_accounts">Ни в одном из ваших кошельков нет аккаунта в этой сети.</string>
   <string name="iroha_connect_connected_account">Подключённый аккаунт</string>
   <string name="iroha_connect_waiting_requests">Подключено. Запросы dApp появятся здесь.</string>
   <string name="iroha_connect_review_transfer">Запрос на перевод</string>
@@ -1839,7 +1847,7 @@
   <string name="iroha_connect_error_invalid_link">Эта ссылка IrohaConnect недействительна.</string>
   <string name="iroha_connect_error_retired_link">Этот dApp использует устаревшую версию IrohaConnect. Попросите его обновиться.</string>
   <string name="iroha_connect_error_unknown_network">Эта ссылка для сети, которую Fearless не поддерживает.</string>
-  <string name="iroha_connect_error_network_unavailable">SORA Nexus пока недоступна для IrohaConnect.</string>
+  <string name="iroha_connect_error_network_unavailable">SORA Minamoto пока недоступна для IrohaConnect.</string>
   <string name="iroha_connect_error_wrong_node">В ссылке указан ретранслятор, который не является узлом этой сети.</string>
   <string name="iroha_connect_error_connection_lost">Соединение с dApp потеряно.</string>
   <string name="iroha_connect_error_open_timeout">dApp не открыл сессию вовремя.</string>

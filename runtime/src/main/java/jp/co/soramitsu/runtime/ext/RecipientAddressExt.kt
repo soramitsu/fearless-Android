@@ -1,13 +1,16 @@
 package jp.co.soramitsu.runtime.ext
 
+import jp.co.soramitsu.common.data.network.bitcoin.BitcoinPaymentAddress
 import jp.co.soramitsu.common.data.network.solana.SolanaPublicKeyCodec
+import jp.co.soramitsu.core.models.Ecosystem
 import jp.co.soramitsu.core.utils.isValidAddress
+import jp.co.soramitsu.runtime.multiNetwork.chain.ton.isValidTonAddress
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
 
 /**
- * Whether [address] is a well-formed send recipient for this chain. App-owned Bitcoin and Solana networks
+ * Whether [address] is a well-formed send recipient for this chain. App-owned networks
  * carry the legacy Substrate ecosystem value, so they are recognized first and checked in their own format:
- * a Bitcoin address of the chain's network that the wallet can pay, or a 32-byte base58 Solana address.
+ * a payable Bitcoin address, a 32-byte base58 Solana address, or an I105 address with its ledger's prefix.
  * Solana account rules (programs, token accounts, off-curve keys) are checked against the chain when the
  * payment is quoted. Every other chain keeps its ecosystem's format check.
  */
@@ -15,20 +18,22 @@ fun Chain.isValidRecipientAddress(address: String): Boolean {
     val normalized = address.trim()
     if (normalized.isEmpty()) return false
     return when {
-        isUniversalWalletBitcoin() -> normalizedBitcoinAddress(normalized) != null
+        isUniversalWalletBitcoin() -> bitcoinRecipient(normalized) != null
         isUniversalWalletSolana() -> runCatching { SolanaPublicKeyCodec.decode(normalized) }.isSuccess
+        isUniversalWalletIroha() -> normalizedIrohaAddress(normalized) != null
+        ecosystem == Ecosystem.Ton -> normalized.isValidTonAddress(isTestNet)
         else -> isValidAddress(normalized)
     }
 }
 
 /**
  * Whether [first] and [second] name the same account on this chain. A bech32 Bitcoin address may be written in
- * upper or lower case, so Bitcoin addresses compare in their canonical lowercase form; others compare exactly.
+ * upper or lower case, so only witness addresses are folded to lowercase. Base58 remains case-sensitive.
  */
 fun Chain.isSameRecipientAddress(first: String, second: String): Boolean {
     if (isUniversalWalletBitcoin()) {
-        val canonicalFirst = normalizedBitcoinAddress(first.trim())
-        val canonicalSecond = normalizedBitcoinAddress(second.trim())
+        val canonicalFirst = bitcoinRecipient(first.trim())
+        val canonicalSecond = bitcoinRecipient(second.trim())
         if (canonicalFirst != null && canonicalSecond != null) return canonicalFirst == canonicalSecond
     }
     return first == second
@@ -36,3 +41,8 @@ fun Chain.isSameRecipientAddress(first: String, second: String): Boolean {
 
 /** Bitcoin and Solana: payments planned, checked and quoted by the network's own service, not Substrate rules. */
 fun Chain.isAppOwnedPaymentNetwork(): Boolean = isUniversalWalletBitcoin() || isUniversalWalletSolana()
+
+private fun Chain.bitcoinRecipient(address: String): String? {
+    val network = universalWalletBitcoinIndexerNetwork() ?: return null
+    return runCatching { BitcoinPaymentAddress.decode(address, network).address }.getOrNull()
+}

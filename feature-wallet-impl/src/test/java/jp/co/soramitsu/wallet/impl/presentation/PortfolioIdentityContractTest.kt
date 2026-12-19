@@ -15,12 +15,15 @@ class PortfolioIdentityContractTest {
     fun `TON only wallet is scoped to TON but hybrid wallet keeps all networks`() {
         assertEquals(
             tonMainnetChainId,
-            forcedPortfolioChainId(false, setOf(WalletEcosystem.Ton))
+            forcedPortfolioChainId(false, setOf(WalletEcosystem.Ton), savedChainId = null)
         )
+        assertEquals("-3", forcedPortfolioChainId(false, setOf(WalletEcosystem.Ton), savedChainId = "-3"))
+        assertEquals(tonMainnetChainId, forcedPortfolioChainId(false, setOf(WalletEcosystem.Ton), savedChainId = "1"))
         assertNull(
             forcedPortfolioChainId(
                 isPendulumMode = false,
-                supportedEcosystems = setOf(WalletEcosystem.Ton, WalletEcosystem.Substrate)
+                supportedEcosystems = setOf(WalletEcosystem.Ton, WalletEcosystem.Substrate),
+                savedChainId = null
             )
         )
     }

@@ -34,6 +34,13 @@ class TonRemoteAssetTrustTest {
         assertEquals(AssetMetadataTrust.Unverified, jetton("master-b", "DUP", "none").metadataTrust())
     }
 
+    @Test
+    fun `testnet jettons never receive mainnet prices`() {
+        val mapped = jetton("master-a", "DUP", "verified").toChainAssetLocal("-3")
+        assertNull(mapped.priceId)
+        assertEquals("master-a", mapped.currencyId)
+    }
+
     private fun jetton(master: String, symbol: String, verification: String): JettonBalance {
         return JettonBalance(
             balance = "1",

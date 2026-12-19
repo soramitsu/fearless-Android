@@ -25,6 +25,7 @@ import jp.co.soramitsu.common.utils.IgnoredOnEquals
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
 import jp.co.soramitsu.walletconnect.impl.presentation.WCDelegate
 import jp.co.soramitsu.walletconnect.impl.presentation.awaitErrorDialog
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -183,20 +184,26 @@ class SessionProposalFlowTest {
 
     @Test
     fun approvalFailureShowsTheErrorAndClosingRejectsSilently() {
-        coEvery { interactor.approveSession(any(), any(), any(), any(), any()) } answers {
-            arg<(Throwable) -> Unit>(4)(IllegalStateException("relay down"))
+        val relayFailure = CompletableDeferred<Throwable>()
+        coEvery { interactor.approveSession(any(), any(), any(), any(), any()) } coAnswers {
+            arg<(Throwable) -> Unit>(4)(relayFailure.await())
         }
         every { interactor.silentRejectSession(any(), any(), any()) } answers { secondArg<() -> Unit>()() }
         val viewModel = viewModel()
 
+        // The combined screen state and the error dialog are delivered independently.
         viewModel.onApproveClick()
+        viewModel.awaitState { it.approving }
+        viewModel.onApproveClick()
+        relayFailure.complete(IllegalStateException("relay down"))
         val dialog = viewModel.awaitErrorDialog { it.message == "relay down" }
+        viewModel.awaitState { !it.approving }
         dialog.positiveClick()
 
         assertEquals("string:${R.string.common_error_general_title}", dialog.title)
-        verify { interactor.silentRejectSession(proposal, any(), any()) }
-        verify { router.back() }
-        assertFalse(viewModel.state.value.approving)
+        coVerify(exactly = 1) { interactor.approveSession(proposal, any(), any(), any(), any()) }
+        verify(exactly = 1) { interactor.silentRejectSession(proposal, any(), any()) }
+        verify(exactly = 1) { router.back() }
     }
 
     @Test

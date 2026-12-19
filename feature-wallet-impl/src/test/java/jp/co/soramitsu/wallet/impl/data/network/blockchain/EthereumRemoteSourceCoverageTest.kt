@@ -15,8 +15,10 @@ import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
 import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumChainConnection
 import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumConnectionPool
 import jp.co.soramitsu.wallet.impl.WalletTestModels
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.balance.InMemoryPreferences
 import jp.co.soramitsu.wallet.impl.data.network.model.response.NewHeadsNotificationExtended
 import jp.co.soramitsu.wallet.impl.domain.model.Transfer
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
@@ -25,6 +27,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.web3j.crypto.Credentials
+import org.web3j.crypto.Hash
 import org.web3j.crypto.RawTransaction
 import org.web3j.crypto.SignedRawTransaction
 import org.web3j.crypto.TransactionDecoder
@@ -37,6 +40,8 @@ import org.web3j.protocol.core.Response
 import org.web3j.protocol.core.methods.request.Transaction
 import org.web3j.protocol.core.methods.response.EthBlock
 import org.web3j.protocol.core.methods.response.EthCall
+import org.web3j.protocol.core.methods.response.EthChainId
+import org.web3j.protocol.core.methods.response.EthTransaction
 import org.web3j.protocol.core.methods.response.EthEstimateGas
 import org.web3j.protocol.core.methods.response.EthGasPrice
 import org.web3j.protocol.core.methods.response.EthGetBalance
@@ -54,10 +59,13 @@ class EthereumRemoteSourceCoverageTest {
     private val service = mockk<HttpService>()
     private val connection = mockk<EthereumChainConnection>()
     private val pool = mockk<EthereumConnectionPool>()
-    private val source = EthereumRemoteSource(pool)
+    private val preferences = InMemoryPreferences()
+    private val journal = EvmSendJournal(preferences, pool, mockk(relaxed = true))
+    private val source = EthereumRemoteSource(pool, journal)
 
     init {
         every { connection.web3j } returns web3j
+        coEvery { connection.awaitWeb3j() } returns web3j
         every { connection.service } returns service
         coEvery { pool.await(CHAIN_ID) } returns connection
     }
@@ -147,9 +155,112 @@ class EthereumRemoteSourceCoverageTest {
     }
 
     @Test
+    fun `a node without priority fee support falls back to its legacy gas price`(): Unit = runBlocking {
+        every { web3j.ethGetBlockByNumber(any(), any()) } returns request(block("0xa"))
+        every { service.send(any(), MaxPriorityFeePerGas::class.java) } returns MaxPriorityFeePerGas().apply {
+            error = Response.Error(-32_601, "Method not found")
+        }
+        every { web3j.ethGasPrice() } returns request(EthGasPrice().apply { result = "0x11" })
+        val raw = RawTransaction.createTransaction(BigInteger.ONE, null, BigInteger.valueOf(90_000), TOKEN_CONTRACT, BigInteger.ZERO, "0xa9059cbb")
+
+        val signed = decode(source.signRawTransaction(CHAIN_ID, raw, PRIVATE_KEY).getOrThrow())
+
+        assertEquals(BigInteger.valueOf(17), signed.gasPrice)
+        assertEquals("a9059cbb", signed.data)
+        assertEquals(BigInteger.valueOf(90_000), signed.gasLimit)
+        verify(exactly = 0) { web3j.ethEstimateGas(any()) }
+    }
+
+    @Test
+    fun `a dynamic fee call fills only missing nonce and gas and keeps both dApp caps`(): Unit = runBlocking {
+        stubNode()
+        val estimate = slot<Transaction>()
+        every { web3j.ethEstimateGas(capture(estimate)) } returns request(EthEstimateGas().apply { result = "0xc350" })
+        val raw = RawTransaction.createTransaction(
+            1L, null, null, TOKEN_CONTRACT, BigInteger.TEN, "0xdeadbeef", BigInteger.ONE, BigInteger.valueOf(33)
+        )
+
+        val signed = decode(source.signRawTransaction(CHAIN_ID, raw, PRIVATE_KEY).getOrThrow())
+        val tx = signed.transaction as Transaction1559
+        assertEquals(1L, tx.chainId)
+        assertEquals(BigInteger.valueOf(33), tx.maxFeePerGas)
+        assertEquals(BigInteger.ONE, tx.maxPriorityFeePerGas)
+        assertEquals(BigInteger.valueOf(9), tx.nonce)
+        assertEquals(BigInteger.valueOf(50_000), tx.gasLimit)
+        assertEquals("0xdeadbeef", estimate.captured.data)
+        assertEquals("0xa", estimate.captured.value)
+        assertEquals("deadbeef", tx.data)
+        assertEquals(BigInteger.TEN, tx.value)
+        verify(exactly = 0) { web3j.ethGasPrice() }
+        verify(exactly = 0) { web3j.ethGetBlockByNumber(any(), any()) }
+    }
+
+    @Test
+    fun `a raw transaction waits for a connecting client before reading the nonce`(): Unit = runBlocking {
+        every { connection.web3j } returns null
+        coEvery { connection.awaitWeb3j() } returns web3j
+        stubNode()
+        val raw = RawTransaction.createTransaction(null, BigInteger.TEN, BigInteger.valueOf(90_000), TOKEN_CONTRACT, BigInteger.ZERO, "0x1234")
+
+        val signed = decode(source.signRawTransaction(CHAIN_ID, raw, PRIVATE_KEY).getOrThrow())
+
+        assertEquals(BigInteger.valueOf(9), signed.nonce)
+        assertEquals(BigInteger.TEN, signed.gasPrice)
+    }
+
+    @Test
+    fun `transaction readiness times out while waiting for either the chain or its client`() = runTest {
+        coEvery { pool.await("56") } coAnswers { awaitCancellation() }
+        coEvery { connection.awaitWeb3j() } coAnswers { awaitCancellation() }
+
+        assertEquals(null, pool.awaitTransactionNode("56"))
+        assertEquals(null, pool.awaitTransactionNode(CHAIN_ID))
+        verify(exactly = 0) { web3j.ethSendRawTransaction(any()) }
+    }
+
+    @Test
+    fun `both absent type two fees are estimated without changing transaction type`(): Unit = runBlocking {
+        stubNode()
+        val raw = RawTransaction.createTransaction(
+            1L, BigInteger.ONE, BigInteger.valueOf(50_000), TOKEN_CONTRACT, BigInteger.ZERO, "0x0102", null, null
+        )
+
+        val signed = decode(source.signRawTransaction(CHAIN_ID, raw, PRIVATE_KEY).getOrThrow())
+
+        val tx = signed.transaction as Transaction1559
+        assertEquals(BigInteger.valueOf(12), tx.maxFeePerGas)
+        assertEquals(BigInteger.valueOf(2), tx.maxPriorityFeePerGas)
+    }
+
+    @Test
+    fun `a missing dynamic tip can never exceed the requested cap`(): Unit = runBlocking {
+        stubNode()
+        val raw = RawTransaction.createTransaction(
+            1L, BigInteger.ONE, BigInteger.valueOf(50_000), TOKEN_CONTRACT, BigInteger.ZERO, "0x0102", null, BigInteger.ONE
+        )
+
+        val signed = decode(source.signRawTransaction(CHAIN_ID, raw, PRIVATE_KEY).getOrThrow())
+
+        val tx = signed.transaction as Transaction1559
+        assertEquals(BigInteger.ONE, tx.maxFeePerGas)
+        assertEquals(BigInteger.ONE, tx.maxPriorityFeePerGas)
+    }
+
+    @Test
+    fun `a dynamic fee on another network is refused even if the request is complete`(): Unit = runBlocking {
+        val raw = RawTransaction.createTransaction(
+            56L, BigInteger.ONE, BigInteger.valueOf(50_000), TOKEN_CONTRACT, BigInteger.ZERO, "0x0102", BigInteger.ONE, BigInteger.TEN
+        )
+
+        assertTrue(source.signRawTransaction(CHAIN_ID, raw, PRIVATE_KEY).isFailure)
+        verify(exactly = 0) { web3j.ethSendRawTransaction(any()) }
+    }
+
+    @Test
     fun `signing fails without a node service or when the node cannot give a nonce`(): Unit = runBlocking {
         val noService = mockk<EthereumChainConnection>()
         every { noService.web3j } returns web3j
+        coEvery { noService.awaitWeb3j() } returns web3j
         every { noService.service } returns null
         coEvery { pool.await("56") } returns noService
         every { web3j.ethGetTransactionCount(any(), any()) } returns request(
@@ -168,31 +279,59 @@ class EthereumRemoteSourceCoverageTest {
     fun `a signed raw transaction is sent and node rejections are reported`(): Unit = runBlocking {
         val raw = RawTransaction.createEtherTransaction(BigInteger.ONE, BigInteger.ONE, BigInteger.valueOf(21_000), RECIPIENT, BigInteger.ONE)
         val sent = slot<String>()
-        every { web3j.ethSendRawTransaction(capture(sent)) } returns request(EthSendTransaction().apply { result = "0xhash" })
+        every { web3j.ethSendRawTransaction(capture(sent)) } answers { request(EthSendTransaction().apply { result = Hash.sha3(sent.captured) }) }
 
-        assertEquals("0xhash", source.sendRawTransaction(CHAIN_ID, raw, PRIVATE_KEY).getOrThrow())
+        val hash = source.sendRawTransaction(CHAIN_ID, raw, PRIVATE_KEY).getOrThrow()
+        assertEquals(Hash.sha3(sent.captured), hash)
         assertEquals(credentials.address, decode(sent.captured).from)
 
         every { web3j.ethSendRawTransaction(any()) } returns request(
-            EthSendTransaction().apply { error = Response.Error(-32_000, "nonce too low") }
+            EthSendTransaction().apply { error = Response.Error(-32_000, "insufficient funds") }
         )
         val rejection = source.sendRawTransaction(CHAIN_ID, raw, PRIVATE_KEY).exceptionOrNull()
 
-        assertEquals("Error ethSendRawTransaction for chain with id = 1, error: nonce too low", rejection?.message)
+        assertEquals("Error ethSendRawTransaction for chain with id = 1, error: insufficient funds", rejection?.message)
+    }
+
+    @Test
+    fun `latest dynamic price and gas limit must fit the exact reviewed utility asset amount`(): Unit = runBlocking {
+        stubNode()
+        every { web3j.ethEstimateGas(any()) } returns request(EthEstimateGas().apply { result = "0x5208" })
+        val transfer = Transfer(credentials.address, RECIPIENT, BigDecimal("12.34"), tokenAsset, BigDecimal("0.0000252"))
+        val oneWeiLess = transfer.copy(estimateFee = BigDecimal("0.0000251999"))
+        assertTrue(source.performTransfer(chain, oneWeiLess, PRIVATE_KEY).exceptionOrNull() is EvmFeeChanged)
+        assertTrue(source.performTransfer(chain, transfer.copy(estimateFee = null), PRIVATE_KEY).exceptionOrNull() is EvmFeeChanged)
+        every { web3j.ethEstimateGas(any()) } returns request(EthEstimateGas().apply { result = "0x5209" })
+        assertTrue(source.performTransfer(chain, transfer, PRIVATE_KEY).exceptionOrNull() is EvmFeeChanged)
+        verify(exactly = 0) { web3j.ethGasPrice() }
+        verify(exactly = 0) { web3j.ethSendRawTransaction(any()) }
+        assertEquals(null, journal.pending(transfer))
+    }
+
+    @Test
+    fun `a legacy price spike cannot silently increase an approved transfer fee`(): Unit = runBlocking {
+        stubNode()
+        every { service.send(any(), MaxPriorityFeePerGas::class.java) } throws java.io.IOException()
+        every { web3j.ethEstimateGas(any()) } returns request(EthEstimateGas().apply { result = "0x5208" })
+        every { web3j.ethGasPrice() } returns request(EthGasPrice().apply { result = "0xd" })
+        val transfer = Transfer(credentials.address, RECIPIENT, BigDecimal("12.34"), nativeAsset, BigDecimal("0.0000252"))
+        assertTrue(source.performTransfer(chain, transfer, PRIVATE_KEY).exceptionOrNull() is EvmFeeChanged)
+        verify(exactly = 0) { web3j.ethSendRawTransaction(any()) }
     }
 
     @Test
     fun `a wallet transfer is built, signed for its chain and sent`(): Unit = runBlocking {
         stubNode()
         every { web3j.ethEstimateGas(any()) } returns request(EthEstimateGas().apply { result = "0x5208" })
-        every { web3j.ethGasPrice() } returns request(EthGasPrice().apply { result = "0x64" })
         val sent = slot<String>()
-        every { web3j.ethSendRawTransaction(capture(sent)) } returns request(EthSendTransaction().apply { result = "0xsent" })
-        val transfer = Transfer(credentials.address, RECIPIENT, BigDecimal("12.34"), nativeAsset)
+        every { web3j.ethSendRawTransaction(capture(sent)) } answers { request(EthSendTransaction().apply { result = Hash.sha3(sent.captured) }) }
+        val transfer = Transfer(credentials.address, RECIPIENT, BigDecimal("12.34"), nativeAsset, BigDecimal("0.0000252"))
 
         val hash = source.performTransfer(chain, transfer, PRIVATE_KEY).getOrThrow()
 
-        assertEquals("0xsent", hash)
+        assertEquals(Hash.sha3(sent.captured), hash)
+        verify(exactly = 0) { web3j.ethGasPrice() }
+        assertEquals(null, journal.pending(transfer))
         val signed = decode(sent.captured)
         val payload = signed.transaction as Transaction1559
         assertEquals(1L, payload.chainId)
@@ -202,12 +341,66 @@ class EthereumRemoteSourceCoverageTest {
     }
 
     @Test
+    fun `native transfer recovers a lost reply using its own signed hash on the right chain`(): Unit = runBlocking {
+        stubNode()
+        every { web3j.ethEstimateGas(any()) } returns request(EthEstimateGas().apply { result = "0x5208" })
+        every { web3j.ethGasPrice() } returns request(EthGasPrice().apply { result = "0x64" })
+        val sent = slot<String>()
+        every { web3j.ethSendRawTransaction(capture(sent)) } throws java.io.IOException("timeout")
+        every { web3j.ethChainId() } returns request(EthChainId().apply { result = "0x1" })
+        every { web3j.ethGetTransactionByHash(any()) } answers {
+            request(EthTransaction().apply {
+                result = org.web3j.protocol.core.methods.response.Transaction().apply { hash = Hash.sha3(sent.captured) }
+            })
+        }
+        val transfer = Transfer(credentials.address, RECIPIENT, BigDecimal("12.34"), nativeAsset, BigDecimal("0.0000252"))
+        val hash = source.performTransfer(chain, transfer, PRIVATE_KEY).getOrThrow()
+        assertEquals(Hash.sha3(sent.captured), hash)
+        verify(exactly = 1) { web3j.ethGetTransactionByHash(hash) }
+        verify(exactly = 1) { web3j.ethSendRawTransaction(any()) }
+    }
+
+    @Test
+    fun `mismatched node result and network leave both native submission paths uncertain`(): Unit = runBlocking {
+        stubNode()
+        every { web3j.ethEstimateGas(any()) } returns request(EthEstimateGas().apply { result = "0x5208" })
+        every { web3j.ethGasPrice() } returns request(EthGasPrice().apply { result = "0x64" })
+        val sent = slot<String>()
+        every { web3j.ethSendRawTransaction(capture(sent)) } returns request(EthSendTransaction().apply { result = "0xforeign" })
+        every { web3j.ethChainId() } returns request(EthChainId().apply { result = "0x38" })
+        val transfer = Transfer(credentials.address, RECIPIENT, BigDecimal("12.34"), nativeAsset, BigDecimal("0.0000252"))
+        val error = source.performTransfer(chain, transfer, PRIVATE_KEY).exceptionOrNull() as EvmBroadcastUnknown
+        assertEquals(Hash.sha3(sent.captured), error.transactionHash)
+        val metadataKey = preferences.keysWithPrefixes(setOf("evm.pending."), 8, 512, 4096, true)
+            .single { it.endsWith(".nonce." + error.transactionHash) }
+        assertEquals(decode(sent.captured).nonce.toString(), preferences.getString(metadataKey)?.substringBefore(' '))
+        val second = source.performTransfer(chain, transfer.copy(estimateFee = BigDecimal.ONE), PRIVATE_KEY).exceptionOrNull()
+        assertEquals(error.transactionHash, (second as EvmBroadcastUnknown).transactionHash)
+        verify(exactly = 1) { web3j.ethGetTransactionCount(any(), any()) }
+        verify(exactly = 1) { web3j.ethSendRawTransaction(any()) }
+        val raw = RawTransaction.createEtherTransaction(BigInteger.ONE, BigInteger.ONE, BigInteger.valueOf(21_000), RECIPIENT, BigInteger.ONE)
+        val rawError = source.sendRawTransaction(CHAIN_ID, raw, PRIVATE_KEY).exceptionOrNull() as EvmBroadcastUnknown
+        assertEquals(Hash.sha3(sent.captured), rawError.transactionHash)
+        verify(exactly = 0) { web3j.ethGetTransactionByHash(any()) }
+    }
+
+    @Test
+    fun `the payment identity must match the network and signing address`(): Unit = runBlocking {
+        val transfer = Transfer(credentials.address, RECIPIENT, BigDecimal.ONE, nativeAsset, BigDecimal.ONE)
+        val wrongChain = WalletTestModels.chain(id = "56", name = "Other", ecosystem = Ecosystem.Ethereum)
+        assertTrue(source.performTransfer(wrongChain, transfer, PRIVATE_KEY).isFailure)
+        assertTrue(source.performTransfer(chain, transfer.copy(sender = SENDER), PRIVATE_KEY).isFailure)
+        verify(exactly = 0) { web3j.ethGetTransactionCount(any(), any()) }
+        verify(exactly = 0) { web3j.ethSendRawTransaction(any()) }
+    }
+
+    @Test
     fun `a wallet transfer the node cannot build is not signed`(): Unit = runBlocking {
         stubNode()
         every { web3j.ethGetTransactionCount(any(), any()) } returns request(
             EthGetTransactionCount().apply { error = Response.Error(-32_000, "busy") }
         )
-        val transfer = Transfer(credentials.address, RECIPIENT, BigDecimal("12.34"), nativeAsset)
+        val transfer = Transfer(credentials.address, RECIPIENT, BigDecimal("12.34"), nativeAsset, BigDecimal("0.0000252"))
 
         val failure = source.performTransfer(chain, transfer, PRIVATE_KEY).exceptionOrNull()
 

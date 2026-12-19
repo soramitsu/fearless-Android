@@ -24,6 +24,10 @@ internal class OkHttpIrohaConnectSocketFactory(baseClient: OkHttpClient) : Iroha
             interceptors().clear()
             networkInterceptors().clear()
         }
+        // Redirects must never forward the session token to a different origin.
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .cookieJar(okhttp3.CookieJar.NO_COOKIES)
         .pingInterval(0, TimeUnit.SECONDS)
         .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.SECONDS)

@@ -50,9 +50,13 @@ class BitcoinBalanceSync(
         network: BitcoinKeyDerivation.Network = BitcoinKeyDerivation.Network.Mainnet,
         baseUrl: String? = null,
         gapLimit: Int? = null,
-        maxLookahead: Int = BitcoinReceiveDiscovery.DEFAULT_MAX_LOOKAHEAD
+        maxLookahead: Int = BitcoinReceiveDiscovery.DEFAULT_MAX_LOOKAHEAD,
+        includeWrapped: Boolean = false,
+        requireCurrent: () -> Unit = {}
     ): BitcoinAccountBalanceSyncResult {
         val accountDiscovery = discovery.discoverAccount(
+            includeWrapped = includeWrapped,
+            requireCurrent = requireCurrent,
             mnemonic = mnemonic,
             passphrase = passphrase,
             network = network,

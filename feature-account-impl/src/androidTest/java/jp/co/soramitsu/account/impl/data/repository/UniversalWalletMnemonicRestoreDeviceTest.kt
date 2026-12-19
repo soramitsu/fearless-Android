@@ -65,7 +65,8 @@ class UniversalWalletMnemonicRestoreDeviceTest {
         chain(UniversalWalletRegistry.bitcoinTestnet.id).copy(isTestNet = true),
         chain(UniversalWalletRegistry.bitcoinMainnet.id),
         chain(UniversalWalletRegistry.solanaMainnet.id),
-        chain(UniversalWalletRegistry.taira.id).copy(isTestNet = true)
+        chain(UniversalWalletRegistry.taira.id).copy(isTestNet = true),
+        chain(UniversalWalletRegistry.nexus.id)
     ).associateBy(Chain::id)
 
     @Test
@@ -175,7 +176,7 @@ class UniversalWalletMnemonicRestoreDeviceTest {
         val nexus = UniversalWalletRegistry.nexus
         val substrate = expected.getAsJsonObject("substrate")
         val iroha = expected.getAsJsonObject("iroha")
-        assertEquals(setOf(bitcoinId, UniversalWalletRegistry.bitcoinTestnet.id, solanaId, taira.id), wallet.chainAccounts.keys)
+        assertEquals(setOf(bitcoinId, UniversalWalletRegistry.bitcoinTestnet.id, solanaId, taira.id, nexus.id), wallet.chainAccounts.keys)
         assertEquals(substrate["publicKeyHex"].asString, wallet.substratePublicKey?.toHexString(false))
         val addresses = chains.mapValues { (_, chain) -> requireNotNull(wallet.address(chain)) }.toMutableMap()
         assertEquals(substrate["polkadotAddress"].asString, addresses["polkadot"])
@@ -204,8 +205,7 @@ class UniversalWalletMnemonicRestoreDeviceTest {
         assertTrue(offline.chain.assets.isEmpty())
         assertTrue(taira.enabledByDefault)
         assertFalse(nexus.enabledByDefault)
-        assertFalse(chains.containsKey(nexus.id))
-        addresses[nexus.id] = projection.address
+        assertEquals(projection.address, addresses[nexus.id])
 
         assertEquals(expected.getAsJsonObject("ton")["addressNonBounceable"].asString, addresses["-239"])
         assertEquals(

@@ -1,6 +1,7 @@
 package jp.co.soramitsu.walletconnect.impl.presentation
 
 import co.jp.soramitsu.walletconnect.model.WalletConnectRequest
+import java.math.BigInteger
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -8,8 +9,16 @@ import kotlinx.coroutines.sync.withLock
 internal sealed interface SignedRequest {
     class Response(val result: String) : SignedRequest
 
-    /** Retried as these exact bytes, so a failed broadcast never becomes a second transaction. */
-    class Transaction(val chainId: String, val signedTransaction: String) : SignedRequest
+    /** Before submission the signed bytes may be retried. Once submitted, only their status may be checked. */
+    class Transaction(
+        val chainId: String,
+        val signedTransaction: String,
+        val journalEntry: WalletConnectBroadcastJournal.Entry? = null,
+        val signedNonce: BigInteger? = null
+    ) : SignedRequest {
+        @Volatile
+        var needsLookup = false
+    }
 }
 
 /**
@@ -21,8 +30,16 @@ internal class WalletConnectSignedRequests {
     private val mutex = Mutex()
     private val signed = HashMap<RequestId, Record>()
 
+    /** A reopened preview of an already signed request must show exactly the original fees. */
+    suspend fun reviewedTransaction(request: WalletConnectRequest): PreparedEvmTransaction? = mutex.withLock {
+        val record = signed[RequestId(request.topic, request.request.id)] ?: return@withLock null
+        requireRequest(record.content == RequestContent(request)) { "The request id was already used" }
+        record.review
+    }
+
     suspend fun responseFor(
         request: WalletConnectRequest,
+        review: PreparedEvmTransaction? = null,
         sign: suspend () -> SignedRequest,
         broadcast: suspend (SignedRequest.Transaction) -> String
     ): String = mutex.withLock {
@@ -31,11 +48,17 @@ internal class WalletConnectSignedRequests {
         val recorded = signed[id]
         // One id is signed for once: a dApp reusing it for other content is refused, never signed again.
         requireRequest(recorded == null || recorded.content == content) { "The request id was already used" }
-        val entry = recorded?.signed ?: sign().also { signed[id] = Record(content, it) }
+        requireRequest(recorded == null || recorded.review === review) { "Review the previously signed transaction again" }
+        val entry = recorded?.signed ?: sign().also {
+            review?.signed = it
+            signed[id] = Record(content, it, review)
+        }
         when (entry) {
             is SignedRequest.Response -> entry.result
             is SignedRequest.Transaction -> broadcast(entry).also { hash ->
-                signed[id] = Record(content, SignedRequest.Response(hash))
+                val response = SignedRequest.Response(hash)
+                review?.signed = response
+                signed[id] = Record(content, response, review)
             }
         }
     }
@@ -50,7 +73,7 @@ internal class WalletConnectSignedRequests {
         )
     }
 
-    private class Record(val content: RequestContent, val signed: SignedRequest)
+    private class Record(val content: RequestContent, val signed: SignedRequest, val review: PreparedEvmTransaction?)
 
     companion object {
         /** Shared by every interactor: Hilt creates one per screen, a retry may come from a new one. */

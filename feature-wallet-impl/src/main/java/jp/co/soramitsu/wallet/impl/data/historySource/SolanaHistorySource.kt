@@ -3,6 +3,7 @@ package jp.co.soramitsu.wallet.impl.data.historySource
 import java.math.BigInteger
 import jp.co.soramitsu.common.data.model.CursorPage
 import jp.co.soramitsu.common.data.network.solana.SolanaIndexerRoutes
+import jp.co.soramitsu.common.data.network.solana.SolanaPublicKeyCodec
 import jp.co.soramitsu.common.data.network.solana.SolanaTransactionHistoryException
 import jp.co.soramitsu.common.data.network.solana.SolanaTransactionHistorySync
 import jp.co.soramitsu.common.model.UniversalWalletIndexedOperationType
@@ -15,6 +16,7 @@ import jp.co.soramitsu.fearless_utils.runtime.AccountId
 import jp.co.soramitsu.runtime.ext.universalWalletSolanaIndexerNetwork
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
 import jp.co.soramitsu.wallet.impl.data.network.subquery.ExplorerOnlyHistoryException
+import jp.co.soramitsu.wallet.impl.data.repository.tranfser.NativeSendRpcEndpoints
 import jp.co.soramitsu.wallet.impl.domain.interfaces.TransactionFilter
 import kotlinx.coroutines.CancellationException
 import jp.co.soramitsu.wallet.impl.domain.model.Operation
@@ -49,7 +51,9 @@ class SolanaHistorySource(
                 network = network,
                 baseUrl = historyUrl,
                 before = cursor,
-                limit = limit
+                limit = limit,
+                decimals = chainAsset.precision,
+                rpcEndpoints = { NativeSendRpcEndpoints.resolve(chain) }
             )
         } catch (error: CancellationException) {
             throw error
@@ -60,8 +64,7 @@ class SolanaHistorySource(
         } catch (_: SolanaIndexerRoutes.SolanaIndexerRouteException) {
             return CursorPage(null, emptyList())
         } catch (_: Exception) {
-            // No indexer data: a 404 (no deployment for this cluster), a service for another cluster, an outage or
-            // an unreadable page. The explorer link replaces the list; cached operations stay as they are.
+            // Keep cached operations and the explorer link when no provider can verify this page.
             throw ExplorerOnlyHistoryException()
         }
         val operations = page.transactions.mapNotNull { transaction ->
@@ -118,9 +121,9 @@ class SolanaHistorySource(
             return SolanaHistoryAsset(network.nativeAsset.id, isNative = true)
         }
 
-        val mint = listOfNotNull(id, currencyId)
-            .firstOrNull { it.isNotBlank() && it != network.nativeAsset.id }
-            ?: return null
+        if (isNative == true) return null
+        val mint = setOfNotNull(id, currencyId)
+            .singleOrNull { runCatching { SolanaPublicKeyCodec.decode(it) }.isSuccess } ?: return null
 
         return SolanaHistoryAsset(mint, isNative = false)
     }

@@ -121,6 +121,11 @@ perl -0pi -e \
   "$fixture/feature-wallet-impl/src/main/java/jp/co/soramitsu/wallet/impl/di/WalletFeatureModule.kt"
 expect_failure "production DI signer injection" "$fixture" "production DI construction must use the audited unavailable-signer default"
 
+fixture="$(new_fixture production-di-wrapped-injection)"
+sed -i.bak 's/wrappedAccounts = wrappedAccounts,/irohaTransferSigner = ReviewedIrohaTransferSigner,/' \
+  "$fixture/feature-wallet-impl/src/main/java/jp/co/soramitsu/wallet/impl/di/WalletFeatureModule.kt"
+expect_failure "production DI signer substituted for Bitcoin discovery" "$fixture" "production DI construction must use the audited unavailable-signer default"
+
 fixture="$(new_fixture production-di-send-controls-removed)"
 node - "$fixture/feature-wallet-impl/src/main/java/jp/co/soramitsu/wallet/impl/di/WalletFeatureModule.kt" <<'NODE'
 const fs = require('node:fs');
@@ -216,6 +221,21 @@ import org.hyperledger.iroha.sdk.tx.SignedTransactionHasher;' \
 rm -f "$fixture/iroha-sdk-bridge/src/main/java/jp/co/soramitsu/iroha/bridge/IrohaTransferBridge.java.bak"
 expect_failure "production bridge imports defective SDK hasher" "$fixture" \
   "must not import the pinned defective SignedTransactionHasher"
+
+fixture="$(new_fixture retained-private-seed)"
+printf 'import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters;\n' > \
+  "$fixture/iroha-sdk-bridge/src/main/java/jp/co/soramitsu/iroha/bridge/RetainedSeed.java"
+expect_failure "private seed wrapper" "$fixture" "provider-owned private seed copy"
+
+fixture="$(new_fixture working-seed-wipe-removed)"
+sed -i.bak '/Arrays.fill(workingSeed/d' \
+  "$fixture/iroha-sdk-bridge/src/main/java/jp/co/soramitsu/iroha/bridge/IrohaTransferBridge.java"
+expect_failure "working seed cleanup removed" "$fixture" "bridge source invariant"
+
+fixture="$(new_fixture signature-self-check-removed)"
+sed -i.bak '/if (!verifier.verifySignature(signature))/d' \
+  "$fixture/iroha-sdk-bridge/src/main/java/jp/co/soramitsu/iroha/bridge/IrohaTransferBridge.java"
+expect_failure "signature self-verification removed" "$fixture" "bridge source invariant"
 
 fixture="$(new_fixture compact-boundary-test-removed)"
 sed -i.bak \

@@ -150,6 +150,19 @@ class RootViewModelSessionTest {
         coVerify(exactly = 1) { ton.disconnect(CONNECTION.identity()) }
     }
 
+    @Test fun `testnet QR session keeps its network through approval and success`() {
+        val event = event(BridgeMethod.SEND_TRANSACTION).copy(connection = CONNECTION.copy(source = ConnectionSource.QR_TESTNET))
+        every { ton.eventsFlow() } returns flowOf(event)
+        coEvery { ton.prepareSignRequest(any(), any(), true) } returns SIGN_REQUEST
+        coEvery { router.openTonSignRequestWithResult(any(), any(), any()) } returns Result.success("boc" to "0xhash")
+        model()
+        coVerify(exactly = 1) { ton.getChain(true) }
+        coVerify(exactly = 0) { ton.getChain(false) }
+        verify(exactly = 1) {
+            router.openOperationSuccess("0xhash", "-3", "text-${R.string.success_message_transaction_sent}", any())
+        }
+    }
+
     @Test fun `an approved transfer that broadcasts reports success`() {
         val event = event(BridgeMethod.SEND_TRANSACTION)
         every { ton.eventsFlow() } returns flowOf(event)

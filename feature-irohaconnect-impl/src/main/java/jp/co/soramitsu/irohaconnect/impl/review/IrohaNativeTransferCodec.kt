@@ -1,0 +1,105 @@
+package jp.co.soramitsu.irohaconnect.impl.review
+
+import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectCrypto
+import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectEncoding
+import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectProfiles
+import jp.co.soramitsu.irohaconnect.impl.protocol.NoritoBytes
+import java.math.BigDecimal
+
+/**
+ * Offline codec for the staged native payment path. No key access, transport or production binding.
+ * The app keeps its unavailable signer until the separate Android activation checks pass.
+ */
+internal object IrohaNativeTransferCodec {
+    private const val FRAME_HEADER_BYTES = 40
+    private const val GAS_UNITS = 180L
+    private const val TTL_MS = 60_000L
+    private const val MAX_REFINEMENTS = 4
+    private const val SCHEMA = "7ab5ff9c572efb316deac478f19209c5"
+    private val decimal = Regex("(0|[1-9][0-9]{0,153})(\\.[0-9]{1,9})?")
+
+    /** Caller supplies wire and asset facts from the same pinned Torii origin, plus root_fees_v1. */
+    data class Terms(
+        val networkId: String,
+        val prefix: Int,
+        val dataModelVersion: Int,
+        val signedTransactionSchema: String,
+        val assetDefinition: String,
+        val scale: Int,
+        val feeAssetDefinition: String,
+        val baseFee: String,
+        val perByteFee: String,
+        val perInstructionFee: String,
+        val perGasUnitFee: String
+    )
+
+    data class Request(
+        val expected: IrohaConnectTransactionExpectation,
+        val destination: String,
+        val amount: String,
+        val creationTimeMs: Long
+    )
+
+    class Quote internal constructor(
+        internal val request: Request,
+        val review: IrohaConnectTransactionReview,
+        val fee: String,
+        val frameBytes: Int
+    )
+
+    class Signed(val bytes: ByteArray, val transactionHashHex: String)
+
+    /** The fee cap changes the signed payload length. Require a stable fee before exposing a review. */
+    fun quote(request: Request, terms: Terms): Quote {
+        val expected = request.expected
+        val profile = requireNotNull(IrohaConnectProfiles.forPrefix(expected.networkPrefix))
+        require(expected.networkIdLiteral == profile.networkId.literal && terms.networkId == expected.networkIdLiteral)
+        require(terms.prefix == profile.networkPrefix && terms.dataModelVersion == 4 && terms.signedTransactionSchema == SCHEMA)
+        require(terms.assetDefinition == profile.nativeAssetDefinition && terms.scale == 9 && terms.feeAssetDefinition == terms.assetDefinition)
+        val amount = units(request.amount)
+        require(amount.signum() > 0)
+        val fixed = units(terms.baseFee) + units(terms.perInstructionFee) + units(terms.perGasUnitFee) * BigDecimal.valueOf(GAS_UNITS)
+        val perByte = units(terms.perByteFee)
+        var fee = fixed
+        repeat(MAX_REFINEMENTS) {
+            val payload = payload(request, amount, fee)
+            val frameBytes = FRAME_HEADER_BYTES + payload.size
+            val next = fixed + perByte * BigDecimal.valueOf(frameBytes.toLong())
+            if (fee.compareTo(next) == 0) {
+                val review = IrohaConnectTransactionReviewer.review(payload, expected).review
+                val limit = review.fee.chargeLimits.single()
+                require(limit.asset.definitionId == terms.feeAssetDefinition && limit.maxAmount.toBigDecimal().compareTo(fee) == 0)
+                return Quote(request, review, limit.maxAmount, frameBytes)
+            }
+            fee = next
+        }
+        throw IllegalArgumentException("No stable native transfer fee")
+    }
+
+    /** Only packages a verified, externally supplied signature for the exact unexpired review. */
+    fun finalize(approved: Quote, freshTerms: Terms, signature: ByteArray, nowMs: Long): Signed {
+        val request = approved.request
+        require(nowMs >= request.creationTimeMs && nowMs - request.creationTimeMs < TTL_MS)
+        val current = quote(request, freshTerms)
+        require(current.review == approved.review && current.fee == approved.fee && current.frameBytes == approved.frameBytes)
+        val payload = payload(request, units(request.amount), units(current.fee))
+        val key = IrohaConnectEncoding.unhex(request.expected.signingPublicKeyHex)
+        val hash = IrohaConnectCrypto.irohaHash(payload)
+        val signed = signature.copyOf()
+        require(IrohaConnectCrypto.ed25519Verify(key, hash, signed))
+        val vector = NoritoBytes.u64(signed.size.toLong()) + NoritoBytes.concat(signed.map { NoritoBytes.compactField(byteArrayOf(it)) })
+        val bytes = byteArrayOf(1) + NoritoBytes.compactStruct(listOf(NoritoBytes.compactField(vector), payload, byteArrayOf(0)))
+        val intentHash = IrohaConnectCrypto.irohaHash(NoritoBytes.u32(0) + NoritoBytes.compactField(payload))
+        return Signed(bytes, IrohaConnectEncoding.hex(intentHash))
+    }
+
+    private fun payload(request: Request, amount: BigDecimal, fee: BigDecimal) =
+        IrohaConnectTransactionReviewer.encodeNativeTransfer(
+            request.expected, request.destination, amount, fee, request.creationTimeMs, TTL_MS
+        )
+
+    private fun units(value: String): BigDecimal {
+        require(decimal.matches(value))
+        return BigDecimal(value)
+    }
+}

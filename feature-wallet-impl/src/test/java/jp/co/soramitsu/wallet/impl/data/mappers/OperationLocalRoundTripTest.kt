@@ -77,6 +77,23 @@ class OperationLocalRoundTripTest {
         assertNull(local.call)
     }
 
+    @Test
+    fun `legacy Iroha placeholders become unknown while verified amounts and other network fees survive`() {
+        val transfer = Operation.Type.Transfer("01", "me", BigInteger.TEN, "them", "me", Operation.Status.COMPLETED, BigInteger.ZERO)
+        val registry = jp.co.soramitsu.common.model.UniversalWalletRegistry
+        for (network in listOf(registry.taira, registry.nexus)) {
+            every { sora.id } returns network.id
+            assertNull((roundTrip(transfer) as Operation.Type.Transfer).fee)
+            assertNull((roundTrip(transfer.copy(fee = null)) as Operation.Type.Transfer).fee)
+            assertEquals(BigInteger.ONE, (roundTrip(transfer.copy(fee = BigInteger.ONE)) as Operation.Type.Transfer).fee)
+            val local = mapOperationToOperationLocalDb(operation(transfer), OperationLocal.Source.APP)
+            assertEquals(transfer, mapOperationLocalToOperation(local, xor, sora).type)
+        }
+        every { sora.id } returns "sora"
+        every { sora.externalApi } returns null
+        assertEquals(transfer, roundTrip(transfer))
+    }
+
     private fun roundTrip(type: Operation.Type): Operation.Type {
         val local = mapOperationToOperationLocalDb(operation(type), OperationLocal.Source.SUBQUERY)
         return mapOperationLocalToOperation(local, xor, sora).type

@@ -24,7 +24,7 @@ object TonConnectStorageKeys {
     private const val LONG_BYTES = 8
     private val DOMAIN = "fearless-ton-connect-row-secret:v1"
         .toByteArray(Charsets.UTF_8)
-    private val VALID_SOURCES = setOf("QR", "WEB")
+    private val VALID_SOURCES = setOf("QR", "WEB", "QR_TESTNET", "WEB_TESTNET")
 
     fun scoped(
         metaId: Long,

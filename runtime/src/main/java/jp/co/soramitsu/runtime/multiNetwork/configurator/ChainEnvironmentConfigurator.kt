@@ -2,6 +2,7 @@ package jp.co.soramitsu.runtime.multiNetwork.configurator
 
 import jp.co.soramitsu.core.models.Ecosystem
 import jp.co.soramitsu.runtime.ext.isUniversalWalletBitcoin
+import jp.co.soramitsu.runtime.ext.isUniversalWalletIroha
 import jp.co.soramitsu.runtime.ext.isUniversalWalletSolana
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
 import jp.co.soramitsu.runtime.multiNetwork.connection.ConnectionPool
@@ -23,7 +24,7 @@ class ChainEnvironmentConfiguratorProvider(
 ) {
     fun provide(chain: Chain): ChainEnvironmentConfigurator {
         return when {
-            chain.isUniversalWalletBitcoin() || chain.isUniversalWalletSolana() -> NativeWalletEnvironmentConfigurator()
+            chain.isUniversalWalletBitcoin() || chain.isUniversalWalletSolana() || chain.isUniversalWalletIroha() -> NativeWalletEnvironmentConfigurator()
             chain.isEthereumChain -> EthereumEnvironmentConfigurator(
                 ethereumConnectionPool
             )

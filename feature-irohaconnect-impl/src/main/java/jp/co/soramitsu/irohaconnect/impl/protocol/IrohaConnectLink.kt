@@ -91,12 +91,14 @@ internal class IrohaConnectLink(
             val profile = IrohaConnectProfiles.forNetworkId(networkId)
             if (profile == null) {
                 val nexus = IrohaConnectProfiles.nexus
-                if (nexus.networkId == null && node.trimEnd('/') == nexus.toriiBaseUrl) {
+                if (node.trimEnd('/') == nexus.toriiBaseUrl) {
                     throw IrohaConnectException(IrohaConnectErrorCode.NETWORK_UNAVAILABLE)
                 }
                 throw IrohaConnectException(IrohaConnectErrorCode.UNKNOWN_NETWORK)
             }
             if (node != profile.toriiBaseUrl) throw IrohaConnectException(IrohaConnectErrorCode.WRONG_NODE)
+
+            if (!profile.pairingAvailable) throw IrohaConnectException(IrohaConnectErrorCode.NETWORK_UNAVAILABLE)
 
             val sid = values.getValue("sid")
             val sidBytes = canonicalBytes(sid, "sid", 32)

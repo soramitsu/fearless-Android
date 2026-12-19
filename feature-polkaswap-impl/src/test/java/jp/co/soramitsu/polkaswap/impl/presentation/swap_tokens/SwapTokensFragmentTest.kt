@@ -9,15 +9,18 @@ import androidx.test.core.app.ApplicationProvider
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import java.time.Duration
 import jp.co.soramitsu.common.presentation.ErrorDialog
 import jp.co.soramitsu.common.presentation.InfoDialog
 import jp.co.soramitsu.common.presentation.LoadingState
 import jp.co.soramitsu.common.resources.ResourceManager
 import jp.co.soramitsu.feature_polkaswap_impl.R
 import jp.co.soramitsu.polkaswap.api.domain.PolkaswapInteractor
+import jp.co.soramitsu.polkaswap.api.domain.SwapScope
 import jp.co.soramitsu.polkaswap.api.presentation.PolkaswapRouter
 import jp.co.soramitsu.polkaswap.impl.FragmentHiltShim
 import jp.co.soramitsu.polkaswap.impl.ShimApplication
+import jp.co.soramitsu.polkaswap.impl.data.SwapSubmissions
 import jp.co.soramitsu.polkaswap.impl.idleMainUntil
 import jp.co.soramitsu.polkaswap.impl.launchHost
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,7 +35,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowSystemClock
-import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = ShimApplication::class)
@@ -56,7 +58,10 @@ class SwapTokensFragmentTest {
     @Before fun setUp() {
         ShadowSystemClock.advanceBy(Duration.ofSeconds(10))
         FragmentHiltShim.viewModel(SwapTokensViewModel::class) { handle ->
-            SwapTokensViewModel(resources, interactor, router, mockk(relaxed = true), handle)
+            SwapTokensViewModel(resources, interactor, router, mockk(relaxed = true), handle, mockk<SwapSubmissions> {
+                coEvery { selection(any()) } returns SwapScope(7L, "sora", "07".repeat(32))
+                coEvery { pending(any()) } returns null
+            })
         }
         val host = launchHost()
         fragment = SwapTokensFragment().apply { arguments = SwapTokensFragment.getBundle("sora", null, null) }

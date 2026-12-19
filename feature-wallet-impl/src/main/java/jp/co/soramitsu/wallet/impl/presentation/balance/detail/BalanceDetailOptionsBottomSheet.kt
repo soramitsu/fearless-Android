@@ -13,7 +13,8 @@ class BalanceDetailOptionsBottomSheet(
     private val onExportAccount: () -> Unit,
     private val onSwitchNode: () -> Unit,
     private val onCopy: CopyCallback,
-    private val onClaimReward: (() -> Unit)?
+    private val onClaimReward: (() -> Unit)?,
+    private val wrappedBitcoin: WrappedBitcoinOption? = null
 ) : FixedListBottomSheet(context) {
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -31,6 +32,19 @@ class BalanceDetailOptionsBottomSheet(
 
         item(R.drawable.ic_copy_24, R.string.common_copy_address) {
             onCopy(address)
+        }
+
+        wrappedBitcoin?.let { option ->
+            val action = if (option.enabled) R.string.bitcoin_bip49_disable else R.string.bitcoin_bip49_enable
+            item(R.drawable.ic_info_white_24, action) {
+                val message = if (option.enabled) R.string.bitcoin_bip49_disable_notice else R.string.bitcoin_bip49_enable_notice
+                androidx.appcompat.app.AlertDialog.Builder(context)
+                    .setTitle(action)
+                    .setMessage(context.getString(message, option.chainName, address))
+                    .setPositiveButton(action) { _, _ -> option.confirm() }
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show()
+            }
         }
 
         onClaimReward?.let { claimReward ->

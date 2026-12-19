@@ -44,6 +44,21 @@ class TonConnectDaoTest : DaoTest<TonConnectDao>(
     }
 
     @Test
+    fun transportListsBothNetworksButLookupAndDisconnectAreExact() = runBlocking {
+        val main = jp.co.soramitsu.coredb.model.TonConnectionLocal(
+            META_ID, "1".repeat(64), "dApp", "icon", CLIENT_URL, ConnectionSource.QR
+        )
+        dao.insertTonConnection(main)
+        dao.insertTonConnection(main.copy(source = ConnectionSource.QR_TESTNET, clientId = "2".repeat(64)))
+        val rows = dao.getTonConnections(META_ID, ConnectionSource.QR)
+        assertEquals(setOf("QR", "QR_TESTNET"), rows.map { it.source }.toSet())
+        assertTrue(rows.all { it.rowWithinBounds })
+        assertEquals(2, dao.observeTonConnections(META_ID, ConnectionSource.QR).first().size)
+        dao.deleteTonConnection(META_ID, CLIENT_URL, ConnectionSource.QR_TESTNET)
+        assertEquals(main.clientId, dao.getTonConnection(META_ID, CLIENT_URL, ConnectionSource.QR)?.clientId)
+    }
+
+    @Test
     fun oversizedTextNeverLeavesSqlProjection() = runBlocking {
         insertRaw(
             clientId = HOSTILE_TEXT,

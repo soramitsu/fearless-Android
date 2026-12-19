@@ -4,6 +4,8 @@ import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
+import javax.inject.Named
+import javax.inject.Singleton
 import jp.co.soramitsu.account.api.domain.interfaces.AccountRepository
 import jp.co.soramitsu.common.data.network.config.ProductFeatureToggleStore
 import jp.co.soramitsu.common.data.network.config.RemoteConfigFetcher
@@ -12,14 +14,13 @@ import jp.co.soramitsu.core.extrinsic.ExtrinsicService
 import jp.co.soramitsu.polkaswap.api.data.PolkaswapRepository
 import jp.co.soramitsu.polkaswap.api.domain.PolkaswapInteractor
 import jp.co.soramitsu.polkaswap.impl.data.PolkaswapRepositoryImpl
+import jp.co.soramitsu.polkaswap.impl.data.SwapSubmissions
 import jp.co.soramitsu.polkaswap.impl.domain.PolkaswapInteractorImpl
 import jp.co.soramitsu.runtime.di.REMOTE_STORAGE_SOURCE
 import jp.co.soramitsu.runtime.multiNetwork.ChainRegistry
 import jp.co.soramitsu.runtime.multiNetwork.chain.ChainsRepository
 import jp.co.soramitsu.runtime.storage.source.StorageDataSource
 import jp.co.soramitsu.wallet.impl.domain.interfaces.WalletRepository
-import javax.inject.Named
-import javax.inject.Singleton
 
 @InstallIn(SingletonComponent::class)
 @Module
@@ -35,6 +36,7 @@ class PolkaswapFeatureModule {
         featureToggleStore: ProductFeatureToggleStore,
         preferences: Preferences,
         walletRepository: WalletRepository,
+        submissions: SwapSubmissions
     ): PolkaswapRepository {
         return PolkaswapRepositoryImpl(
             remoteConfigFetcher,
@@ -45,6 +47,7 @@ class PolkaswapFeatureModule {
             featureToggleStore,
             preferences,
             walletRepository,
+            submissions
         )
     }
 

@@ -139,6 +139,20 @@ class DappScreenOperationsTest {
     }
 
     @Test
+    fun restoreAndSendUseTheBrowserSessionsApprovedTestnet() = runTest(dispatcher) {
+        val test = connection.copy(source = ConnectionSource.WEB_TESTNET)
+        model.sessionConnection = TonConnectionIdentity(test)
+        coEvery { interactor.getConnection(TonConnectionIdentity(test)) } returns test
+        coEvery { interactor.prepareSignRequest(listOf("{}"), 7, true) } returns signRequest
+        val response = model.restoreConnection(page)
+        val item = response.getJSONObject("payload").getJSONArray("items").getJSONObject(0)
+        assertEquals("-3", item.getString("network"))
+        assertEquals("boc", model.send(message(), page).getString("result"))
+        coVerify(exactly = 1) { interactor.getChain(true) }
+        coVerify(exactly = 0) { interactor.getChain(false) }
+    }
+
+    @Test
     fun restorationUsesBoundWalletAndDisconnectDeletesThatIdentity() = runTest(dispatcher) {
         val response = model.restoreConnection(page)
         assertEquals("connect", response.getString("event"))

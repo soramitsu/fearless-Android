@@ -54,6 +54,9 @@ class NativeSendQuoteStore @Inject constructor() {
         val binding: NativeSendBinding
         val review: NativeSendReview
 
+        data class Iroha(override val binding: NativeSendBinding, override val review: NativeSendReview,
+            val payment: IrohaTransferFeeRequest) : Quote
+
         data class Bitcoin(override val binding: NativeSendBinding, override val review: NativeSendReview,
             val plan: BitcoinSendPlan, val changePath: String, val baseUrl: String?) : Quote
 

@@ -7,6 +7,8 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import java.math.BigDecimal
+import java.math.BigInteger
 import jp.co.soramitsu.common.presentation.LoadingState
 import jp.co.soramitsu.common.presentation.dataOrNull
 import jp.co.soramitsu.common.resources.ResourceManager
@@ -39,8 +41,6 @@ import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
-import java.math.BigDecimal
-import java.math.BigInteger
 
 /**
  * Bug 35: a token pair with no route raised an error without a message and of a type the screen does not
@@ -176,7 +176,8 @@ class SwapQuotePipelineTest {
                 SwapTokensFragment.KEY_SELECTED_ASSET_FROM_ID to "xor",
                 SwapTokensFragment.KEY_SELECTED_ASSET_TO_ID to "val"
             )
-        )
+        ),
+        mockk()
     )
 
     private fun asset(id: String, symbol: String): Asset {

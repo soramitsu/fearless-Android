@@ -1,6 +1,58 @@
+## Android TON release checks — 14 December 2026
+
+On an isolated device, upgrade a wallet with existing TON Connect sessions. Confirm they stay on mainnet and that a testnet approval survives restart. Exercise both QR and browser connections and check that removing one network's session preserves the other. Verify the selected network on the Receive QR, history explorer, fee review and transaction confirmation. Confirm testnet holdings never contribute to fiat totals. Retain the APK digest and device results with the tested source revision.
+
+## Android SORA release qualification — 13 December 2026
+
+Repeat the [offline Android wire check](iroha-production-send-readiness.md#verify-the-android-app-codec-on-an-isolated-emulator) after codec or dependency changes. Compare the same two public vectors with the next reviewed SDK and matching address validator. Retain a separate full release app result on a device, including signing, interruption and recovery, before considering activation. Require an authorized settlement receipt for each network.
+
+## WalletConnect transaction recovery — 12 December 2026
+
+Verify interrupted WalletConnect Ethereum payments and bridge calls after a restart. A finalized same-nonce cancellation or reverted replacement must close the old requests without signing or forwarding the old hash. Repeat with a successful speed-up, an unavailable node and a legacy hash-only receipt. Each must retain the guard. Reopen a new request after proven cancellation and verify that the wallet requests fresh approval.
+
+## Payment verification — 12 December 2026
+
+Check Android Bitcoin balances and history on a device with deposits at later BIP84 receive addresses and change from a payment. Repeat with an earlier password wallet. Verify that locking and changing accounts during discovery stops further reads, that More resumes each account feed and that a failed page keeps cached activity. Before adding BIP49, cover the migration funds probe, wallet-specific consent, input fees, signing, review and revocation together.
+
+On a device, compare finalized Solana history with Solscan for an existing associated account, a second owned token account and a legacy SPL payment. Check More after a page containing only unrelated transactions. Verify that a Token-2022 recipient sees the amount after withholding. Confirm the explorer link remains available during RPC outages. Keep unsupported extensions blocked for sending.
+
+On a device, scan Bitcoin payment requests on each network, including a wrong-network request. Check the displayed maximum and fees for every supported recipient type. Verify that changing the network clears a pending Receive request. Check both existing and newly created Token-2022 associated accounts with extension-free mints. Keep unreviewed extensions blocked.
+
+Verify a complete network-bound Minamoto Connect session from the Android app against the public relay. Validate a price feed against the exact Minamoto ledger and XOR definition before showing fiat. Replay a production history response with a settled fee receipt and check both a direct fee and an unrelated sponsored fee.
+
+On the next authorized Android settlement, retain the public entrypoint and signed transaction hashes, the optional transaction hash alias, the final state and the block height. Verify every supplied hash against the local intent. Confirm that a missing or conflicting receipt leaves a single pending payment through restart. Run the isolated data model v4 checks in `docs/iroha-production-send-readiness.md` against the next published SDK and its matching native validator. Retain the source and artifact hashes before considering any change to the production signer.
+
+Keep native payments paused until the Android readiness audit’s release criteria are met. Review provider scratch buffers, JVM key copies and signer lifetime on Android. Verify SDK and deployed wire compatibility, fee mapping, provenance and the pinned SDK hash defect. Run the full R8 release app on device through review, submission, interruption and restart. Record live Android settlement and matching transaction hashes separately for Taira and Minamoto before enabling each network. The previous Taira JVM settlement predates the updated rejection handling. The optimized Android 16 harness verified the updated behavior offline.
+
 ## Send sound checks — 12 December 2026
 
 On a device, check that an accepted send plays the Yatagarasu call once. Repeat after relaunch with Sound effects off, in silent and vibrate modes, and with the wallet in the background. Check that a failed or unsettled send stays silent.
+
+## Native network follow-up — 12 December 2026
+
+Check a fresh installation and an upgraded wallet on a device, including Taira visibility, Minamoto account selection and switching among the four Receive QR codes. Before enabling a SORA send, verify the signer, fee quote, signature, submission and finality against the selected ledger with disposable test accounts. Keep IrohaConnect pairing and signing checks separate from wallet balance and history reads.
+
+## WalletConnect proposal checks
+
+On a test relay, delay an approval response and tap Approve twice. Fail the response and confirm the progress indicator clears. Close the error and verify the relay received one approval and one rejection.
+
+## WalletConnect EVM transaction checks
+
+Test an accepted WalletConnect call with the relay offline. Restart the app and make fee estimation unavailable. Confirm that Retry response returns the original hash and never asks for a key. Check the same call under a new request ID, a revoked account, a different transaction, repeated relay failures, and a late acknowledgement. A new session must never receive the original hash.
+
+For Polkaswap, tap Confirm twice and press Back during submission. Interrupt the app just before a socket write, after admission and after node acceptance. Reopen the quote and preview screens on both SORA networks. Verify that the original account can check its hash without a quote and that no second signature or write occurs. Test exact inclusion, changed accounts, incomplete or pruned history, and a complete expired window spanning a restart. Verify both dispatch results on either side of a runtime change. Keep the result unknown for wrong-index, conflicting or unavailable events. Retry from inclusion after a restart and confirm that a later miss cannot become expiry. Only a terminal result may be dismissed. A new swap requires a fresh review.
+
+For native Ethereum Send, check a token with different decimals from its network currency. Change the gas price or gas limit during review and verify that the signed maximum stays within the confirmed amount. Test a dynamic-fee node without a legacy gas price.
+
+Simulate a lost reply and restart the app. Verify the pending hash in history, on the asset screen and in a matching draft. A status check must never sign or submit another payment. Test both outcomes of a canonical receipt and a finalized replacement that either reverted or canceled the original payment. Verify that the review closes and history updates for each resolved payment.
+
+Keep the matching transfer blocked for stale receipts, missing hashes alone, unavailable finalized state, a higher nonce without the replacement, successful payment replacements and a network change during lookup. Upgrade a device with an older hash-only entry and verify that it still requires the original receipt.
+
+On a device, interrupt fee estimation and retry it. Let a quote expire, refresh it and check that signing requires a new tap. Simulate a lost submission response on a test network. Check the hash notice and verify that checking status does not submit a second transaction.
+
+On a device, verify that no signature is available while a fee is pending, and that the reviewed maximum cost matches the signed call when the node price changes. Check the localized refusal for unsupported access lists.
+
+Recheck contract calls on a newly connected network, with a legacy gas-price provider and with explicit EIP-1559 caps. Compare the reviewed limits and calldata with the signed envelope. Keep response retries bound to the original bytes.
 
 ## Android catalog follow-up
 

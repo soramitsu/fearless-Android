@@ -152,7 +152,10 @@ class TransferServiceCoverageTest {
         coEvery { accountRepository.getEthereumSecrets(1L) } returns null
         coEvery { accountRepository.getTonSecrets(1L) } returns null
 
-        val error = failure { irohaService(chain).getTransferFee(irohaTransfer(chain)) }
+        val service = IrohaTransferService(chain, accountRepository, mockk<IrohaToriiClient>(), mockk {
+            coEvery { quoteNativeFee(any()) } returns BigDecimal("0.01")
+        })
+        val error = failure { service.transfer(irohaTransfer(chain).copy(estimateFee = BigDecimal("0.01"))) }
 
         assertEquals("Iroha transfers require mnemonic root material for Taira", error)
     }
@@ -203,7 +206,7 @@ class TransferServiceCoverageTest {
             name = "Taira",
             isTestNet = true,
             externalApi = if (withHistory) Chain.ExternalApi(staking = null, history = history, crowdloans = null) else null,
-            assets = listOf(WalletTestModels.asset(id = "xor#sora", chainId = network.id, precision = 18))
+            assets = listOf(WalletTestModels.asset(id = network.nativeAsset.id, chainId = network.id, precision = 9).copy(isNative = true))
         )
     }
 

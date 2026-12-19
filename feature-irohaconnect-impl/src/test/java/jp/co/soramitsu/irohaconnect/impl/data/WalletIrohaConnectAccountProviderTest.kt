@@ -87,7 +87,24 @@ class WalletIrohaConnectAccountProviderTest {
     fun shouldListStoredOrRootDerivedTairaAccounts() = runTest {
         val provider = WalletIrohaConnectAccountProvider(repository())
         assertEquals(listOf(account, rootAccount), provider.accounts(taira.chainDiscriminant))
-        assertEquals(emptyList<IrohaConnectAccount>(), provider.accounts(UniversalWalletRegistry.nexus.chainDiscriminant))
+        val prefix = UniversalWalletRegistry.nexus.chainDiscriminant
+        val minamoto = rootAccount.copy(address = IrohaAddressCodec.encode(rootAccount.publicKeyHex, prefix))
+        assertEquals(listOf(minamoto), provider.accounts(prefix))
+        val message = byteArrayOf(7)
+        val signature = provider.sign(minamoto, prefix, message)
+        assertTrue(IrohaConnectCrypto.ed25519Verify(IrohaConnectEncoding.unhex(rootAccount.publicKeyHex), message, signature.signature))
+        expect(IrohaConnectActionError.KEY_MISMATCH) { provider.sign(rootAccount, prefix, message) }
+    }
+
+    @Test
+    fun shouldRejectUnknownPrefixBeforeReadingAnySecret() = runTest {
+        val provider = WalletIrohaConnectAccountProvider(mockk())
+        for (prefix in listOf(0, 12345)) {
+            assertEquals(emptyList<IrohaConnectAccount>(), provider.accounts(prefix))
+            expect(IrohaConnectActionError.ACCOUNT_UNAVAILABLE) {
+                provider.sign(account, prefix, byteArrayOf(1))
+            }
+        }
     }
 
     @Test

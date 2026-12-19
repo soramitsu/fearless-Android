@@ -6,6 +6,7 @@ import io.mockk.mockk
 import io.mockk.verify
 import jp.co.soramitsu.account.api.domain.model.MetaAccount
 import jp.co.soramitsu.androidfoundation.testing.MainCoroutineRule
+import jp.co.soramitsu.common.model.UniversalWalletRegistry
 import jp.co.soramitsu.core.models.Asset
 import jp.co.soramitsu.core.models.ChainAssetType
 import jp.co.soramitsu.core.models.CryptoType
@@ -60,7 +61,12 @@ class AssetSelectViewModelTest {
     private val hubDetected = asset("detected", "USDT", ASSET_HUB_CHAIN_ID, type = ChainAssetType.Unknown)
     private val wnd = asset("wnd", "WND", WESTEND_CHAIN_ID, isUtility = true)
 
+    private val taira = UniversalWalletRegistry.taira.let { asset(it.nativeAsset.id, "XOR", it.id, isUtility = true) }
+    private val minamoto = UniversalWalletRegistry.nexus.let { asset(it.nativeAsset.id, "XOR", it.id, isUtility = true) }
+
     private val chains = listOf(
+        chain(taira.chainId, "SORA Taira Testnet", 1, taira, isTestNet = true),
+        chain(minamoto.chainId, "SORA Minamoto Mainnet", 1, minamoto),
         chain(POLKADOT_CHAIN_ID, "Polkadot", rank = 8, dot),
         chain(ASSET_HUB_CHAIN_ID, "Polkadot Asset Hub", rank = null, hubDot, hubUsdt, hubUsdc, hubDetected),
         chain(WESTEND_CHAIN_ID, "Westend", rank = 108, wnd, isTestNet = true)
@@ -241,6 +247,21 @@ class AssetSelectViewModelTest {
     }
 
     @Test
+    fun `SORA networks are receive only and Taira follows the testnet switch`() = runTest {
+        val assets = listOf(walletAsset(taira, BigInteger.TEN), walletAsset(minamoto, BigInteger.TEN))
+        val receive = bundle(AssetSelectFragment.KEY_PURPOSE to AssetSelectPurpose.RECEIVE.name)
+        val production = viewModel(receive, assets)
+        advanceUntilIdle()
+        assertEquals(minamoto.chainId, production.state.value.assets.single().chainId)
+        preferences.putBoolean(PortfolioPresentationPreferences.showTestnetsKey(WALLET_ID), true)
+        val both = viewModel(receive, assets)
+        val spending = viewModel(sendBundle(), assets)
+        advanceUntilIdle()
+        assertEquals(setOf(taira.chainId, minamoto.chainId), both.state.value.assets.map { it.chainId }.toSet())
+        assertTrue(spending.state.value.assets.isEmpty())
+    }
+
+    @Test
     fun `selecting returns the exact chain and asset`() = runTest {
         val viewModel = viewModel(
             sendBundle(),
@@ -282,7 +303,7 @@ class AssetSelectViewModelTest {
             savedStateHandle = savedStateHandle,
             sharedSendState = sharedSendState,
             portfolioVisibility = bundledPortfolioVisibility(),
-            sendPausePolicy = SendPausePolicy.Unrestricted,
+            sendPausePolicy = SendPausePolicy({ true }, { true }) { error("The picker does not submit transfers") },
             portfolioPreferences = PortfolioPresentationPreferences(preferences)
         )
     }

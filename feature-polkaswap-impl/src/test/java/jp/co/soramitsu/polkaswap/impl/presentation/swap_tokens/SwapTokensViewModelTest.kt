@@ -10,18 +10,22 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
+import java.math.BigDecimal
+import java.math.BigInteger
 import jp.co.soramitsu.common.presentation.LoadingState
 import jp.co.soramitsu.common.resources.ResourceManager
 import jp.co.soramitsu.feature_polkaswap_impl.R
 import jp.co.soramitsu.polkaswap.api.domain.InsufficientLiquidityException
 import jp.co.soramitsu.polkaswap.api.domain.PathUnavailableException
 import jp.co.soramitsu.polkaswap.api.domain.PolkaswapInteractor
+import jp.co.soramitsu.polkaswap.api.domain.SwapScope
 import jp.co.soramitsu.polkaswap.api.domain.models.SwapDetails
 import jp.co.soramitsu.polkaswap.api.models.Market
 import jp.co.soramitsu.polkaswap.api.models.WithDesired
 import jp.co.soramitsu.polkaswap.api.presentation.PolkaswapRouter
 import jp.co.soramitsu.polkaswap.api.presentation.models.SwapDetailsParcelModel
 import jp.co.soramitsu.polkaswap.api.presentation.models.TransactionSettingsModel
+import jp.co.soramitsu.polkaswap.impl.data.SwapSubmissions
 import jp.co.soramitsu.polkaswap.impl.presentation.transaction_settings.TransactionSettingsFragment
 import jp.co.soramitsu.wallet.api.presentation.AssetSelectPurpose
 import jp.co.soramitsu.wallet.api.presentation.WalletRouter
@@ -48,8 +52,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
-import java.math.BigDecimal
-import java.math.BigInteger
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SwapTokensViewModelTest {
@@ -58,6 +60,10 @@ class SwapTokensViewModelTest {
     private val resources = mockk<ResourceManager>(relaxed = true)
     private val interactor = mockk<PolkaswapInteractor>(relaxed = true)
     private val router = mockk<PolkaswapRouter>(relaxed = true)
+    private val submissions = mockk<SwapSubmissions> {
+        coEvery { selection("sora") } returns SwapScope(7, "sora", "07".repeat(32))
+        coEvery { pending(any()) } returns null
+    }
     private val quickInputs = mockk<QuickInputsUseCase>()
     private val settings = MutableSharedFlow<TransactionSettingsModel>(extraBufferCapacity = 1)
     private val assetSelection = MutableSharedFlow<String>(extraBufferCapacity = 1)
@@ -72,6 +78,7 @@ class SwapTokensViewModelTest {
         val config = mockk<jp.co.soramitsu.core.models.Asset>(relaxed = true) {
             every { this@mockk.id } returns id
             every { currencyId } returns "currency-$id"
+            every { chainId } returns "sora"
             every { this@mockk.symbol } returns symbol
             every { precision } returns 2
             every { iconUrl } returns ""
@@ -85,6 +92,8 @@ class SwapTokensViewModelTest {
         }
         return mockk {
             every { this@mockk.token } returns token
+            every { accountId } returns ByteArray(32) { 7 }
+            every { metaId } returns 7L
             every { transferable } returns BigDecimal("100")
         }
     }
@@ -124,7 +133,7 @@ class SwapTokensViewModelTest {
             SwapTokensFragment.KEY_SELECTED_ASSET_FROM_ID to "xor".takeIf { withAssets },
             SwapTokensFragment.KEY_SELECTED_ASSET_TO_ID to "val".takeIf { withAssets }
         ))
-        return SwapTokensViewModel(resources, interactor, router, quickInputs, handle).also { models += it }
+        return SwapTokensViewModel(resources, interactor, router, quickInputs, handle, submissions).also { models += it }
     }
 
     @After fun tearDown() {
@@ -166,11 +175,23 @@ class SwapTokensViewModelTest {
         every { router.openSwapPreviewForResult(any(), capture(parcel)) } returns previewResult
         vm.onPreviewClick(); runCurrent()
         assertEquals(BigInteger("200"), parcel.captured.amount)
+        assertEquals(SwapScope(7, "sora", "07".repeat(32)), parcel.captured.review)
         assertEquals(WithDesired.INPUT, parcel.captured.desired)
         assertFalse(vm.state.value.isLoading)
         previewResult.emit(Activity.RESULT_OK); runCurrent()
         assertEquals(0, vm.state.value.fromAmountInputViewState.tokenAmount.signum())
         assertEquals(0, vm.state.value.toAmountInputViewState.tokenAmount.signum())
+    }
+
+    @Test fun mixedWalletOrNetworkBalancesCannotProduceASwapReview() = runTest(dispatcher) {
+        runCurrent(); enterFromAmount()
+        every { to.accountId } returns ByteArray(32) { 9 }
+        vm.onPreviewClick(); runCurrent()
+        every { to.accountId } returns ByteArray(32) { 7 }
+        val destination = to.token.configuration
+        every { destination.chainId } returns "other"
+        vm.onPreviewClick(); runCurrent()
+        verify(exactly = 0) { router.openSwapPreviewForResult(any(), any()) }
     }
 
     @Test fun missingFeeOrUnavailableBalancePreventsPreview() = runTest(dispatcher) {
@@ -320,7 +341,7 @@ class SwapTokensViewModelTest {
         val handle = SavedStateHandle(
             mapOf(SwapTokensFragment.KEY_SELECTED_CHAIN_ID to "sora", SwapTokensFragment.KEY_SELECTED_ASSET_FROM_ID to "xor")
         )
-        val onlySource = SwapTokensViewModel(resources, interactor, router, quickInputs, handle).also { models += it }
+        val onlySource = SwapTokensViewModel(resources, interactor, router, quickInputs, handle, submissions).also { models += it }
         runCurrent()
 
         onlySource.marketAlertConfirmed()

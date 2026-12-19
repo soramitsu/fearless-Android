@@ -176,11 +176,11 @@ object IrohaConnectTransactionReviewer {
 
     private class DecodedAsset(val definition: ByteArray, val review: IrohaConnectReviewAsset)
 
-    private fun readAssetDefinition(archive: ByteArray, label: String): DecodedAsset {
+    private fun readAssetDefinition(archive: ByteArray, label: String, networkPrefix: Int): DecodedAsset {
         val definition = readElementBytes(archive, 16, label)
         val versioned = byteArrayOf(ASSET_DEFINITION_VERSION.toByte()) + definition
         val definitionId = base58(versioned + IrohaConnectCrypto.blake3(versioned).copyOf(4))
-        return DecodedAsset(definition, IrohaConnectReviewAsset(definitionId, IrohaConnectProfiles.knownAssets[definitionId]))
+        return DecodedAsset(definition, IrohaConnectReviewAsset(definitionId, IrohaConnectProfiles.assetSymbol(networkPrefix, definitionId)))
     }
 
     /** Returns the dataspace id, or null for an unscoped holding. */
@@ -259,7 +259,7 @@ object IrohaConnectTransactionReviewer {
             if (kindBytes.size != 4) invalid("feePayment charge kind must be a u32")
             val kindTag = reader(kindBytes, "kind").readU32("kind")
             if (kindTag > 1) unsupported("feePayment uses an unknown charge kind")
-            val asset = readAssetDefinition(entry.readField("assetDefinitionId"), "feePayment.assetDefinitionId")
+            val asset = readAssetDefinition(entry.readField("assetDefinitionId"), "feePayment.assetDefinitionId", networkPrefix)
             val maxAmount = readQuantity(entry.readField("maxAmount"), "feePayment.maxAmount")
             entry.done()
             DecodedFeeLimit(kindTag.toInt(), asset, maxAmount)
@@ -332,7 +332,7 @@ object IrohaConnectTransactionReviewer {
         transfer.done()
         val source = reader(body.readField("source"), "transfer.source")
         val sourceOwner = readAccount(source.readField("owner"), "transfer.source.owner", networkPrefix)
-        val asset = readAssetDefinition(source.readField("definition"), "transfer.source.definition")
+        val asset = readAssetDefinition(source.readField("definition"), "transfer.source.definition", networkPrefix)
         val scope = readScope(source.readField("scope"), "transfer.source.scope")
         source.done()
         val quantity = readQuantity(body.readField("quantity"), "transfer.quantity")
@@ -564,9 +564,53 @@ object IrohaConnectTransactionReviewer {
 
     // ------------------------------------------------------------------------------------------------------------
 
+    /** Reuses the reviewed Norito encoders for a single authority-paid, unscoped native XOR transfer. */
+    internal fun encodeNativeTransfer(
+        expected: IrohaConnectTransactionExpectation,
+        destination: String,
+        amount: java.math.BigDecimal,
+        feeCap: java.math.BigDecimal,
+        creationTimeMs: Long,
+        ttlMs: Long
+    ): ByteArray {
+        val id = requireNotNull(IrohaNetworkId.parse(expected.networkIdLiteral))
+        val profile = requireNotNull(IrohaConnectProfiles.forNetworkId(id))
+        require(profile.networkPrefix == expected.networkPrefix)
+        fun account(literal: String): DecodedAccount {
+            val info = IrohaAddressCodec.parse(literal, profile.networkPrefix)
+            return DecodedAccount(info.i105, IrohaConnectEncoding.unhex(info.publicKeyHex))
+        }
+        fun quantity(value: java.math.BigDecimal): DecodedQuantity {
+            val canonical = value.stripTrailingZeros().let { if (it.scale() < 0) it.setScale(0) else it }
+            require(canonical.signum() > 0 && canonical.scale() <= 9 && canonical.unscaledValue().bitLength() <= MAX_NUMERIC_BITS)
+            return DecodedQuantity(canonical.unscaledValue(), twosBytes(canonical.unscaledValue()), canonical.scale())
+        }
+        val authority = account(expected.authority)
+        require(authority.publicKey.contentEquals(IrohaConnectEncoding.unhex(expected.signingPublicKeyHex)))
+        require(expected.authority != destination && creationTimeMs > 0 && ttlMs in 1..60_000L)
+        val encoded = profile.nativeAssetDefinition.fold(BigInteger.ZERO) { result, letter ->
+            val digit = BASE58_ALPHABET.indexOf(letter)
+            require(digit >= 0)
+            result * BigInteger.valueOf(58) + BigInteger.valueOf(digit.toLong())
+        }.toByteArray()
+        require(encoded.size == 21 && encoded.first().toInt() == ASSET_DEFINITION_VERSION)
+        val asset = readAssetDefinition(encodeAssetDefinition(encoded.copyOfRange(1, 17)), "native XOR", profile.networkPrefix)
+        require(asset.review.definitionId == profile.nativeAssetDefinition)
+        val transfer = DecodedExecutable.Transfer(authority, asset, null, quantity(amount), account(destination))
+        val fee = DecodedFee(null, null, null, listOf(DecodedFeeLimit(0, asset, quantity(feeCap))), null)
+        return cstruct(
+            NoritoBytes.concat(NoritoBytes.u32(0), cfield(id.toBytes())), encodeAccount(authority.publicKey),
+            NoritoBytes.u64(creationTimeMs), encodeExecutable(transfer), option(NoritoBytes.u64(ttlMs)),
+            option(null), encodeFee(fee), encodeMetadata(emptyList()), byteArrayOf(0)
+        )
+    }
+
     fun review(txBytes: ByteArray, expected: IrohaConnectTransactionExpectation): ReviewedIrohaConnectTransaction {
         if (txBytes.isEmpty() || txBytes.size > MAX_PAYLOAD_BYTES) invalid("payload size is out of range")
         val networkId = IrohaNetworkId.parse(expected.networkIdLiteral) ?: invalid("the session NetworkId is not canonical")
+        if (IrohaConnectProfiles.forNetworkId(networkId)?.networkPrefix != expected.networkPrefix) {
+            throw IrohaConnectTransactionException(IrohaConnectTransactionErrorCode.WRONG_NETWORK, "session address prefix does not match ledger")
+        }
         val payload = reader(txBytes, "payload")
 
         val domain = reader(payload.readField("domain"), "payload.domain")

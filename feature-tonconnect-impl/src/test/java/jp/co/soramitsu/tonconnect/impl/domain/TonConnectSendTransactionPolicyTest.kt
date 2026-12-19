@@ -66,7 +66,6 @@ class TonConnectSendTransactionPolicyTest {
             WALLET.toString(userFriendly = false).uppercase(),
             WALLET.toString(userFriendly = true, bounceable = true),
             WALLET.toString(userFriendly = true, bounceable = false),
-            WALLET.toString(userFriendly = true, testOnly = true),
             WALLET.toString(userFriendly = true, urlSafe = false)
         )
 
@@ -74,6 +73,20 @@ class TonConnectSendTransactionPolicyTest {
             assertTrue(from, TonConnectSendTransactionPolicy.isFromWallet(from, WALLET))
             assertEquals(NOW + 300, validUntil(request(from = from)))
         }
+    }
+
+    @Test
+    fun testnetHonorsTheSessionAndRejectsCrossNetworkFields() {
+        val from = WALLET.toString(userFriendly = true, testOnly = true)
+        val recipient = RECIPIENT.toString(userFriendly = true, testOnly = true)
+        val payment = request(from = from, network = "-3", messages = listOf(message(address = recipient)))
+        assertEquals(NOW + 300, validUntil(payment, testnet = true))
+        assertEquals(NOW + 300, validUntil(payment.copy(networkValue = null), testnet = true))
+        assertThrows(BridgeError.Exception::class.java) {
+            validUntil(payment.copy(networkValue = "-239"), testnet = true)
+        }
+        assertRejected(request(from = from))
+        assertRejected(request(messages = listOf(message(address = recipient))))
     }
 
     @Test
@@ -130,12 +143,13 @@ class TonConnectSendTransactionPolicyTest {
         assertEquals(BridgeError.BAD_REQUEST, error.error)
     }
 
-    private fun validUntil(request: TonConnectSignRequest): Long {
+    private fun validUntil(request: TonConnectSignRequest, testnet: Boolean = false): Long {
         return TonConnectSendTransactionPolicy.validUntilToSign(
             request = request,
             wallet = WALLET,
             nowSeconds = NOW,
-            maxMessages = MAX_MESSAGES
+            maxMessages = MAX_MESSAGES,
+            testnet = testnet
         )
     }
 

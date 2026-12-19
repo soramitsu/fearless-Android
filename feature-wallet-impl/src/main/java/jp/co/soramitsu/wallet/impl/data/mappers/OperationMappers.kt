@@ -28,6 +28,7 @@ import jp.co.soramitsu.coredb.model.OperationLocal
 import jp.co.soramitsu.feature_wallet_impl.R
 import jp.co.soramitsu.polkaswap.api.models.Market
 import jp.co.soramitsu.polkaswap.api.models.toMarkets
+import jp.co.soramitsu.runtime.ext.isUniversalWalletIroha
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
 import jp.co.soramitsu.wallet.api.presentation.formatters.formatCryptoDetailFromPlanks
 import jp.co.soramitsu.wallet.api.presentation.formatters.formatCryptoFromPlanks
@@ -168,7 +169,8 @@ fun mapOperationLocalToOperation(
                 amount = amount!!,
                 receiver = receiver!!,
                 sender = sender!!,
-                fee = fee,
+                // Older Iroha history persisted zero as a placeholder for a missing settlement.
+                fee = fee?.takeUnless { it.signum() == 0 && chain.isUniversalWalletIroha() && source != OperationLocal.Source.APP },
                 status = mapOperationStatusLocalToOperationStatus(status),
                 hash = hash
             )
@@ -812,7 +814,7 @@ private suspend fun Operation.createTransferDetailsState(
             ),
             TitleValueViewState(
                 title = resourceManager.getString(R.string.choose_amount_fee),
-                value = operationType.fee?.formatFee(chainAsset)
+                value = operationType.fee?.formatFee(chainAsset) ?: resourceManager.getString(R.string.common_unknown)
             )
         )
     )

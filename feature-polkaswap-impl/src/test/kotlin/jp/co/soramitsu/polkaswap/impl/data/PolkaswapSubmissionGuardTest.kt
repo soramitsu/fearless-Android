@@ -11,11 +11,13 @@ import jp.co.soramitsu.core.models.Asset
 import jp.co.soramitsu.core.models.ChainNode
 import jp.co.soramitsu.core.models.Ecosystem
 import jp.co.soramitsu.core.models.IChain
+import jp.co.soramitsu.core.rpc.FinalizedExtrinsicReader
 import jp.co.soramitsu.core.runtime.ChainConnection
 import jp.co.soramitsu.fearless_utils.runtime.RuntimeSnapshot
 import jp.co.soramitsu.fearless_utils.wsrpc.SocketService
 import jp.co.soramitsu.fearless_utils.wsrpc.state.SocketStateMachine
 import jp.co.soramitsu.polkaswap.api.domain.PolkaswapInteractor
+import jp.co.soramitsu.polkaswap.api.domain.SwapScope
 import jp.co.soramitsu.polkaswap.api.models.WithDesired
 import jp.co.soramitsu.runtime.multiNetwork.ChainRegistry
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
@@ -164,7 +166,7 @@ class PolkaswapSubmissionGuardTest {
         private val extrinsicService: ExtrinsicService = Mockito.mock(
             ExtrinsicService::class.java
         ) { invocation ->
-            if (invocation.method.name == "submitExtrinsic") submitAttempts++
+            if (invocation.method.name.startsWith("submit")) submitAttempts++
             Mockito.RETURNS_DEFAULTS.answer(invocation)
         }
 
@@ -302,6 +304,10 @@ class PolkaswapSubmissionGuardTest {
                 )
             ).thenReturn(BigInteger.TEN)
 
+            val finality = mock<FinalizedExtrinsicReader>()
+            whenever(finality.anchor(soraMainChainId)).thenReturn(
+                FinalizedExtrinsicReader.Anchor("0x" + soraMainChainId, BigInteger.ONE, "0x" + "aa".repeat(32))
+            )
             return PolkaswapRepositoryImpl(
                 remoteConfigFetcher = remoteConfigFetcher,
                 remoteStorage = remoteStorage,
@@ -310,7 +316,8 @@ class PolkaswapSubmissionGuardTest {
                 accountRepository = accountRepository,
                 featureToggleStore = toggleStore,
                 preferences = preferences,
-                walletRepository = walletRepository
+                walletRepository = walletRepository,
+                submissions = SwapSubmissions(accountRepository, chainRegistry, preferences, finality)
             ).swap(
                 chainId = requestChainId,
                 dexId = 0,
@@ -320,7 +327,8 @@ class PolkaswapSubmissionGuardTest {
                 limit = limit,
                 filter = "Disabled",
                 markets = emptyList(),
-                desired = WithDesired.INPUT
+                desired = WithDesired.INPUT,
+                review = SwapScope(7L, soraMainChainId, "07".repeat(32))
             )
         }
 

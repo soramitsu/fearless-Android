@@ -51,6 +51,7 @@ class TonConnectionDetailsViewModel @Inject constructor(
     private val proofPayload: String? = savedStateHandle[TonConnectionDetailsFragment.TON_PROOF_PAYLOAD_KEY]
 
     private val selectedWalletId = MutableStateFlow<Long?>(null)
+    private val selectedTestnet = MutableStateFlow(false)
     private val isApproving = MutableStateFlow(false)
     private val isRejecting = MutableStateFlow(false)
 
@@ -80,15 +81,17 @@ class TonConnectionDetailsViewModel @Inject constructor(
     val state: StateFlow<TonConnectionDetailsViewState> = combine(
         walletItemsFlow,
         isApproving,
-        isRejecting
-    ) { walletItems, isApproving, isRejecting ->
-        val chain = tonConnectInteractor.getChain()
+        isRejecting,
+        selectedTestnet
+    ) { walletItems, isApproving, isRejecting, testnet ->
+        val chain = tonConnectInteractor.getChain(testnet)
 
         val requiredNetworksSelectorState = SelectorState(
             title = resourceManager.getString(R.string.connection_required_networks),
             subTitle = chain.name,
             iconUrl = chain.icon,
-            actionIcon = null
+            actionIcon = null,
+            clickable = false
         )
 
         val reviewDappInfo = InfoItemSetViewState(
@@ -107,7 +110,8 @@ class TonConnectionDetailsViewModel @Inject constructor(
             requiredNetworksSelectorState = requiredNetworksSelectorState,
             wallets = walletItems,
             approving = isApproving,
-            rejecting = isRejecting
+            rejecting = isRejecting,
+            testnet = testnet
         )
     }.stateIn(this, SharingStarted.Eagerly, TonConnectionDetailsViewState.default)
 
@@ -138,10 +142,16 @@ class TonConnectionDetailsViewModel @Inject constructor(
         }
     }
 
+    override fun onTestnetChanged(testnet: Boolean) {
+        if (!isApproving.value && !isRejecting.value) selectedTestnet.value = testnet
+    }
+
     override fun onApproveClick() {
         if (WalletSessionLock.isLocked()) return
         val selectedWalletId = selectedWalletId.value ?: return
-        if (isApproving.value) return
+        // Do not approve a network while its name is still being loaded.
+        val testnet = state.value.testnet
+        if (isApproving.value || isRejecting.value || selectedTestnet.value != testnet) return
         isApproving.value = true
 
         launch {
@@ -163,14 +173,14 @@ class TonConnectionDetailsViewModel @Inject constructor(
             @Suppress("SwallowedException")
             val proof: TONProof.Result? = proofPayload?.let {
                 try {
-                    tonConnectInteractor.requestProof(selectedWalletId, app, proofPayload)
+                    tonConnectInteractor.requestProof(selectedWalletId, app, proofPayload, testnet)
                 } catch (e: Exception) {
                     tonConnectRouter.backWithResult(TonConnectionDetailsFragment.TON_CONNECT_RESULT_KEY to JsonBuilder.connectEventError(BridgeError.BAD_REQUEST).toString())
                     return@launch
                 }
             }
 
-            val json = JsonBuilder.connectEventSuccess(tonPublicKey, proof, null)
+            val json = JsonBuilder.connectEventSuccess(tonPublicKey, proof, null, testnet)
 
             tonConnectRouter.backWithResult(TonConnectionDetailsFragment.TON_CONNECT_RESULT_KEY to json.toString())
         }

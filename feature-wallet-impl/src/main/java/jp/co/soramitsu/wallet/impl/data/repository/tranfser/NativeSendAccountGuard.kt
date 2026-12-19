@@ -1,6 +1,8 @@
 package jp.co.soramitsu.wallet.impl.data.repository.tranfser
 
 import jp.co.soramitsu.account.api.domain.interfaces.AccountRepository
+import jp.co.soramitsu.common.utils.IrohaKeyDerivation
+import jp.co.soramitsu.runtime.ext.universalWalletIrohaNetwork
 import jp.co.soramitsu.account.api.domain.model.address
 import jp.co.soramitsu.common.data.secrets.v2.ChainAccountSecrets
 import jp.co.soramitsu.account.api.domain.universalWalletRoot
@@ -41,7 +43,12 @@ class NativeSendAccountGuard(
         jp.co.soramitsu.common.data.storage.pin.WalletViewOnlyAccess.requireSigningAccess()
         if (pausePolicy.isPaused(chain)) throw pausePolicy.pausedError(chain)
         val current = accounts.getSelectedMetaAccount()
-        val latest = if (solanaNetwork != null) currentChain() else chain
+        val iroha = chain.universalWalletIrohaNetwork()
+        val latest = if (solanaNetwork != null || iroha != null) currentChain() else chain
+        if (iroha != null && (latest.id != chain.id || latest.universalWalletIrohaNetwork() != iroha ||
+            latest.externalApi?.history != chain.externalApi?.history || latest.assets.none {
+                it.id == binding.assetId && it.currencyId == binding.currencyId && it.precision == binding.precision && it.isNative == true
+            })) throw NativeSendException(NativeSendException.Code.WALLET_CHANGED)
         if (solanaNetwork != null && (binding.solanaNetwork != solanaNetwork || latest.id != chain.id ||
             latest.universalWalletSolanaIndexerNetwork()?.genesisHash != solanaNetwork.registryGenesisHash ||
             latest.assets.none { it.id == binding.assetId && it.currencyId == binding.currencyId && it.precision == binding.precision })) {
@@ -74,7 +81,13 @@ class NativeSendAccountGuard(
 
     private fun reproducesSender(mnemonic: String, passphrase: String, sender: String): Boolean = try {
         val bitcoin = chain.universalWalletBitcoinIndexerNetwork()
-        if (bitcoin != null) {
+        val iroha = chain.universalWalletIrohaNetwork()
+        if (iroha != null) {
+            val address = IrohaKeyDerivation.deriveAddress(mnemonic, passphrase, chainDiscriminant = iroha.chainDiscriminant)
+            address.account.privateKey.fill(0)
+            address.account.chainCode.fill(0)
+            address.i105 == sender
+        } else if (bitcoin != null) {
             val network = if (bitcoin == BitcoinIndexerRoutes.Network.Mainnet) {
                 BitcoinKeyDerivation.Network.Mainnet
             } else {

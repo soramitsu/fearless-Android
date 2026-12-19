@@ -17,7 +17,7 @@ abstract class TonConnectDao {
     @Query(
         "SELECT " + BOUNDED_TON_CONNECTION_PROJECTION +
             " FROM ton_connection " +
-            "WHERE metaId = :metaId AND source = :source " +
+            "WHERE metaId = :metaId AND source IN (:source, :source || '_TESTNET') " +
             "LIMIT 257"
     )
     abstract fun observeTonConnections(
@@ -28,7 +28,7 @@ abstract class TonConnectDao {
     @Query(
         "SELECT " + BOUNDED_TON_CONNECTION_PROJECTION +
             " FROM ton_connection " +
-            "WHERE metaId = :metaId AND source = :source " +
+            "WHERE metaId = :metaId AND source IN (:source, :source || '_TESTNET') " +
             "LIMIT 257"
     )
     abstract suspend fun getTonConnections(
@@ -114,7 +114,7 @@ private const val BOUNDED_TON_CONNECTION_PROJECTION =
     END AS url,
     CASE
         WHEN typeof(source) = 'text'
-            AND source IN ('QR', 'WEB')
+            AND source IN ('QR', 'WEB', 'QR_TESTNET', 'WEB_TESTNET')
         THEN source ELSE ''
     END AS source,
     CASE WHEN typeof(clientId) = 'text'
@@ -148,7 +148,7 @@ private const val BOUNDED_TON_CONNECTION_PROJECTION =
             AND length(url) <= 4096
             AND length(CAST(url AS BLOB)) <= 16384
             AND typeof(source) = 'text'
-            AND source IN ('QR', 'WEB')
+            AND source IN ('QR', 'WEB', 'QR_TESTNET', 'WEB_TESTNET')
         THEN 1 ELSE 0
     END AS rowWithinBounds
     """

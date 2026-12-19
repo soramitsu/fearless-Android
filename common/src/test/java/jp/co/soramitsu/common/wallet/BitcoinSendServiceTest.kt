@@ -7,6 +7,9 @@ import jp.co.soramitsu.common.data.network.bitcoin.BitcoinEsploraTxStatus
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinEsploraUtxo
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinIndexerClient
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinIndexerRoutes
+import jp.co.soramitsu.common.data.network.bitcoin.BitcoinPaymentAddress
+import jp.co.soramitsu.common.data.network.bitcoin.BitcoinSendPlanner
+import jp.co.soramitsu.common.data.network.bitcoin.BitcoinUtxoSelectionException
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinSendRequest
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinSendService
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinSendServiceException
@@ -29,6 +32,63 @@ class BitcoinSendServiceTest {
         assertEquals(EXPECTED_TXID, prepared.transaction.txid)
         assertEquals(EXPECTED_TX_HEX, prepared.transaction.txHex)
         assertNull(client.lastBroadcastTxHex)
+    }
+
+    @Test
+    fun `quotes sweeps and signs exact standard output scripts without broadening wallet input support`() = runBlocking {
+        val client = FakeBitcoinIndexerClient()
+        val hash = "000102030405060708090a0b0c0d0e0f10111213"
+        val scripts = mapOf(
+            "112D2adLM3UKy4Z4giRbReR6gjWuvHUqB" to "76a914${hash}88ac",
+            "31h38a54tFMrR8kzBnP2241MFD2EUHtGha" to "a914${hash}87",
+            "bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3" to
+                "00201863143c14c5166804bd19203356da136c985678cd4d27a1b8c6329604903262",
+            "bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0" to
+                "512079be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+        )
+        for ((address, script) in scripts) {
+            val recipient = if (address.startsWith("bc")) address.uppercase() else address
+            val decoded = BitcoinPaymentAddress.decode(recipient, BitcoinIndexerRoutes.Network.Mainnet)
+            val send = request().copy(recipientAddress = recipient)
+            val prepared = BitcoinSendService(client).prepare(send)
+            val bytes = script.length / 2
+            val fee = (11 + 68 + 31 + 9 + bytes) * 2L
+            assertEquals(fee, prepared.plan.feeSats)
+            assertEquals(fee, prepared.transaction.feeSats)
+            assertEquals(address, prepared.plan.recipientAddress)
+            assertEquals(true, prepared.transaction.txHex.contains("50c3000000000000" + bytes.toString(16) + script))
+            val sweep = BitcoinSendPlanner(client).plan(0, send.sources, recipient, feeRateSatPerVbyte = 2.0, sendMax = true)
+            assertEquals(fee - 62, sweep.feeSats)
+            assertEquals(100_000 - sweep.feeSats, sweep.amountSats)
+            assertNull(sweep.changeAddress)
+            val dust = assertThrows(BitcoinUtxoSelectionException::class.java) {
+                runBlocking { BitcoinSendService(client).prepare(send.copy(amountSats = decoded.type.dustSats - 1)) }
+            }
+            assertEquals(BitcoinUtxoSelectionException.Code.AMOUNT_BELOW_DUST, dust.code)
+            assertThrows(IllegalArgumentException::class.java) { runBlocking { BitcoinSendService(client).prepare(send.copy(changeAddress = recipient)) } }
+            assertThrows(IllegalArgumentException::class.java) { runBlocking {
+                BitcoinSendService(client).prepare(send.copy(sources = listOf(BitcoinUtxoSource(recipient))))
+            } }
+        }
+        assertNull(client.lastBroadcastTxHex)
+    }
+
+    @Test
+    fun `base58 checksums witness checksums padding and chain are mandatory`() {
+        val main = BitcoinIndexerRoutes.Network.Mainnet
+        val test = BitcoinIndexerRoutes.Network.Testnet
+        for (address in listOf("mfWyW5fc9NUj75YAnFgoRLrjxgLDn2MMth", "2MsFFCK16VhsCcvPXruztdzzcTZEQCbNKjJ",
+            "tb1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3q0sl5k7",
+            "tb1pqqqqp399et2xygdj5xreqhjjvcmzhxw4aywxecjdzew6hylgvsesf3hn0c")) {
+            assertEquals(address, BitcoinPaymentAddress.decode(address, test).address)
+            assertThrows(IllegalArgumentException::class.java) { BitcoinPaymentAddress.decode(address, main) }
+        }
+        for (bad in listOf("112D2adLM3UKy4Z4giRbReR6gjWuvHUqC", "31h38a54tfMrR8kzBnP2241MFD2EUHtGha",
+            "1112D2adLM3UKy4Z4giRbReR6gjWuvHUqB", "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kemeawh",
+            "bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqh2y7hd",
+            "tb1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vpggkg4j")) {
+            assertThrows(IllegalArgumentException::class.java) { BitcoinPaymentAddress.decode(bad, if (bad.startsWith("tb")) test else main) }
+        }
     }
 
     @Test

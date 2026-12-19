@@ -1,5 +1,6 @@
 package jp.co.soramitsu.walletconnect.impl.presentation
 
+import co.jp.soramitsu.walletconnect.domain.WalletConnectEvmReview
 import co.jp.soramitsu.walletconnect.domain.WalletConnectInteractor
 import co.jp.soramitsu.walletconnect.model.WalletConnectProposal
 import co.jp.soramitsu.walletconnect.model.WalletConnectRequest
@@ -34,7 +35,6 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.web3j.crypto.Credentials
 import org.web3j.crypto.ECKeyPair
-import org.web3j.crypto.RawTransaction
 import org.web3j.crypto.Sign
 import org.web3j.crypto.StructuredDataEncoder
 import java.math.BigInteger
@@ -50,6 +50,7 @@ class WalletConnectInteractorImpl internal constructor(
     /** The runtime and metadata hash this wallet computed itself, for payloads that commit to a metadata hash. */
     signingRuntimeOf: suspend (Chain, RuntimeVersion) -> SigningRuntime = noSigningRuntime,
     private val transactionSender: EvmTransactionSender,
+    private val broadcastJournal: WalletConnectBroadcastJournal,
     private val featureToggles: ProductFeatureToggleStore,
     private val sessionClient: WalletConnectSessionClient,
     private val signedRequests: WalletConnectSignedRequests = WalletConnectSignedRequests.processWide,
@@ -203,13 +204,41 @@ class WalletConnectInteractorImpl internal constructor(
         }
     }
 
+    override suspend fun prepareEvmTransaction(chain: Chain, request: WalletConnectRequest): WalletConnectEvmReview {
+        val method = request.request.method
+        requireRequest(
+            chain.isEthereumChain &&
+                (method == WalletConnectMethod.EthereumSendTransaction.method || method == WalletConnectMethod.EthereumSignTransaction.method)
+        ) { "Not an EVM transaction" }
+        if (featureToggles.pausesDappSigning(method)) throw DappSigningPausedException()
+        requireRequest(!getVerifyContext(request.topic, request.request.id).isFlaggedAsScam) { "WalletConnect Verify reports the dApp as a scam" }
+        val sender = approvedAccountId(chain, request.topic, request)
+        signedRequests.reviewedTransaction(request)?.let { return it }
+
+        val transaction = WalletConnectEvmTransaction.parse(request.signedMessage)
+        requireRequest(transaction.chainId == null || transaction.chainId == request.eip155ChainId) {
+            "The transaction is for another chain"
+        }
+        val raw = transaction.rawTransaction(request.eip155ChainId)
+        if (method == WalletConnectMethod.EthereumSendTransaction.method) {
+            broadcastJournal.entry(request, chain.id, sender, raw).retained()?.let {
+                return PreparedEvmTransaction(request, raw, estimated = false, recovery = it)
+            }
+        }
+        val prepared = ethereumSource.prepareRawTransaction(
+            chain.id, raw, sender.toHexString(withPrefix = true), resolveNonce = false
+        ).getOrThrow()
+        return PreparedEvmTransaction(request, prepared, transaction.needsFeeEstimate)
+    }
+
     override suspend fun handleSignAction(
         chain: Chain,
         topic: String,
         recentSession: WalletConnectRequest,
         onSignError: (Exception) -> Unit,
         onRequestSuccess: (operationHash: String?, chainId: ChainId?) -> Unit,
-        onRequestError: (Throwable) -> Unit
+        onRequestError: (Throwable) -> Unit,
+        evmReview: WalletConnectEvmReview?
     ) {
         // Every read of the dApp's params happens in here: a malformed request fails, it never throws.
         // A retry after a failed response re-sends what was signed: nothing is signed or broadcast twice.
@@ -217,16 +246,28 @@ class WalletConnectInteractorImpl internal constructor(
         // A veto can arrive while the request waits for the ledger, the relay or a runtime, so it is checked again
         // before the key is read, before a broadcast and before a signature is handed to the dApp.
         val requireSigningAllowed = { if (featureToggles.pausesDappSigning(method)) throw DappSigningPausedException() }
+        val reviewed = evmReview as? PreparedEvmTransaction
         val signResult = try {
             // Checked before the ledger: a paused family signs nothing and sends nothing signed earlier.
             requireSigningAllowed()
+            requireRequest(recentSession.topic == topic && (reviewed == null || reviewed.request.isSameRequestAs(recentSession))) {
+                "The reviewed transaction changed"
+            }
+            if (method == WalletConnectMethod.EthereumSendTransaction.method && reviewed?.signed != null) {
+                // An existing signature bypasses signRequest. A revoked session still cannot receive it.
+                approvedAccountId(chain, topic, recentSession)
+                requireRequest(!getVerifyContext(topic, recentSession.request.id).isFlaggedAsScam) {
+                    "WalletConnect Verify reports the dApp as a scam"
+                }
+            }
             signedRequests.responseFor(
                 request = recentSession,
-                sign = { signRequest(chain, topic, recentSession, requireSigningAllowed) },
+                review = reviewed,
+                sign = { signRequest(chain, topic, recentSession, reviewed, requireSigningAllowed) },
                 broadcast = { transaction ->
                     requireSigningAllowed()
                     // Checked again once the node is reached: waiting for a connection can take a while.
-                    transactionSender.send(transaction.chainId, transaction.signedTransaction, requireSigningAllowed)
+                    transactionSender.send(transaction, requireSigningAllowed)
                 }
             ).also {
                 // The hash of a transaction already sent is still reported; a signature is not handed over.
@@ -235,7 +276,11 @@ class WalletConnectInteractorImpl internal constructor(
         } catch (error: CancellationException) {
             throw error
         } catch (rejection: WalletConnectRequestRejectedException) {
-            respondRejected(topic, recentSession.request.id, rejection)
+            if (!runCatching { broadcastJournal.ownsSubmission(topic, recentSession.request.id) }.getOrDefault(true)) {
+                respondRejected(topic, recentSession.request.id, rejection) {
+                    if (rejection is PreviousEvmSubmission) runCatching { reviewed?.submission?.delivered(rejection.hash) }
+                }
+            }
             onSignError(rejection)
             return
         } catch (e: Exception) {
@@ -253,6 +298,7 @@ class WalletConnectInteractorImpl internal constructor(
                 val chainId = chain.id.takeIf {
                     recentSession.request.method == WalletConnectMethod.EthereumSendTransaction.method
                 }
+                if (operationHash != null) runCatching { reviewed?.submission?.delivered(operationHash) }
                 onRequestSuccess(operationHash, chainId)
             },
             onError = onRequestError
@@ -265,6 +311,7 @@ class WalletConnectInteractorImpl internal constructor(
         chain: Chain,
         topic: String,
         recentSession: WalletConnectRequest,
+        reviewed: PreparedEvmTransaction?,
         requireSigningAllowed: () -> Unit
     ): SignedRequest {
         val method = WalletConnectMethod.values().firstOrNull { it.method == recentSession.request.method }
@@ -281,13 +328,40 @@ class WalletConnectInteractorImpl internal constructor(
             requireSigningAllowed
         )
 
+        if (method != WalletConnectMethod.EthereumSendTransaction) {
+            broadcastJournal.requireUnusedId(recentSession)
+        }
+
         return when (method) {
             WalletConnectMethod.EthereumSign,
             WalletConnectMethod.EthereumPersonalSign ->
                 SignedRequest.Response(getEthPersonalSignResult(account, recentSession))
-            WalletConnectMethod.EthereumSignTransaction ->
-                SignedRequest.Response(getEthSignTransactionResult(account, recentSession))
-            WalletConnectMethod.EthereumSendTransaction -> getEthSendTransaction(account, recentSession)
+            WalletConnectMethod.EthereumSignTransaction,
+            WalletConnectMethod.EthereumSendTransaction -> {
+                val transaction = reviewed ?: rejectRequest("Review the transaction fee before signing")
+                requireRequest(account.isAccount(transaction.request.request.address)) { "The transaction is from another account" }
+                val submission = if (method == WalletConnectMethod.EthereumSendTransaction) {
+                    broadcastJournal.entry(recentSession, chain.id, account.accountId, transaction.raw)
+                } else null
+                transaction.submission = submission
+                submission?.recover(transaction.recovery?.hash)?.let { return SignedRequest.Response(it) }
+                check(transaction.recovery == null) { "A status check cannot sign a transaction" }
+                transaction.checkFee()
+                // The ledger serializes signing and broadcast. Only an omitted nonce can still be
+                // missing here, so parallel previews observe pending transactions in signing order.
+                val raw = if (transaction.raw.nonce != null) transaction.raw else ethereumSource.prepareRawTransaction(
+                    chain.id, transaction.raw, account.accountId.toHexString(withPrefix = true)
+                ).getOrThrow()
+                transaction.checkFee()
+                val keypair = account.evmKeypair()
+                transaction.checkFee()
+                val signed = ethereumSource.signRawTransaction(chain.id, raw, keypair.privateKey.toHexString()).getOrThrow()
+                if (method == WalletConnectMethod.EthereumSendTransaction) {
+                    SignedRequest.Transaction(chain.id, signed, submission, raw.nonce)
+                } else {
+                    SignedRequest.Response(signed)
+                }
+            }
             WalletConnectMethod.EthereumSignTypedData,
             WalletConnectMethod.EthereumSignTypedDataV4 ->
                 SignedRequest.Response(getEthSignTypedResult(account, recentSession))
@@ -318,7 +392,8 @@ class WalletConnectInteractorImpl internal constructor(
     private fun respondRejected(
         topic: String,
         requestId: Long,
-        rejection: WalletConnectRequestRejectedException
+        rejection: WalletConnectRequestRejectedException,
+        onDelivered: () -> Unit
     ) {
         // Best effort: if this fails the request stays pending and the user can still reject it.
         sessionClient.respondSessionRequest(
@@ -328,7 +403,7 @@ class WalletConnectInteractorImpl internal constructor(
                 code = REQUEST_REJECTED_CODE,
                 message = "Request rejected: ${rejection.message.orEmpty()}"
             ),
-            onSuccess = {},
+            onSuccess = onDelivered,
             onError = {}
         )
     }
@@ -344,36 +419,6 @@ class WalletConnectInteractorImpl internal constructor(
         val signatureWrapper = SignatureWrapper.Ecdsa(signatureData.v, signatureData.r, signatureData.s)
 
         return signatureWrapper.signature.toHexString(true)
-    }
-
-    // Signed here, broadcast by the caller: these exact bytes are what any retry broadcasts again.
-    private suspend fun getEthSendTransaction(
-        account: SigningAccount,
-        recentSession: WalletConnectRequest
-    ): SignedRequest.Transaction {
-        val chainId = recentSession.chainId?.removePrefix("${Caip2Namespace.EIP155.value}:") ?: error("No chain")
-        val raw = checkedTransaction(account, recentSession)
-
-        val signedTransaction = ethereumSource.signRawTransaction(
-            chainId,
-            raw,
-            account.evmKeypair().privateKey.toHexString()
-        ).getOrThrow()
-        return SignedRequest.Transaction(chainId, signedTransaction)
-    }
-
-    private suspend fun getEthSignTransactionResult(
-        account: SigningAccount,
-        recentSession: WalletConnectRequest
-    ): String {
-        val chainId = recentSession.chainId?.removePrefix("${Caip2Namespace.EIP155.value}:") ?: error("No chain")
-        val raw = checkedTransaction(account, recentSession)
-
-        return ethereumSource.signRawTransaction(
-            chainId,
-            raw,
-            account.evmKeypair().privateKey.toHexString()
-        ).getOrThrow()
     }
 
     private suspend fun getEthPersonalSignResult(account: SigningAccount, recentSession: WalletConnectRequest): String {
@@ -429,26 +474,18 @@ class WalletConnectInteractorImpl internal constructor(
         put("signature", signature)
     }.toString()
 
-    // The transaction to sign, refused unless it is for the request's chain and from the request's account.
-    private fun checkedTransaction(account: SigningAccount, recentSession: WalletConnectRequest): RawTransaction {
-        // Read as the preview read it: the recipient, value and data signed are the ones shown.
-        val transaction = WalletConnectEvmTransaction.parse(recentSession.signedMessage)
-        transaction.chainId?.let { transactionChainId ->
-            requireRequest(transactionChainId == recentSession.eip155ChainId) { "The transaction is for another chain" }
-        }
-        requireRequest(account.isAccount(transaction.from)) {
-            "The transaction is from another account"
-        }
-
-        return transaction.rawTransaction()
-    }
-
     override fun rejectSessionRequest(
         sessionTopic: String,
         requestId: Long,
         onSuccess: () -> Unit,
         onError: (Throwable) -> Unit
     ) {
+        // Back closes the local sheet. Leave an already submitted request available for a status check
+        // or the original relay response, including when its durable state cannot currently be read.
+        if (runCatching { broadcastJournal.ownsSubmission(sessionTopic, requestId) }.getOrDefault(true)) {
+            onSuccess()
+            return
+        }
         sessionClient.respondSessionRequest(
             topic = sessionTopic,
             response = WalletConnectResponse.Error(id = requestId, code = REQUEST_REJECTED_CODE, message = "User rejected request"),

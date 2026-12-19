@@ -180,6 +180,48 @@ class FinalizedExtrinsicReaderTest {
         rejects(f)
     }
 
+    @Test fun `dispatch binds events to the inclusion and metadata to its verified parent`() = runBlocking {
+        val f = Fixture()
+        f.bodies[8] = listOf("0xab", SIGNED)
+        val match = checkNotNull(f.reader.search(CHAIN, SIGNED).inclusion)
+        val stateReads = mutableListOf<Pair<String, List<Any?>>>()
+        f.override = { method, params, result ->
+            if (method.startsWith("state_")) stateReads += method to params
+            result
+        }
+        val result = f.reader.dispatchEvents(CHAIN, match)
+        assertEquals("0x6d6574610e", result.parentMetadata)
+        assertEquals("0x0400", result.events)
+        assertEquals(listOf(
+            "state_getStorage" to listOf("0x26aa394eea5630e07c48ae0c9558cef780d41e5e16056765bc8461851072c9d7", hash(8)),
+            "state_getMetadata" to listOf(hash(7))
+        ), stateReads)
+        assertTrue(f.methods.all { it.startsWith("chain_get") || it.startsWith("state_get") })
+    }
+
+    @Test fun `missing state altered parent or reconnected chain cannot supply dispatch evidence`() = runBlocking {
+        val f = Fixture()
+        f.bodies[8] = listOf(SIGNED)
+        val match = checkNotNull(f.reader.search(CHAIN, SIGNED).inclusion)
+        for (reason in listOf("state_getStorage", "state_getMetadata", "parent", "genesis", "included", "head")) {
+            var read = false
+            f.override = { method, params, result ->
+                if (method == "state_getStorage") read = true
+                when {
+                    method == reason -> null
+                    method == "chain_getHeader" && reason == "parent" -> header(8) + ("parentHash" to hash(99))
+                    method == "chain_getBlockHash" && read && reason == "genesis" && params == listOf(0L) -> hash(99)
+                    method == "chain_getBlockHash" && reason == "included" && params == listOf(8L) -> hash(99)
+                    method == "chain_getBlockHash" && reason == "head" && params == listOf(10L) -> hash(99)
+                    else -> result
+                }
+            }
+            assertTrue(reason, runCatching { f.reader.dispatchEvents(CHAIN, match) }.isFailure)
+        }
+        assertTrue(runCatching { f.reader.dispatchEvents(CHAIN, match.copy(extrinsicIndex = -1)) }.isFailure)
+        assertTrue(runCatching { f.reader.dispatchEvents(CHAIN, match.copy(genesisHash = hash(1))) }.isFailure)
+    }
+
     @Test fun `independent polkadot js fixture includes scale digest logs in header hash`() = runBlocking {
         val f = Fixture()
         f.bodies[5] = listOf(SIGNED)
@@ -247,6 +289,8 @@ class FinalizedExtrinsicReaderTest {
                             val number = height(requested)
                             mapOf("block" to mapOf("header" to header(number), "extrinsics" to bodies[number].orEmpty()))
                         }
+                        "state_getStorage" -> "0x0400"
+                        "state_getMetadata" -> "0x6d6574610e"
                         else -> error("Unexpected mutating RPC ${request.method}")
                     }
                     callback.onNext(RpcResponse("2.0", override(request.method, params, result), request.id, rpcError))

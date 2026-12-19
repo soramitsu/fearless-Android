@@ -1,0 +1,412 @@
+package jp.co.soramitsu.wallet.impl.data.network.blockchain
+
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import java.math.BigDecimal
+import java.math.BigInteger
+import jp.co.soramitsu.common.data.storage.Preferences
+import jp.co.soramitsu.coredb.dao.OperationDao
+import jp.co.soramitsu.coredb.model.OperationLocal
+import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumChainConnection
+import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumConnectionPool
+import jp.co.soramitsu.wallet.impl.WalletTestModels
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.balance.InMemoryPreferences
+import jp.co.soramitsu.wallet.impl.domain.model.Transfer
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.web3j.crypto.Hash
+import org.web3j.protocol.Web3j
+import org.web3j.protocol.core.DefaultBlockParameter
+import org.web3j.protocol.core.Request
+import org.web3j.protocol.core.Response
+import org.web3j.protocol.core.methods.response.EthBlock
+import org.web3j.protocol.core.methods.response.EthChainId
+import org.web3j.protocol.core.methods.response.EthGetTransactionCount
+import org.web3j.protocol.core.methods.response.EthGetTransactionReceipt
+import org.web3j.protocol.core.methods.response.EthSendTransaction
+import org.web3j.protocol.core.methods.response.EthTransaction
+import org.web3j.protocol.core.methods.response.Transaction
+import org.web3j.protocol.core.methods.response.TransactionReceipt
+
+class EvmSendJournalTest {
+    private val store = InMemoryPreferences()
+    private val pool = mockk<EthereumConnectionPool>()
+    private val web3 = mockk<Web3j>()
+    private val operations = mockk<OperationDao>(relaxed = true)
+    private val asset = WalletTestModels.asset(id = "ETH", chainId = "1", precision = 18)
+    private val sender = "0x" + "ab".repeat(20)
+    private val recipient = "0x" + "cd".repeat(20)
+    private val transfer = Transfer(sender, recipient, BigDecimal.ONE, asset)
+    private val journal = EvmSendJournal(store, pool, operations)
+    private val signed = "0x123456"
+    private val hash = Hash.sha3(signed)
+    private val nonce = BigInteger.valueOf(9)
+    private val otherHash = "0x" + "b".repeat(64)
+    private val headHash = "0x" + "c".repeat(64)
+    private val block = "0x" + "a".repeat(64)
+
+    init {
+        val connection = mockk<EthereumChainConnection>()
+        coEvery { pool.await("1") } returns connection
+        coEvery { connection.awaitWeb3j() } returns web3
+        every { connection.service } returns mockk()
+        every { web3.ethChainId() } returns request(EthChainId().apply { result = "0x1" })
+        every { web3.ethGetTransactionByHash(any()) } returns request(EthTransaction())
+        every { web3.ethGetTransactionReceipt(any()) } returns request(EthGetTransactionReceipt())
+        coEvery { operations.getOperation(any()) } returns null
+    }
+
+    @Test fun restartAndNewDraftCannotSignAnUnknownPaymentAgain() {
+        unknown()
+        val restarted = EvmSendJournal(store, pool, operations)
+        val draft = transfer.copy(sender = sender.uppercase(), recipient = recipient.uppercase(), estimateFee = BigDecimal.TEN,
+            amount = BigDecimal("1.00"), quoteId = "another-review")
+        assertEquals(hash, restarted.pending(draft))
+        assertEquals(listOf(hash), restarted.hashes("1", sender, "ETH"))
+        assertTrue(restarted.hashes("2", sender, "ETH").isEmpty())
+        assertTrue(restarted.hashes("1", recipient, "ETH").isEmpty())
+        assertTrue(restarted.hashes("1", sender, "token").isEmpty())
+        assertNull(restarted.pending(transfer.copy(amount = BigDecimal.TEN)))
+        assertNull(restarted.pending(transfer.copy(recipient = sender)))
+        val failure = assertThrows(EvmBroadcastUnknown::class.java) {
+            restarted.submit(draft, web3, nonce + BigInteger.ONE) { error("must not sign twice") }
+        }
+        assertEquals(hash, failure.transactionHash)
+        verify(exactly = 1) { web3.ethSendRawTransaction(any()) }
+    }
+
+    @Test fun onlyTheExactReceiptOnTheRightNetworkCanReleaseAPayment() = runBlocking {
+        unknown()
+        val restarted = EvmSendJournal(store, pool, operations)
+        suspend fun status() = restarted.checkStatus("1", sender, "ETH", hash)
+        assertEquals(EvmSendJournal.Status.Unknown, status())
+        every { web3.ethGetTransactionByHash(hash) } returns request(EthTransaction().apply {
+            result = Transaction().also { it.hash = this@EvmSendJournalTest.hash }
+        })
+        assertEquals(EvmSendJournal.Status.Pending, status())
+        receipt(hash, "0x1")
+        every { web3.ethChainId() } returns request(EthChainId().apply { result = "0x38" })
+        assertEquals(EvmSendJournal.Status.Unknown, status())
+        every { web3.ethChainId() } returns request(EthChainId().apply { result = "0x1" })
+        receipt(block, "0x1")
+        assertEquals(EvmSendJournal.Status.Unknown, status())
+        receipt(hash, "0x1", null)
+        assertEquals(EvmSendJournal.Status.Unknown, status())
+        receipt(hash, "0x2")
+        assertEquals(EvmSendJournal.Status.Unknown, status())
+        assertEquals(hash, restarted.pending(transfer))
+        receipt(hash, "0x1")
+        val pending = OperationLocal.manualTransfer(hash, sender, "1", "ETH", BigInteger.TEN, sender, recipient,
+            null, OperationLocal.Status.PENDING, OperationLocal.Source.APP)
+        coEvery { operations.getOperation(hash) } returns pending
+        assertEquals(EvmSendJournal.Status.Confirmed, status())
+        coVerify { operations.insert(pending.copy(status = OperationLocal.Status.COMPLETED)) }
+        assertNull(restarted.pending(transfer))
+        verify(exactly = 1) { web3.ethSendRawTransaction(any()) }
+    }
+
+    @Test fun cancellationAfterHandoffRetainsTheHashAndAMinedFailureClosesIt() = runBlocking {
+        every { web3.ethSendRawTransaction(signed) } throws CancellationException()
+        assertThrows(CancellationException::class.java) { journal.submit(transfer, web3, nonce) { signed } }
+        assertEquals(hash, journal.pending(transfer))
+        receipt(hash, "0x0")
+        assertEquals(EvmSendJournal.Status.Failed, journal.checkStatus("1", sender, "ETH", hash))
+        assertNull(journal.pending(transfer))
+    }
+
+    @Test fun aDefiniteRefusalReleasesTheOriginalAndAcceptanceClearsTheRecord() {
+        every { web3.ethSendRawTransaction(signed) } returns request(EthSendTransaction().apply {
+            error = Response.Error(-32000, "insufficient funds")
+        })
+        assertThrows(EthereumRequestError::class.java) { journal.submit(transfer, web3, nonce) { signed } }
+        assertNull(journal.pending(transfer))
+        every { web3.ethSendRawTransaction(signed) } returns request(EthSendTransaction().apply { result = hash })
+        assertEquals(hash, journal.submit(transfer, web3, nonce) { signed })
+        assertNull(journal.pending(transfer))
+    }
+
+    @Test fun missingDurableStoragePreventsNetworkHandoff() {
+        val unavailable = mockk<Preferences>()
+        every { unavailable.getString(any()) } returns null
+        every { unavailable.replaceStringsDurably(any(), any()) } returns false
+        val unable = EvmSendJournal(unavailable, pool, operations)
+        assertThrows(IllegalStateException::class.java) { unable.submit(transfer, web3, nonce) { signed } }
+        assertThrows(IllegalStateException::class.java) { unable.pending(transfer) }
+        verify(exactly = 0) { web3.ethSendRawTransaction(any()) }
+    }
+
+    @Test fun aFinalizedRevertOrPlainCancellationResolvesOnlyTheOriginalAttemptAfterRestart() = runBlocking {
+        for (status in listOf("0x0", "0x1")) {
+            unknown()
+            val restarted = EvmSendJournal(store, pool, operations)
+            replacement(status)
+            val pending = OperationLocal.manualTransfer(hash, sender, "1", "ETH", BigInteger.TEN, sender, recipient,
+                null, OperationLocal.Status.PENDING, OperationLocal.Source.APP)
+            coEvery { operations.getOperation(hash) } returns pending
+            assertEquals(EvmSendJournal.Status.Replaced, restarted.checkStatus("1", sender, "ETH", hash))
+            assertNull(restarted.pending(transfer))
+            assertTrue(store.keysWithPrefixes(setOf("evm.pending."), 8, 512, 4096, true).isEmpty())
+            coVerify { operations.insert(pending.copy(status = OperationLocal.Status.FAILED)) }
+        }
+        verify(exactly = 2) { web3.ethSendRawTransaction(any()) }
+    }
+
+    @Test fun successfulReplacementsThatCouldMoveFundsNeverInviteARepeat() = runBlocking {
+        unknown()
+        val candidate = replacement("0x1")
+        candidate.to = recipient
+        unresolved()
+        candidate.to = sender
+        candidate.setValue("0x1")
+        unresolved()
+        candidate.setValue("0x0")
+        candidate.input = "0x1234"
+        unresolved()
+        candidate.input = "0x"
+        candidate.setGas("0x5209")
+        unresolved()
+        candidate.setGas("0x5208")
+        candidate.type = "0x4"
+        unresolved()
+        verify(exactly = 1) { web3.ethSendRawTransaction(any()) }
+    }
+
+    @Test fun nonceAdvanceAloneOrAConflictingReplacementDoesNotReleaseAnAttempt() = runBlocking {
+        unknown()
+        val candidate = replacement("0x0")
+        candidate.from = recipient
+        unresolved()
+        candidate.from = sender
+        candidate.setNonce("0xa")
+        unresolved()
+        candidate.setNonce("0x9")
+        candidate.hash = hash
+        unresolved()
+        candidate.hash = otherHash
+        candidate.blockHash = headHash
+        unresolved()
+        candidate.blockHash = block
+        every { web3.ethGetTransactionReceipt(otherHash) } returns request(EthGetTransactionReceipt())
+        unresolved()
+        replacement("0x2")
+        unresolved()
+        replacement("0x0")
+        every { web3.ethGetTransactionCount(any(), any()) } returns request(EthGetTransactionCount().apply { result = "0x9" })
+        unresolved()
+        every { web3.ethGetTransactionCount(any(), any()) } throws java.io.IOException("pruned state")
+        unresolved()
+        every { web3.ethGetBlockByNumber(any(), any()) } returns request(EthBlock().apply {
+            error = Response.Error(-32602, "finalized unsupported")
+        })
+        unresolved()
+    }
+
+    @Test fun originalReappearingOrContradictoryFullBlockOrderingPreservesThePayment() = runBlocking {
+        unknown()
+        val candidate = replacement("0x0")
+        val unrelated = EthBlock.TransactionObject().apply { from = recipient }
+        every { web3.ethGetBlockByNumber(any(), true) } returns request(
+            blockResponse("0x1a", block, listOf(unrelated, candidate))
+        )
+        unresolved()
+        unrelated.hash = hash
+        every { web3.ethGetBlockByNumber(any(), true) } returns request(
+            blockResponse("0x1a", block, listOf(candidate, unrelated))
+        )
+        unresolved()
+        replacement("0x0")
+        every { web3.ethGetTransactionByHash(hash) } returnsMany listOf(
+            request(EthTransaction()),
+            request(EthTransaction().apply { result = Transaction().also { it.hash = this@EvmSendJournalTest.hash } })
+        )
+        unresolved()
+    }
+
+    @Test fun aChangedNetworkOrInconsistentBlockCanNeverResolveAReplacement() = runBlocking {
+        unknown()
+        replacement("0x0")
+        every { web3.ethChainId() } returnsMany listOf(
+            request(EthChainId().apply { result = "0x1" }),
+            request(EthChainId().apply { result = "0x38" })
+        )
+        unresolved()
+        every { web3.ethChainId() } returns request(EthChainId().apply { result = "0x1" })
+        every { web3.ethGetBlockByNumber(match { it.value == "0x20" }, false) } returns
+            request(blockResponse("0x20", block, emptyList()))
+        unresolved()
+        replacement("0x0")
+        every { web3.ethGetBlockByNumber(match { it.value == "0x1a" }, false) } returns
+            request(blockResponse("0x1a", block, listOf(EthBlock.TransactionHash(hash))))
+        unresolved()
+        replacement("0x0")
+        every { web3.ethGetTransactionReceipt(hash) } returnsMany listOf(
+            request(EthGetTransactionReceipt()), request(EthGetTransactionReceipt().apply { result = TransactionReceipt() })
+        )
+        unresolved()
+    }
+
+    @Test fun corruptOrMissingNoncePreservesTheOriginalReceiptPathWithoutGuessing() = runBlocking {
+        unknown()
+        replacement("0x0")
+        val key = store.keysWithPrefixes(setOf("evm.pending."), 8, 512, 4096, true).single { ".nonce." in it }
+        val original = requireNotNull(store.getString(key))
+        assertTrue(original.startsWith("9 "))
+        store.putString(key, original.replaceFirst("9 ", "10 "))
+        unresolved()
+        store.removeField(key)
+        unresolved()
+        verify(exactly = 0) { web3.ethGetTransactionCount(any(), any()) }
+        receipt(hash, "0x1")
+        assertEquals(EvmSendJournal.Status.Confirmed, journal.checkStatus("1", sender, "ETH", hash))
+        assertNull(journal.pending(transfer))
+    }
+
+    @Test fun staleReceiptsAndUnrelatedTransactionsCannotClearTheOriginal() = runBlocking {
+        unknown()
+        receipt(hash, "0x1", headHash)
+        unresolved()
+        receipt(hash, "0x1")
+        every { web3.ethGetBlockByNumber(any(), false) } returns request(
+            blockResponse("0x1a", block, listOf(EthBlock.TransactionHash(otherHash)))
+        )
+        unresolved()
+        every { web3.ethGetBlockByNumber(any(), false) } returns request(
+            blockResponse("0x1b", block, listOf(EthBlock.TransactionHash(hash)))
+        )
+        unresolved()
+        every { web3.ethGetBlockByNumber(any(), false) } throws CancellationException()
+        assertThrows(CancellationException::class.java) {
+            runBlocking { journal.checkStatus("1", sender, "ETH", hash) }
+        }
+        assertEquals(hash, journal.pending(transfer))
+    }
+
+    @Test fun replacementProofRequiresTheSameNetworkAtBothEndsAndAnAbsentOriginal() = runBlocking {
+        val candidate = replacement("0x1")
+        assertTrue(web3.provesEvmCancellation("1", sender, nonce, hash))
+        assertFalse(web3.provesEvmCancellation("2", sender, nonce, hash))
+        // The other sender's nonce also advanced. Only the original sender is in that block.
+        every { web3.ethGetTransactionCount(recipient, any()) } answers {
+            val height = Integer.decode(secondArg<DefaultBlockParameter>().value)
+            request(EthGetTransactionCount().apply { result = if (height >= 26) "0xa" else "0x9" })
+        }
+        assertFalse(web3.provesEvmCancellation("1", recipient, nonce, hash))
+        assertFalse(web3.provesEvmCancellation("1", sender, BigInteger.valueOf(10), hash))
+        assertFalse(web3.provesEvmCancellation("1", sender, -BigInteger.ONE, hash))
+        assertFalse(web3.provesEvmCancellation("1", sender, nonce, "bad"))
+        every { web3.ethChainId() } returns request(EthChainId().apply { result = "0x1" }) andThen
+            request(EthChainId().apply { result = "0x2" })
+        assertFalse(web3.provesEvmCancellation("1", sender, nonce, hash))
+        every { web3.ethChainId() } returns request(EthChainId().apply { result = "0x1" })
+        candidate.input = "0xa9059cbb"
+        assertFalse(web3.provesEvmCancellation("1", sender, nonce, hash))
+        replacement("0x0")
+        assertTrue(web3.provesEvmCancellation("1", sender, nonce, hash))
+        every { web3.ethGetTransactionByHash(hash) } returns request(EthTransaction().apply {
+            result = Transaction().also { it.hash = this@EvmSendJournalTest.hash }
+        })
+        assertFalse(web3.provesEvmCancellation("1", sender, nonce, hash))
+    }
+
+    @Test fun invalidNonceNeverSignsOrSends() {
+        val exhausted = BigInteger.ONE.shiftLeft(64) - BigInteger.ONE
+        for (invalid in listOf(-BigInteger.ONE, exhausted, exhausted + BigInteger.ONE)) {
+            assertThrows(IllegalArgumentException::class.java) { journal.submit(transfer, web3, invalid) { error("sign") } }
+        }
+        verify(exactly = 0) { web3.ethSendRawTransaction(any()) }
+    }
+
+    private suspend fun unresolved() {
+        assertEquals(EvmSendJournal.Status.Unknown, journal.checkStatus("1", sender, "ETH", hash))
+        assertEquals(hash, EvmSendJournal(store, pool, operations).pending(transfer))
+        coVerify(exactly = 0) { operations.insert(any<OperationLocal>()) }
+    }
+
+    private fun blockResponse(height: String, blockHash: String, entries: List<EthBlock.TransactionResult<*>>) =
+        EthBlock().apply {
+            result = EthBlock.Block().apply {
+                setNumber(height)
+                hash = blockHash
+                transactions = entries
+            }
+        }
+
+    private fun replacement(statusCode: String): EthBlock.TransactionObject {
+        val candidate = EthBlock.TransactionObject().apply {
+            hash = otherHash
+            from = sender
+            to = sender
+            type = "0x2"
+            setValue("0x0")
+            setNonce("0x9")
+            setGas("0x5208")
+            input = "0x"
+            blockHash = block
+            setBlockNumber("0x1a")
+            setTransactionIndex("0x0")
+        }
+        every { web3.ethGetTransactionCount(sender, any()) } answers {
+            val height = Integer.decode(secondArg<DefaultBlockParameter>().value)
+            request(EthGetTransactionCount().apply { result = if (height >= 26) "0xa" else "0x9" })
+        }
+        every { web3.ethGetBlockByNumber(any(), any()) } answers {
+            val full = secondArg<Boolean>()
+            when (val height = firstArg<DefaultBlockParameter>().value) {
+                "finalized", "0x20" -> request(blockResponse("0x20", headHash, emptyList()))
+                "0x1a" -> request(blockResponse(height, block, if (full) listOf(candidate) else listOf(EthBlock.TransactionHash(otherHash))))
+                else -> error("Unexpected block $height")
+            }
+        }
+        every { web3.ethGetTransactionReceipt(otherHash) } returns request(EthGetTransactionReceipt().apply {
+            result = TransactionReceipt().also {
+                it.transactionHash = otherHash
+                it.blockHash = block
+                it.status = statusCode
+                it.from = sender
+                it.to = sender
+                it.setBlockNumber("0x1a")
+                it.setTransactionIndex("0x0")
+                it.setGasUsed("0x5208")
+                it.logs = emptyList()
+            }
+        })
+        return candidate
+    }
+
+    private fun unknown() {
+        every { web3.ethSendRawTransaction(signed) } answers {
+            assertEquals(hash, EvmSendJournal(store, pool, operations).pending(transfer))
+            throw java.io.IOException("no reply")
+        }
+        assertThrows(EvmBroadcastUnknown::class.java) { journal.submit(transfer, web3, nonce) { signed } }
+    }
+
+    private fun receipt(txHash: String, code: String, minedBlock: String? = block) {
+        every { web3.ethGetBlockByNumber(any(), false) } returns request(
+            blockResponse("0x1a", block, listOf(EthBlock.TransactionHash(hash)))
+        )
+        every { web3.ethGetTransactionReceipt(hash) } returns request(EthGetTransactionReceipt().apply {
+            result = TransactionReceipt().also {
+                it.transactionHash = txHash
+                it.blockHash = minedBlock
+                it.from = sender
+                it.setBlockNumber("0x1a")
+                it.setTransactionIndex("0x0")
+                it.status = code
+            }
+        })
+    }
+
+    private inline fun <reified T : Response<*>> request(response: T): Request<*, T> = mockk {
+        every { send() } returns response
+    }
+}

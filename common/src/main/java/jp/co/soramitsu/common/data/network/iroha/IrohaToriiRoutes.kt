@@ -109,6 +109,12 @@ object IrohaToriiRoutes {
         return normalizePathValue(accountId, ErrorCode.INVALID_ACCOUNT_ID)
     }
 
+    /** Ledger definition IDs are base58, never display names or legacy alias selectors. */
+    fun normalizeAssetDefinitionId(asset: String): String {
+        if (!DEFINITION.matches(asset)) throw IrohaToriiRouteException(ErrorCode.INVALID_ASSET)
+        return asset
+    }
+
     fun normalizeAssetSelector(asset: String): String {
         val normalized = asset.trim()
         if (normalized.isEmpty() || normalized.length > 256 || normalized.any { it <= ' ' } || ASSET_FORBIDDEN.containsMatchIn(normalized)) {
@@ -207,6 +213,7 @@ object IrohaToriiRoutes {
     }
 
     private val PATH_FORBIDDEN = Regex("[/?#]")
+    private val DEFINITION = Regex("[1-9A-HJ-NP-Za-km-z]{20,64}")
     private val ASSET_FORBIDDEN = Regex("[/?]")
     private val HASH_256 = Regex("^[0-9a-f]{64}$")
     private val CURSOR = Regex("^[A-Za-z0-9_-]{1,4096}$")

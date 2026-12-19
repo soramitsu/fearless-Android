@@ -22,4 +22,5 @@
     <string name="cross_chain_route_inventory_minimum_select_route">最低金额：请选择具体的来源网络、资产和目标网络</string>
     <string name="cross_chain_route_inventory_minimum_not_supplied">最低金额：此目录未提供</string>
     <string name="cross_chain_route_inventory_minimum_no_reviewed_value">最低金额：没有可用的已审核数值</string>
+    <string name="send_evm_replaced">网络已最终确认一笔使用相同 nonce 的取消交易或失败交易。原付款已无法执行。</string>
 </resources>

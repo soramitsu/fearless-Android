@@ -37,6 +37,7 @@ class ConfirmSendContentRobolectricTest {
     private val callback = object : ConfirmSendScreenInterface {
         override fun copyRecipientAddressClicked() { calls += "copy" }
         override fun onNextClick() { calls += "next" }
+        override fun confirmFee(reviewedFee: java.math.BigDecimal?) { calls += "fee:${reviewedFee?.toPlainString()}" }
         override fun onNavigationClick() { calls += "back" }
         override fun onItemClick(code: Int) { calls += "item:$code" }
     }
@@ -44,6 +45,30 @@ class ConfirmSendContentRobolectricTest {
     @Before
     fun setUp() {
         ComposeFixtures.passDoubleTapGuard()
+    }
+
+    @Test
+    fun evmReviewConfirmsOnlyTheRenderedMaximum() {
+        val amount = java.math.BigDecimal("0.00000000001234")
+        render(state(nativeReview = false).copy(
+            reviewedEvmFee = amount,
+            feeInfoItem = TitleValueViewState("Network fee", "0.00000000001234 ETH")
+        ))
+        compose.onNodeWithText("0.00000000001234 ETH").assertIsDisplayed()
+        compose.onNodeWithText("Confirm").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("fee:0.00000000001234"), calls)
+    }
+
+    @Test
+    fun uncertainEvmSendHasAReadOnlyStatusAction() {
+        val hash = "0x" + "a".repeat(64)
+        render(state(nativeReview = false).copy(pendingEvmHash = hash, buttonState = ButtonViewState("Confirm", false)))
+        compose.onNodeWithText("Confirm").assertIsNotEnabled()
+        compose.onNodeWithText(hash).assertIsDisplayed()
+        compose.onNodeWithText(string(R.string.signing_check_transaction)).performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("item:${ConfirmSendViewState.CODE_CHECK_TRANSACTION}"), calls)
     }
 
     @Test

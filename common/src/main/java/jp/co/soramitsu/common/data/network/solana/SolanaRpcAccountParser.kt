@@ -19,9 +19,12 @@ internal object SolanaRpcAccountParser {
         val data = row["data"].also { require(it != null && it.isJsonArray && it.asJsonArray.size() == 2) }.asJsonArray
         require(data[0].isJsonPrimitive && data[0].asJsonPrimitive.isString && data[1].asString == "base64")
         val encoded = data[0].asString
-        require(encoded.length <= 220)
+        require(encoded.length <= 228)
         val bytes = Base64.getDecoder().decode(encoded)
-        require(bytes.size <= 165 && Base64.getEncoder().encodeToString(bytes) == encoded)
+        require(bytes.size <= SolanaRpcAccountInfo.PROBE_SIZE && Base64.getEncoder().encodeToString(bytes) == encoded)
+        row["space"]?.let { space ->
+            require(unsignedNumber(space).min(BigInteger.valueOf(SolanaRpcAccountInfo.PROBE_SIZE.toLong())).toInt() == bytes.size)
+        }
         return SolanaRpcAccountInfo(owner, lamports, executable, encoded)
     }
 
