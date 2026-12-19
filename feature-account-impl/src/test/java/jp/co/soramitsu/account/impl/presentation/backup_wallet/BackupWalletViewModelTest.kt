@@ -209,6 +209,13 @@ class BackupWalletViewModelTest {
     }
 
     @Test
+    fun `encrypted file export checks PIN for the displayed wallet`() = runTest(dispatcher) {
+        val vm = checkedViewModel()
+        vm.onEncryptedFileClick()
+        verify { router.openWalletFileExport(WALLET_ID, onboarding = false, createPin = false) }
+    }
+
+    @Test
     fun `a Google Drive backup of the wallet asks for the PIN first, like the other exports`() = runTest(dispatcher) {
         every { router.openCreateBackupPasswordDialogAfterPinCheck(any(), any()) } returns flowOf(Activity.RESULT_OK)
         val vm = checkedViewModel()

@@ -70,6 +70,7 @@ import kotlinx.coroutines.flow.StateFlow
 data class WelcomeState(
     val isLoading: Boolean = false,
     val isBackVisible: Boolean = false,
+    val allowWalletFileRestore: Boolean = true,
     val preinstalledFeatureEnabled: Boolean = false
 )
 
@@ -78,6 +79,7 @@ interface WelcomeScreenInterface {
 
     fun importAccountClicked(accountType: AccountType?)
     fun createAccountClicked(accountType: AccountType?)
+    fun encryptedFileRestoreClicked()
     fun savedEndpointsClicked()
     fun googleSigninClicked()
     fun getPreInstalledWalletClicked()
@@ -289,6 +291,14 @@ private fun WelcomeActions(
         onClick = { callbacks.importAccountClicked(accountType) }
     )
 
+    if (state.allowWalletFileRestore) {
+        MarginVertical(margin = 8.dp)
+        GrayButton(
+            text = stringResource(R.string.wallet_file_restore_action),
+            modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth().heightIn(min = 48.dp),
+            onClick = callbacks::encryptedFileRestoreClicked
+        )
+    }
     if (isGoogleAvailable && accountType == AccountType.SubstrateOrEvm) {
         MarginVertical(margin = 8.dp)
         GoogleButton(
@@ -359,6 +369,7 @@ private fun WelcomeScreenPreview() {
                 override fun backClicked() {}
                 override fun importAccountClicked(accountType: AccountType?) {}
                 override fun createAccountClicked(accountType: AccountType?) {}
+                override fun encryptedFileRestoreClicked() {}
                 override fun savedEndpointsClicked() {}
                 override fun googleSigninClicked() {}
                 override fun getPreInstalledWalletClicked() {}

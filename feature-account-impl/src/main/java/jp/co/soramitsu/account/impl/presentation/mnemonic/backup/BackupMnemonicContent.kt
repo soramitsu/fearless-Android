@@ -2,6 +2,7 @@ package jp.co.soramitsu.account.impl.presentation.mnemonic.backup
 
 import android.app.Activity
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
@@ -26,6 +27,7 @@ import jp.co.soramitsu.common.compose.component.B0
 import jp.co.soramitsu.common.compose.component.B1
 import jp.co.soramitsu.common.compose.component.DropDown
 import jp.co.soramitsu.common.compose.component.DropDownViewState
+import jp.co.soramitsu.common.compose.component.GrayButton
 import jp.co.soramitsu.common.compose.component.GoogleButton
 import jp.co.soramitsu.common.compose.component.MarginVertical
 import jp.co.soramitsu.common.compose.component.MnemonicWordModel
@@ -45,7 +47,9 @@ data class BackupMnemonicState(
     val accountTypes: List<WalletEcosystem>,
     val substrateDerivationPath: String,
     val ethereumDerivationPath: String,
-    val isFromGoogleBackup: Boolean
+    val isFromGoogleBackup: Boolean,
+    val showFileBackup: Boolean = false,
+    val fileWalletCommitted: Boolean = false
 ) {
     companion object {
         val Empty = BackupMnemonicState(
@@ -62,6 +66,10 @@ data class BackupMnemonicState(
 interface BackupMnemonicCallback {
 
     fun onNextClick(launcher: ActivityResultLauncher<Intent>)
+
+    fun onEncryptedFileClick()
+
+    fun finishWithoutFile()
 
     fun onBackClick()
 
@@ -90,11 +98,25 @@ fun BackupMnemonicContent(
         Toolbar(
             modifier = Modifier.padding(bottom = 12.dp),
             state = ToolbarViewState(
-                title = stringResource(R.string.backup_mnemonic_title),
+                title = stringResource(if (state.fileWalletCommitted) R.string.wallet_file_create_action else R.string.backup_mnemonic_title),
                 navigationIcon = R.drawable.ic_arrow_back_24dp
             ),
             onNavigationClick = callback::onBackClick
         )
+
+        if (state.fileWalletCommitted) {
+            BackHandler(onBack = callback::finishWithoutFile)
+            Column(modifier = Modifier.padding(16.dp)) {
+                B0(text = stringResource(R.string.wallet_file_backup_pending))
+                MarginVertical(16.dp)
+                AccentButton(text = stringResource(R.string.wallet_file_resume), modifier = Modifier.fillMaxWidth(),
+                    onClick = callback::onEncryptedFileClick)
+                MarginVertical(8.dp)
+                GrayButton(text = stringResource(R.string.wallet_file_continue_without), modifier = Modifier.fillMaxWidth(),
+                    onClick = callback::finishWithoutFile)
+            }
+            return@Column
+        }
 
         Column(
             modifier = Modifier
@@ -195,6 +217,14 @@ fun BackupMnemonicContent(
             }
         )
 
+        if (state.showFileBackup) {
+            MarginVertical(8.dp)
+            GrayButton(
+                text = stringResource(R.string.wallet_file_create_action),
+                modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
+                onClick = callback::onEncryptedFileClick
+            )
+        }
         if (isGoogleAvailable && state.isFromGoogleBackup.not()) {
             MarginVertical(8.dp)
             GoogleButton(
@@ -226,6 +256,8 @@ private fun PreviewBackupMnemonicContent() {
             isGoogleAvailable = true,
             callback = object : BackupMnemonicCallback {
                 override fun onNextClick(launcher: ActivityResultLauncher<Intent>) {}
+                override fun onEncryptedFileClick() {}
+                override fun finishWithoutFile() {}
                 override fun onBackClick() {}
                 override fun onGoogleSignInFailed(result: GoogleSignInResult) {}
                 override fun onGoogleSignInSuccess() {}

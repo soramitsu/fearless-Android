@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="wallet_file_create_action">Şifreli yedek oluştur</string>
+    <string name="wallet_file_restore_action">Şifreli yedekten geri yükle</string>
+    <string name="wallet_file_backup_pending">Cüzdanınız oluşturuldu. Şimdi veya daha sonra cüzdan ayarlarından yedekleyebilirsiniz.</string>
+    <string name="wallet_file_resume">Şifreli yedeklemeye devam et</string>
+    <string name="wallet_file_continue_without">Yedeklemeden devam et</string>
+</resources>

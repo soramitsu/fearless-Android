@@ -104,14 +104,14 @@ class ConfirmMnemonicAddedAccountTest {
     }
 
     @Test
-    fun confirmingAnAddedAccountKeepsABackedUpWalletBackedUp() = runTest(dispatcher) {
+    fun confirmingAnAddedAccountRequiresANewWholeWalletBackup() = runTest(dispatcher) {
         coEvery { interactor.getMetaAccount(walletId) } returns wallet(backedUp = true)
         val vm = viewModel()
 
         vm.confirmPhrase()
         runCurrent()
 
-        coVerify(exactly = 1) { interactor.createAccount(addedAccount(isBackedUp = true)) }
+        coVerify(exactly = 1) { interactor.createAccount(addedAccount(isBackedUp = false)) }
         verify(exactly = 1) { router.openMain() }
     }
 
@@ -136,7 +136,7 @@ class ConfirmMnemonicAddedAccountTest {
     }
 
     @Test
-    fun confirmingAfterASkippedAttemptStillMarksAWalletThatWasBackedUp() = runTest(dispatcher) {
+    fun confirmingAfterARetryStillRequiresANewWholeWalletBackup() = runTest(dispatcher) {
         // The skipped attempt itself stored the wallet as not backed up.
         coEvery { interactor.getMetaAccount(walletId) } returnsMany listOf(wallet(backedUp = true), wallet(backedUp = false))
         var pinReads = 0
@@ -152,7 +152,7 @@ class ConfirmMnemonicAddedAccountTest {
         runCurrent()
 
         coVerify(exactly = 1) { interactor.createAccount(addedAccount(isBackedUp = false)) }
-        coVerify(exactly = 1) { interactor.updateWalletBackedUp(walletId) }
+        coVerify(exactly = 0) { interactor.updateWalletBackedUp(walletId) }
         verify(exactly = 1) { router.openMain() }
     }
 }

@@ -233,6 +233,10 @@ class BackupWalletViewModel @Inject constructor(
         accountRouter.back()
     }
 
+    override fun onEncryptedFileClick() {
+        accountRouter.openWalletFileExport(walletId, onboarding = false, createPin = false)
+    }
+
     override fun onShowMnemonicPhraseClick() {
         val destination = accountRouter.getExportMnemonicDestination(
             walletId,

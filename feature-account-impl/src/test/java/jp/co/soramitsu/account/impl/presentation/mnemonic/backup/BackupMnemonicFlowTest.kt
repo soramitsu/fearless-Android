@@ -123,6 +123,59 @@ class BackupMnemonicFlowTest {
     }
 
     @Test
+    fun `file backup commits one unbacked wallet and retries the same ID after PIN cancellation`() = runTest(dispatcher) {
+        coEvery { interactor.createAccount(any()) } returns Result.success(55L)
+        coEvery { interactor.isCodeSet() } returns false
+        val vm = shown(listOf(WalletEcosystem.Substrate, WalletEcosystem.Ethereum))
+        vm.createEncryptedBackup("//hard", "")
+        vm.createEncryptedBackup("//other", "")
+        runCurrent()
+        val created = slot<AddAccountPayload>()
+        coVerify(exactly = 1) { interactor.createAccount(capture(created)) }
+        val account = created.captured as AddAccountPayload.SubstrateOrEvm
+        assertFalse(account.isBackedUp)
+        assertEquals("//hard", account.substrateDerivationPath)
+        verify(exactly = 1) { router.openWalletFileExport(55L, onboarding = true, createPin = true) }
+        coEvery { interactor.isCodeSet() } returns true
+        vm.onEncryptedFileClick()
+        runCurrent()
+        verify(exactly = 1) { router.openWalletFileExport(55L, onboarding = true, createPin = false) }
+        coVerify(exactly = 1) { interactor.createAccount(any()) }
+    }
+
+    @Test
+    fun `recreated screen resumes the committed wallet without generating a new phrase and can finish without backup`() = runTest(dispatcher) {
+        val saved = SavedStateHandle(mapOf(
+            BackupMnemonicScreenKeys.PAYLOAD_KEY to BackupMnemonicPayload(false, "Fresh", null, listOf(WalletEcosystem.Substrate)),
+            "encrypted_backup_wallet_id" to 55L
+        ))
+        val vm = BackupMnemonicViewModel(interactor, router, cryptoTypeChooser, saved, backupService, VmTestFixtures.resourceManager())
+            .also { viewModels += it }
+        coEvery { interactor.isCodeSet() } returns false
+        runCurrent()
+        assertTrue(vm.state.value.fileWalletCommitted)
+        assertTrue(vm.state.value.mnemonicWords.isEmpty())
+        assertTrue(vm.mnemonic.value.isEmpty())
+        vm.createEncryptedBackup("unused old input", "")
+        runCurrent()
+        verify { router.openWalletFileExport(55L, onboarding = true, createPin = true) }
+        vm.finishWithoutFile()
+        runCurrent()
+        verify { router.openCreatePincode() }
+        coVerify(exactly = 0) { interactor.generateMnemonic(any()) }
+        coVerify(exactly = 0) { interactor.createAccount(any()) }
+    }
+
+    @Test
+    fun `file backup does not create a wallet when adding a chain account`() = runTest(dispatcher) {
+        val vm = shown(listOf(WalletEcosystem.Ethereum), walletId = 8L)
+        vm.onEncryptedFileClick()
+        runCurrent()
+        coVerify(exactly = 0) { interactor.createAccount(any()) }
+        verify(exactly = 0) { router.openWalletFileExport(any(), any(), any()) }
+    }
+
+    @Test
     fun `the explicit-path next refuses an invalid substrate path`() = runTest(dispatcher) {
         val vm = shown(listOf(WalletEcosystem.Substrate))
         vm.onNextClick("no-slash", "", launcher)

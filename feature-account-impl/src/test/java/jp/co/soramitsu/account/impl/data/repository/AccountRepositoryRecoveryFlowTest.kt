@@ -277,7 +277,7 @@ class AccountRepositoryRecoveryFlowTest {
         assertEquals(existing.position, after.position)
         assertEquals(existing.googleBackupAddress, after.googleBackupAddress)
         assertEquals(existing.initialized, after.initialized)
-        assertEquals(payload.isBackedUp, after.isBackedUp)
+        assertEquals(false, after.isBackedUp)
         assertTrue(after.ethereumPublicKey?.isNotEmpty() == true)
         assertTrue(after.ethereumAddress?.isNotEmpty() == true)
 
@@ -435,7 +435,7 @@ class AccountRepositoryRecoveryFlowTest {
             name = "Preserve me",
             isSelected = false,
             position = 23,
-            isBackedUp = false,
+            isBackedUp = true,
             googleBackupAddress = "backup@example.test",
             initialized = true
         ).apply {

@@ -35,8 +35,32 @@ class BackupMnemonicFragmentTest {
     }
 
     @Test
+    fun restoredCommittedWalletOnlyOffersResumeAndFinish() {
+        val vm = mockk<BackupMnemonicViewModel>(relaxed = true)
+        every { vm.committedFileWallet } returns MutableStateFlow(55L)
+        every { vm.walletId } returns null
+        every { vm.isFileBackupAvailable } returns true
+        every { vm.mnemonic } returns MutableStateFlow(emptyList())
+        val fragment = BackupMnemonicFragment()
+        val host = hostFragment(fragment, vm)
+        val binding = FragmentBackupMnemonicBinding.bind(fragment.requireView())
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(View.GONE, binding.backupMnemonicViewer.visibility)
+        assertEquals(View.GONE, binding.nextBtn.visibility)
+        assertEquals(View.VISIBLE, binding.filePendingMessage.visibility)
+        assertEquals(View.VISIBLE, binding.encryptedFileButton.visibility)
+        assertEquals(View.VISIBLE, binding.continueWithoutFile.visibility)
+        binding.encryptedFileButton.performClick()
+        binding.continueWithoutFile.performClick()
+        verify { vm.createEncryptedBackup(any(), any()) }
+        verify { vm.finishWithoutFile() }
+        host.closeFragmentHost()
+    }
+
+    @Test
     fun nextAndSkipForwardTheDisplayedDerivationPathsWhileTheWindowIsSecure() {
         val vm = mockk<BackupMnemonicViewModel>(relaxed = true)
+        every { vm.committedFileWallet } returns MutableStateFlow(null)
         every { vm.walletId } returns 7
         every { vm.isShowAdvancedBlock } returns true
         every { vm.isSubstrateAndEthereumAccount } returns true
@@ -65,6 +89,7 @@ class BackupMnemonicFragmentTest {
     fun singleEcosystemWalletsExposeOnlyTheirOwnAdvancedFields() {
         for (substrate in listOf(true, false)) {
             val vm = mockk<BackupMnemonicViewModel>(relaxed = true)
+            every { vm.committedFileWallet } returns MutableStateFlow(null)
             every { vm.walletId } returns 7
             every { vm.isShowAdvancedBlock } returns true
             every { vm.isSubstrateAndEthereumAccount } returns false
@@ -84,6 +109,7 @@ class BackupMnemonicFragmentTest {
     @Test
     fun informationEventShowsTheMnemonicExplanation() {
         val vm = mockk<BackupMnemonicViewModel>(relaxed = true)
+        every { vm.committedFileWallet } returns MutableStateFlow(null)
         every { vm.walletId } returns null
         every { vm.mnemonic } returns MutableStateFlow(emptyList())
         val info = MutableLiveData<Event<Unit>>()

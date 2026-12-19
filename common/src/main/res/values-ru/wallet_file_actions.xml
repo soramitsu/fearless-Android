@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="wallet_file_create_action">Создать зашифрованную резервную копию</string>
+    <string name="wallet_file_restore_action">Восстановить из зашифрованной копии</string>
+    <string name="wallet_file_backup_pending">Кошелёк создан. Резервную копию можно сохранить сейчас или позже в настройках кошелька.</string>
+    <string name="wallet_file_resume">Продолжить создание зашифрованной копии</string>
+    <string name="wallet_file_continue_without">Продолжить без резервной копии</string>
+</resources>

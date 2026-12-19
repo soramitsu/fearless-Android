@@ -20,6 +20,8 @@ interface AccountRouter : SecureRouter {
 
     fun openBackupWalletScreen(metaAccountId: Long)
 
+    fun openWalletFileExport(walletId: Long, onboarding: Boolean, createPin: Boolean)
+
     /** Opens a locked, offline screen; this call never authorizes reading its records. */
     fun openSavedEndpoints()
 
@@ -41,6 +43,8 @@ interface AccountRouter : SecureRouter {
     fun openMain()
 
     fun openCreatePincode()
+
+    fun openInitialCheckPincode()
 
     fun openMnemonicScreen(
         accountName: String,

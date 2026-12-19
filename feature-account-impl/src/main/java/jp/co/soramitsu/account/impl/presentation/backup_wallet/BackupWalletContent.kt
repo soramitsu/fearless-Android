@@ -62,6 +62,8 @@ interface BackupWalletCallback {
 
     fun onBackClick()
 
+    fun onEncryptedFileClick()
+
     fun onShowMnemonicPhraseClick()
 
     fun onShowRawSeedClick()
@@ -106,6 +108,12 @@ internal fun BackupWalletContent(
         Column(
             modifier = Modifier.verticalScroll(rememberScrollState())
         ) {
+            SettingsItem(
+                icon = painterResource(R.drawable.ic_key_24),
+                text = stringResource(R.string.wallet_file_create_action),
+                onClick = callback::onEncryptedFileClick
+            )
+            SettingsDivider()
             if (state.isMnemonicBackupSupported) {
                 SettingsItem(
                     icon = painterResource(R.drawable.ic_pass_phrase_24),
@@ -178,6 +186,7 @@ private fun PreviewBackupWalletContent() {
             state = BackupWalletState.Empty,
             isGoogleAvailable = true,
             callback = object : BackupWalletCallback {
+                override fun onEncryptedFileClick() {}
                 override fun onBackClick() {}
                 override fun onShowMnemonicPhraseClick() {}
                 override fun onShowRawSeedClick() {}

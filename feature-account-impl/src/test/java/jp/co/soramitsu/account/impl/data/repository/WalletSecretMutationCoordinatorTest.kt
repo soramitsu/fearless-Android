@@ -1348,7 +1348,7 @@ class WalletSecretMutationCoordinatorTest {
     }
 
     @Test
-    fun reconcileAddEvmPreservesNewerBackupFlagWhenJournalDoesNotChangeIt() = runBlocking {
+    fun replayedEvmAdditionInvalidatesABackupMadeBeforeTheSignerWasInstalled() = runBlocking {
         val substrate = substrateFixture(1)
         val ethereum = ethereumFixture(2)
         val existing = substratePrototype(substrate, isSelected = true)
@@ -1377,7 +1377,7 @@ class WalletSecretMutationCoordinatorTest {
         val stored = requireNotNull(database.account(10))
         assertEquals("newer", stored.name)
         assertEquals(44, stored.position)
-        assertTrue(stored.isBackedUp)
+        assertFalse(stored.isBackedUp)
         assertEquals("newer@example.test", stored.googleBackupAddress)
         assertTrue(stored.initialized)
         assertArrayEquals(ethereum.publicKey, stored.ethereumPublicKey)
