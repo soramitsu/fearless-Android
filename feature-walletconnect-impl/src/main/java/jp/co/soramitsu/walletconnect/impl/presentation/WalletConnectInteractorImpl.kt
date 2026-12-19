@@ -211,7 +211,9 @@ class WalletConnectInteractorImpl internal constructor(
                 (method == WalletConnectMethod.EthereumSendTransaction.method || method == WalletConnectMethod.EthereumSignTransaction.method)
         ) { "Not an EVM transaction" }
         if (featureToggles.pausesDappSigning(method)) throw DappSigningPausedException()
-        requireRequest(!getVerifyContext(request.topic, request.request.id).isFlaggedAsScam) { "WalletConnect Verify reports the dApp as a scam" }
+        requireRequest(!getVerifyContext(request.topic, request.request.id).isFlaggedAsScam) {
+            "WalletConnect Verify reports the dApp as a scam"
+        }
         val sender = approvedAccountId(chain, request.topic, request)
         signedRequests.reviewedTransaction(request)?.let { return it }
 
@@ -231,6 +233,8 @@ class WalletConnectInteractorImpl internal constructor(
         return PreparedEvmTransaction(request, prepared, transaction.needsFeeEstimate)
     }
 
+    // Every refusal is answered the same way; only a previous submission also releases its relay record.
+    @Suppress("InstanceOfCheckForException")
     override suspend fun handleSignAction(
         chain: Chain,
         topic: String,
@@ -342,16 +346,22 @@ class WalletConnectInteractorImpl internal constructor(
                 requireRequest(account.isAccount(transaction.request.request.address)) { "The transaction is from another account" }
                 val submission = if (method == WalletConnectMethod.EthereumSendTransaction) {
                     broadcastJournal.entry(recentSession, chain.id, account.accountId, transaction.raw)
-                } else null
+                } else {
+                    null
+                }
                 transaction.submission = submission
                 submission?.recover(transaction.recovery?.hash)?.let { return SignedRequest.Response(it) }
                 check(transaction.recovery == null) { "A status check cannot sign a transaction" }
                 transaction.checkFee()
                 // The ledger serializes signing and broadcast. Only an omitted nonce can still be
                 // missing here, so parallel previews observe pending transactions in signing order.
-                val raw = if (transaction.raw.nonce != null) transaction.raw else ethereumSource.prepareRawTransaction(
-                    chain.id, transaction.raw, account.accountId.toHexString(withPrefix = true)
-                ).getOrThrow()
+                val raw = if (transaction.raw.nonce != null) {
+                    transaction.raw
+                } else {
+                    ethereumSource.prepareRawTransaction(
+                        chain.id, transaction.raw, account.accountId.toHexString(withPrefix = true)
+                    ).getOrThrow()
+                }
                 transaction.checkFee()
                 val keypair = account.evmKeypair()
                 transaction.checkFee()

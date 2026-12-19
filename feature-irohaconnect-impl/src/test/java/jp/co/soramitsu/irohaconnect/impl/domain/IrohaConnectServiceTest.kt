@@ -66,7 +66,11 @@ class IrohaConnectServiceTest {
         }
     }
 
-    private class Harness(scope: TestScope, val accounts: Accounts = Accounts(), verifyMinamoto: suspend () -> Boolean = { false }) {
+    private class Harness(
+        scope: TestScope,
+        val accounts: Accounts = Accounts(),
+        verifyMinamoto: suspend () -> Boolean = { false }
+    ) {
         val socket = Socket()
         var listener: IrohaConnectSocketListener? = null
         val walletPrivate: ByteArray = WebVectors.root.getAsJsonObject("keys").bytes("walletPrivateHex")

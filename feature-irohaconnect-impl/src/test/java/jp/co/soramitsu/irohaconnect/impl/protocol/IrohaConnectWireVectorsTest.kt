@@ -55,7 +55,8 @@ class IrohaConnectWireVectorsTest {
         assertNull(IrohaConnectProfiles.assetSymbol(369, minamoto.nativeAssetDefinition))
         val template = WebVectors.root.array("links").objects()[7].str("uri")
         val link = template.replace(Regex("network_id=[^&]+"), "network_id=" + expected.replace(":", "%3A").replace("#", "%23"))
-        val original = IrohaConnectLink.parse(WebVectors.root.array("links").objects().first { it.strOrNull("error") == null }.str("uri"))
+        val firstValidLink = WebVectors.root.array("links").objects().first { it.strOrNull("error") == null }
+        val original = IrohaConnectLink.parse(firstValidLink.str("uri"))
         val sid = IrohaConnectEncoding.toBase64Url(
             IrohaConnectLink.deriveSessionId(minamoto.networkId.toBytes(), original.appPublicKey, original.nonce)
         )
@@ -65,12 +66,14 @@ class IrohaConnectWireVectorsTest {
         val parsed = IrohaConnectLink.parse(canonical)
         assertEquals(minamoto, parsed.profile)
         assertEquals("wss://minamoto.sora.org/v1/connect/ws?sid=$sid&role=wallet", IrohaConnectRelay.webSocketUrl(parsed))
-        assertEquals(IrohaConnectErrorCode.INVALID_LINK, assertThrows(IrohaConnectException::class.java) {
+        val invalidLink = assertThrows(IrohaConnectException::class.java) {
             IrohaConnectLink.parse(canonical.replace(sid, original.sid))
-        }.code)
-        assertEquals(IrohaConnectErrorCode.WRONG_NODE, assertThrows(IrohaConnectException::class.java) {
+        }
+        assertEquals(IrohaConnectErrorCode.INVALID_LINK, invalidLink.code)
+        val wrongNode = assertThrows(IrohaConnectException::class.java) {
             IrohaConnectLink.parse(link.replace("minamoto.sora.org", "taira.sora.org"))
-        }.code)
+        }
+        assertEquals(IrohaConnectErrorCode.WRONG_NODE, wrongNode.code)
     }
 
     @Test

@@ -4,7 +4,6 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
-import java.math.BigInteger
 import jp.co.soramitsu.common.data.storage.Preferences
 import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumChainConnection
 import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumConnectionPool
@@ -27,6 +26,7 @@ import org.web3j.protocol.core.methods.response.EthGetTransactionReceipt
 import org.web3j.protocol.core.methods.response.EthTransaction
 import org.web3j.protocol.core.methods.response.Transaction
 import org.web3j.protocol.core.methods.response.TransactionReceipt
+import java.math.BigInteger
 
 /** A finalized block contains a different transaction by the same sender at nonce four. */
 internal fun Web3j.cancellationFixture(
@@ -61,25 +61,27 @@ internal fun Web3j.cancellationFixture(
         val height = firstArg<DefaultBlockParameter>().value
         val full = secondArg<Boolean>()
         if (height == "0x20") onAnchorCheck()
-        reply(EthBlock().apply {
-            result = EthBlock.Block().apply {
-                when (height) {
-                    "finalized", "0x20" -> {
-                        setNumber("0x20")
-                        hash = "0x" + "fa".repeat(32)
-                        transactions = emptyList()
+        reply(
+            EthBlock().apply {
+                result = EthBlock.Block().apply {
+                    when (height) {
+                        "finalized", "0x20" -> {
+                            setNumber("0x20")
+                            hash = "0x" + "fa".repeat(32)
+                            transactions = emptyList()
+                        }
+                        "0x1a" -> {
+                            setNumber(height)
+                            hash = blockId
+                            transactions = if (full) listOf(candidate) else listOf(EthBlock.TransactionHash(replacement))
+                        }
+                        else -> error("Unexpected height")
                     }
-                    "0x1a" -> {
-                        setNumber(height)
-                        hash = blockId
-                        transactions = if (full) listOf(candidate) else listOf(EthBlock.TransactionHash(replacement))
-                    }
-                    else -> error("Unexpected height")
                 }
             }
-        })
+        )
     }
-    every { ethGetTransactionReceipt(replacement) } returns reply(EthGetTransactionReceipt().apply {
+    val receipt = EthGetTransactionReceipt().apply {
         result = TransactionReceipt().also {
             it.transactionHash = replacement
             it.blockHash = blockId
@@ -91,7 +93,8 @@ internal fun Web3j.cancellationFixture(
             it.setGasUsed("0x5208")
             it.logs = emptyList()
         }
-    })
+    }
+    every { ethGetTransactionReceipt(replacement) } returns reply(receipt)
     return candidate
 }
 
@@ -116,10 +119,18 @@ class WalletConnectBroadcastJournalTest {
     private val pool = mockk<EthereumConnectionPool>()
     private val hash = "0x" + "ab".repeat(32)
     private val to = "0x" + "cd".repeat(20)
+    private val sender = "0x" + "01".repeat(20)
+    private val nonce = BigInteger.valueOf(4)
 
     private fun entry(
-        id: Long = 7, chain: String = "1", sender: Byte = 1, data: String = "00ff",
-        toAddress: String = to, amount: Long = 8, topic: String = "synthetic-session", params: String = "fixture-data"
+        id: Long = 7,
+        chain: String = "1",
+        sender: Byte = 1,
+        data: String = "00ff",
+        toAddress: String = to,
+        amount: Long = 8,
+        topic: String = "synthetic-session",
+        params: String = "fixture-data"
     ): WalletConnectBroadcastJournal.Entry {
         val request = sessionRequest(id, "eth_sendTransaction", params, "eip155:$chain", topic)
         val raw = RawTransaction.createTransaction(
@@ -219,9 +230,6 @@ class WalletConnectBroadcastJournalTest {
         assertEquals(hash, entry().recover())
     }
 
-    private val sender = "0x" + "01".repeat(20)
-    private val nonce = BigInteger.valueOf(4)
-
     private fun node(): Web3j {
         val web3 = mockk<Web3j>()
         val connection = mockk<EthereumChainConnection> {
@@ -248,7 +256,8 @@ class WalletConnectBroadcastJournalTest {
             }
             assertNull(entry(id = 9).retained())
             assertNull(entry(id = 9).recover())
-            assertTrue(runCatching { entry(id = 7, amount = 10).recover() }.exceptionOrNull() is WalletConnectRequestRejectedException)
+            val changedAmount = runCatching { entry(id = 7, amount = 10).recover() }.exceptionOrNull()
+            assertTrue(changedAmount is WalletConnectRequestRejectedException)
         }
         verify(exactly = 0) { web3.ethSendRawTransaction(any()) }
     }

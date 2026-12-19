@@ -140,26 +140,6 @@ class RequestPreviewViewModel @Inject constructor(
         }
     }
 
-    private suspend fun loadApproval(chain: Chain, request: WalletConnectRequest) {
-        val method = request.request.method
-        val transaction = method == WalletConnectMethod.EthereumSendTransaction.method ||
-            method == WalletConnectMethod.EthereumSignTransaction.method
-        val approval = withContext(Dispatchers.Default) {
-            if (transaction && !verifyContext.isFlaggedAsScam) {
-                requestSummaries.evmApproval(chain, request, walletConnectInteractor, resourceManager)
-            } else {
-                WalletConnectApproval(requestSummaries.summary(chain, request))
-            }
-        }
-        approvalFlow.value = approval
-        val review = approval.evmReview ?: return
-        val remaining = review.remainingFeeMillis ?: return
-        delay(remaining)
-        if (review.remainingFeeMillis == 0L && !isLoading.value) {
-            approvalFlow.compareAndSet(approval, requestSummaries.expiredFee(resourceManager))
-        }
-    }
-
     val state = combine(
         requestWalletItemFlow,
         requestChainFlow.filterNotNull(),
@@ -209,6 +189,26 @@ class RequestPreviewViewModel @Inject constructor(
     }
         .stateIn(this, SharingStarted.Eagerly, RequestPreviewViewState.default)
 
+    private suspend fun loadApproval(chain: Chain, request: WalletConnectRequest) {
+        val method = request.request.method
+        val transaction = method == WalletConnectMethod.EthereumSendTransaction.method ||
+            method == WalletConnectMethod.EthereumSignTransaction.method
+        val approval = withContext(Dispatchers.Default) {
+            if (transaction && !verifyContext.isFlaggedAsScam) {
+                requestSummaries.evmApproval(chain, request, walletConnectInteractor, resourceManager)
+            } else {
+                WalletConnectApproval(requestSummaries.summary(chain, request))
+            }
+        }
+        approvalFlow.value = approval
+        val review = approval.evmReview ?: return
+        val remaining = review.remainingFeeMillis ?: return
+        delay(remaining)
+        if (review.remainingFeeMillis == 0L && !isLoading.value) {
+            approvalFlow.compareAndSet(approval, requestSummaries.expiredFee(resourceManager))
+        }
+    }
+
     override fun onClose() {
         launch(Dispatchers.Main) {
             walletConnectRouter.back()
@@ -227,6 +227,8 @@ class RequestPreviewViewModel @Inject constructor(
         return false
     }
 
+    // Each guard is a state in which a refresh must do nothing.
+    @Suppress("ReturnCount")
     override fun onRefreshFeeClick() {
         if (WalletSessionLock.isLocked() || isLoading.value || refusesScam()) return
         val chain = requestChainFlow.value ?: return
@@ -238,6 +240,8 @@ class RequestPreviewViewModel @Inject constructor(
         viewModelScope.launch { loadApproval(chain, request) }
     }
 
+    // Each guard is a state in which nothing may be signed.
+    @Suppress("ReturnCount")
     override fun onSignClick() {
         if (signingBlocked()) return
         val chain = requestChainFlow.value ?: return
@@ -312,6 +316,8 @@ class RequestPreviewViewModel @Inject constructor(
         }
     }
 
+    // Each failure kind ends with its own message.
+    @Suppress("ReturnCount")
     private fun onSignError(e: Exception) {
         isLoading.value = false
         if (e is EvmFeeExpired) {

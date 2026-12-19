@@ -176,7 +176,11 @@ object IrohaConnectTransactionReviewer {
 
     private class DecodedAsset(val definition: ByteArray, val review: IrohaConnectReviewAsset)
 
-    private fun readAssetDefinition(archive: ByteArray, label: String, networkPrefix: Int): DecodedAsset {
+    private fun readAssetDefinition(
+        archive: ByteArray,
+        label: String,
+        networkPrefix: Int
+    ): DecodedAsset {
         val definition = readElementBytes(archive, 16, label)
         val versioned = byteArrayOf(ASSET_DEFINITION_VERSION.toByte()) + definition
         val definitionId = base58(versioned + IrohaConnectCrypto.blake3(versioned).copyOf(4))
@@ -605,6 +609,8 @@ object IrohaConnectTransactionReviewer {
         )
     }
 
+    // Each refusal carries its own error code for the dApp, so the checks throw where they fail.
+    @Suppress("ThrowsCount")
     fun review(txBytes: ByteArray, expected: IrohaConnectTransactionExpectation): ReviewedIrohaConnectTransaction {
         if (txBytes.isEmpty() || txBytes.size > MAX_PAYLOAD_BYTES) invalid("payload size is out of range")
         val networkId = IrohaNetworkId.parse(expected.networkIdLiteral) ?: invalid("the session NetworkId is not canonical")

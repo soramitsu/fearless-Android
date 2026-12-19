@@ -1,9 +1,9 @@
 package jp.co.soramitsu.walletconnect.impl.presentation
 
 import co.jp.soramitsu.walletconnect.model.WalletConnectRequest
-import java.math.BigInteger
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.math.BigInteger
 
 /** What signing a request produced: a response to send, or a transaction still to broadcast. */
 internal sealed interface SignedRequest {

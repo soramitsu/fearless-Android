@@ -7,8 +7,6 @@ import jp.co.soramitsu.account.api.domain.universalWalletSlotAccount
 import jp.co.soramitsu.common.data.secrets.v2.ChainAccountSecrets
 import jp.co.soramitsu.common.data.storage.envelope.WalletSecretLockedException
 import jp.co.soramitsu.common.data.storage.pin.WalletViewOnlyAccess
-import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectProfiles
-import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectNetwork
 import jp.co.soramitsu.common.utils.IrohaAddressCodec
 import jp.co.soramitsu.common.utils.IrohaKeyDerivation
 import jp.co.soramitsu.fearless_utils.encrypt.mnemonic.MnemonicCreator
@@ -19,6 +17,8 @@ import jp.co.soramitsu.irohaconnect.impl.domain.IrohaConnectActionException
 import jp.co.soramitsu.irohaconnect.impl.domain.IrohaConnectSignature
 import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectCrypto
 import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectEncoding
+import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectNetwork
+import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectProfiles
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -98,7 +98,10 @@ internal class WalletIrohaConnectAccountProvider(
     }
 
     @Suppress("ThrowsCount")
-    private suspend fun signingRoots(account: IrohaConnectAccount, slot: UniversalWalletSlot): List<Pair<String, String>> {
+    private suspend fun signingRoots(
+        account: IrohaConnectAccount,
+        slot: UniversalWalletSlot
+    ): List<Pair<String, String>> {
         val meta = accountRepository.getMetaAccount(account.metaId)
         val stored = meta.universalWalletSlotAccount(slot)
         if (stored != null && IrohaConnectEncoding.hex(stored.second) != account.publicKeyHex) {

@@ -6,10 +6,10 @@ import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import jp.co.soramitsu.account.api.domain.interfaces.AccountRepository
 import jp.co.soramitsu.irohaconnect.api.IrohaNativePayments
-import jp.co.soramitsu.irohaconnect.impl.review.StagedIrohaNativePayments
 import jp.co.soramitsu.irohaconnect.impl.data.OkHttpIrohaConnectSocketFactory
 import jp.co.soramitsu.irohaconnect.impl.data.WalletIrohaConnectAccountProvider
 import jp.co.soramitsu.irohaconnect.impl.domain.IrohaConnectService
+import jp.co.soramitsu.irohaconnect.impl.review.StagedIrohaNativePayments
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher

@@ -48,8 +48,8 @@ import org.web3j.crypto.Credentials
 import org.web3j.crypto.Keys
 import org.web3j.crypto.RawTransaction
 import org.web3j.crypto.Sign
-import org.web3j.crypto.TransactionDecoder
 import org.web3j.crypto.StructuredDataEncoder
+import org.web3j.crypto.TransactionDecoder
 import org.web3j.crypto.transaction.type.Transaction1559
 import org.web3j.protocol.Web3j
 import org.web3j.protocol.core.methods.response.EthEstimateGas
@@ -839,8 +839,10 @@ class WalletConnectInteractorImplTest {
         // The dApp omitted the nonce. The signed transaction resolved it at approval.
         val original = ethTransaction(401, address, """"gas":"0x5208","gasPrice":"0x2",""")
         coEvery { ethereumSource.prepareRawTransaction("1", any(), address, true) } returns Result.success(
-            RawTransaction.createEtherTransaction(BigInteger.valueOf(4), BigInteger.TWO, BigInteger.valueOf(21_000),
-                "0x1111111111111111111111111111111111111111", BigInteger.ONE)
+            RawTransaction.createEtherTransaction(
+                BigInteger.valueOf(4), BigInteger.TWO, BigInteger.valueOf(21_000),
+                "0x1111111111111111111111111111111111111111", BigInteger.ONE
+            )
         )
         assertTrue(signReviewedTransaction(original, restarted()).signError is EvmBroadcastUnknown)
         web3.cancellationFixture(address, hash)
@@ -895,8 +897,10 @@ class WalletConnectInteractorImplTest {
         every { web3.ethSendRawTransaction(signed) } returns mockk {
             every { send() } returns org.web3j.protocol.core.methods.response.EthSendTransaction().apply { result = hash }
         }
-        val raw = RawTransaction.createTransaction(BigInteger.ONE, BigInteger.TEN, BigInteger.valueOf(30_000),
-            "0x1111111111111111111111111111111111111111", BigInteger.ONE, "deadbeef")
+        val raw = RawTransaction.createTransaction(
+            BigInteger.ONE, BigInteger.TEN, BigInteger.valueOf(30_000),
+            "0x1111111111111111111111111111111111111111", BigInteger.ONE, "deadbeef"
+        )
         coEvery { ethereumSource.prepareRawTransaction("1", any(), address, false) } returns Result.success(raw)
         coEvery { ethereumSource.signRawTransaction("1", any(), any()) } returns Result.success(signed)
         val storage = broadcastStorage()
@@ -1085,10 +1089,7 @@ class WalletConnectInteractorImplTest {
         /** Runs while the node is being reached, before the pre-send check. */
         var whileConnecting: () -> Unit = {}
 
-        override suspend fun send(
-            transaction: SignedRequest.Transaction,
-            beforeSend: () -> Unit
-        ): String {
+        override suspend fun send(transaction: SignedRequest.Transaction, beforeSend: () -> Unit): String {
             whileConnecting()
             beforeSend()
             sent += transaction.signedTransaction

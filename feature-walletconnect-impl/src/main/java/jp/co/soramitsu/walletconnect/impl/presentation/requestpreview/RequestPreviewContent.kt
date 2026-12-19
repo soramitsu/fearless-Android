@@ -19,7 +19,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import co.jp.soramitsu.feature_walletconnect_impl.R as WalletConnectR
 import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.compose.component.AccentButton
 import jp.co.soramitsu.common.compose.component.AttentionMessage
@@ -38,6 +37,7 @@ import jp.co.soramitsu.common.compose.theme.FearlessTheme
 import jp.co.soramitsu.common.compose.theme.colorAccentDark
 import jp.co.soramitsu.common.compose.theme.customTypography
 import jp.co.soramitsu.walletconnect.impl.presentation.WalletConnectMethod
+import co.jp.soramitsu.feature_walletconnect_impl.R as WalletConnectR
 
 data class RequestPreviewViewState(
     val chainIcon: GradientIconState,

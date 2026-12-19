@@ -70,10 +70,12 @@ class PolkaswapMutationKillSwitchContractTest {
         val validatorDefinition = source.indexOf("private suspend fun validateSwapSubmission")
         val gate = source.indexOf("requireSwapEnabled()", validatorDefinition)
         val authorizer = source.indexOf("private fun authorization(")
-        assertTrue("The tracked output guard must recheck the kill switch",
+        assertTrue(
+            "The tracked output guard must recheck the kill switch",
             authorizer > submit && source.indexOf("requireSwapEnabled()", authorizer) in authorizer until validatorDefinition &&
                 "check(featureToggleStore.polkaswapMutationsEnabled)" in source &&
-                "authorize = ::authorization" in source && "tracking = tracking" in source)
+                "authorize = ::authorization" in source && "tracking = tracking" in source
+        )
         val validationCallsBeforeSubmit = source.substring(0, submit).indicesOf("validateSwapSubmission(")
 
         assertTrue("Swap must have one final extrinsic boundary", submit >= 0)

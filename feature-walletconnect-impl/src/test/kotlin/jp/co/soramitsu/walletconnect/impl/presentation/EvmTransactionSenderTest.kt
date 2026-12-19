@@ -33,7 +33,11 @@ class EvmTransactionSenderTest {
     private val sender = PoolEvmTransactionSender(pool)
     private val signed = SignedRequest.Transaction("1", BYTES)
 
-    private fun lookup(chain: String = "0x1", hash: String? = null, receipt: String? = null) {
+    private fun lookup(
+        chain: String = "0x1",
+        hash: String? = null,
+        receipt: String? = null
+    ) {
         every { web3.ethChainId() } returns mockk { every { send() } returns EthChainId().apply { result = chain } }
         every { web3.ethGetTransactionByHash(HASH) } returns mockk {
             every { send() } returns EthTransaction().apply {
@@ -68,7 +72,7 @@ class EvmTransactionSenderTest {
     @Test
     fun `already known needs an exact match and can recover from a mined receipt`() = runBlocking {
         every { web3.ethSendRawTransaction(BYTES) } returns mockk {
-            every { send() } returns EthSendTransaction().apply { error = Response.Error(-32000, "already known") }
+            every { send() } returns EthSendTransaction().apply { error = Response.Error(-32_000, "already known") }
         }
         lookup(receipt = HASH)
         assertEquals(HASH, sender.send(signed))
@@ -112,7 +116,7 @@ class EvmTransactionSenderTest {
     @Test
     fun `duplicate claim on another network is inconclusive`() = runBlocking {
         every { web3.ethSendRawTransaction(BYTES) } returns mockk {
-            every { send() } returns EthSendTransaction().apply { error = Response.Error(-32000, "already known") }
+            every { send() } returns EthSendTransaction().apply { error = Response.Error(-32_000, "already known") }
         }
         lookup(chain = "0x38", hash = HASH)
         assertTrue(runCatching { sender.send(signed) }.exceptionOrNull() is EvmBroadcastUnknown)
@@ -134,7 +138,7 @@ class EvmTransactionSenderTest {
     @Test
     fun `a node rejection alone is never reported as success`() = runBlocking {
         every { web3.ethSendRawTransaction(BYTES) } returns mockk {
-            every { send() } returns EthSendTransaction().apply { error = Response.Error(-32000, "insufficient funds") }
+            every { send() } returns EthSendTransaction().apply { error = Response.Error(-32_000, "insufficient funds") }
         }
         val error = runCatching { sender.send(signed) }.exceptionOrNull()
         assertTrue(error is EthereumRequestError)
@@ -146,7 +150,7 @@ class EvmTransactionSenderTest {
     @Test
     fun `a nonce conflict still needs proof and never enables resubmission`() = runBlocking {
         every { web3.ethSendRawTransaction(BYTES) } returns mockk {
-            every { send() } returns EthSendTransaction().apply { error = Response.Error(-32000, "nonce too low") }
+            every { send() } returns EthSendTransaction().apply { error = Response.Error(-32_000, "nonce too low") }
         }
         lookup()
         repeat(2) {
@@ -203,6 +207,7 @@ class EvmTransactionSenderTest {
 
     private companion object {
         const val BYTES = "0xdeadbeef"
+
         // Independently computed Keccak-256 of four binary bytes, not the UTF-8 spelling.
         const val HASH = "0xd4fd4e189132273036449fc9e11198c739161b4c0116a9a2dccdfa1c492006f1"
         const val OTHER = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"

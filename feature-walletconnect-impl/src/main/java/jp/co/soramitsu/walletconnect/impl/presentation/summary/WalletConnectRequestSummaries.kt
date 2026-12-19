@@ -7,10 +7,10 @@ import co.jp.soramitsu.walletconnect.model.WalletConnectRequest
 import jp.co.soramitsu.common.compose.component.SigningSummaryViewState
 import jp.co.soramitsu.common.data.network.config.ProductFeatureToggleStore
 import jp.co.soramitsu.common.resources.ResourceManager
-import jp.co.soramitsu.walletconnect.impl.presentation.PreparedEvmTransaction
 import jp.co.soramitsu.core.extrinsic.SigningRuntimeSource
 import jp.co.soramitsu.runtime.multiNetwork.ChainRegistry
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
+import jp.co.soramitsu.walletconnect.impl.presentation.PreparedEvmTransaction
 import jp.co.soramitsu.walletconnect.impl.presentation.WalletConnectRequestRejectedException
 import jp.co.soramitsu.walletconnect.impl.presentation.chainRegistryRuntimeSource
 import jp.co.soramitsu.walletconnect.impl.presentation.pausesDappSigning
@@ -50,6 +50,8 @@ class WalletConnectRequestSummaries internal constructor(
     )
 
     /** Only the actual approval screen prepares fees. A request list never sends dApp calldata to a node. */
+    // Each early return is one refusal shown to the user before any fee is prepared.
+    @Suppress("ReturnCount")
     internal suspend fun evmApproval(
         chain: Chain,
         request: WalletConnectRequest,
@@ -68,9 +70,9 @@ class WalletConnectRequestSummaries internal constructor(
             interactor.prepareEvmTransaction(chain, request)
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (rejected: WalletConnectRequestRejectedException) {
+        } catch (_: WalletConnectRequestRejectedException) {
             return refused(resources.getString(R.string.signing_refused_format))
-        } catch (failure: Exception) {
+        } catch (_: Exception) {
             return refused(resources.getString(R.string.fee_calculation_error), canRefreshFee = true)
         }
         if (reviewed is PreparedEvmTransaction) {

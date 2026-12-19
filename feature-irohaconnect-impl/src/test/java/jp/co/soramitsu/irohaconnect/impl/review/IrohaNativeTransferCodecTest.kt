@@ -1,21 +1,24 @@
+// Infix bit operations keep explicit grouping, and the fixture decoder mirrors the wire layout step by step.
+@file:Suppress("UnnecessaryParentheses", "CommentOverPrivateFunction", "NestedBlockDepth")
+
 package jp.co.soramitsu.irohaconnect.impl.review
 
 import com.google.gson.JsonParser
 import jp.co.soramitsu.common.utils.IrohaKeyDerivation
+import jp.co.soramitsu.irohaconnect.api.IrohaNativePayments.Payment
 import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectCrypto
 import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectEncoding
 import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectProfiles
 import jp.co.soramitsu.irohaconnect.impl.review.IrohaNativeTransferCodec.Request
 import jp.co.soramitsu.irohaconnect.impl.review.IrohaNativeTransferCodec.Terms
-import jp.co.soramitsu.irohaconnect.api.IrohaNativePayments.Payment
 import kotlinx.coroutines.runBlocking
 import org.bouncycastle.jce.provider.BouncyCastleProvider
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertTrue
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.math.BigDecimal
@@ -30,13 +33,17 @@ import java.util.Properties
 
 /** Same public seed fixtures, clock and expected hashes as tests/unit/iroha-native-transfer-parity.spec.ts. */
 class IrohaNativeTransferCodecTest {
-    private val vectors = listOf(File("."), File("..")).map { File(it, "common/src/test/resources/universal-wallet-v2-vectors.json") }
+    private val vectors = listOf(File("."), File(".."))
+        .map { File(it, "common/src/test/resources/universal-wallet-v2-vectors.json") }
         .first { it.isFile }.reader().use { JsonParser.parseReader(it).asJsonObject["vectors"].asJsonArray }
 
-    private val clock = 1797033600000L
+    private val clock = 1_797_033_600_000L
+
+    private val digestProvider by lazy { BouncyCastleProvider() }
 
     private fun fixture(name: String): Pair<Request, Terms> {
-        fun address(index: Int) = vectors[index].asJsonObject["expected"].asJsonObject["iroha"].asJsonObject[name].asJsonObject
+        fun address(index: Int) =
+            vectors[index].asJsonObject["expected"].asJsonObject["iroha"].asJsonObject[name].asJsonObject
         val sender = address(0)
         val profile = if (name == "taira") IrohaConnectProfiles.taira else IrohaConnectProfiles.nexus
         val expected = IrohaConnectTransactionExpectation(
@@ -44,12 +51,12 @@ class IrohaNativeTransferCodecTest {
         )
         val request = Request(expected, address(1)["i105"].asString, "0.5", clock)
         // Public /v1/parameters root_fees_v1 on both ledgers, checked on 12 December 2026.
-        val terms = Terms(profile.networkId.literal, profile.networkPrefix, 4, "7ab5ff9c572efb316deac478f19209c5",
-            profile.nativeAssetDefinition, 9, profile.nativeAssetDefinition, "0", "0", "0.001", "0.00005")
+        val terms = Terms(
+            profile.networkId.literal, profile.networkPrefix, 4, "7ab5ff9c572efb316deac478f19209c5",
+            profile.nativeAssetDefinition, 9, profile.nativeAssetDefinition, "0", "0", "0.001", "0.00005"
+        )
         return request to terms
     }
-
-    private val digestProvider by lazy { BouncyCastleProvider() }
 
     private fun markedHash(bytes: ByteArray): ByteArray =
         MessageDigest.getInstance("BLAKE2B-256", digestProvider).digest(bytes).also {
@@ -62,7 +69,9 @@ class IrohaNativeTransferCodecTest {
     /** Independent decoder for these small signed fixtures. All lengths fit in at most two ULEB128 bytes. */
     private fun ByteBuffer.field(): ByteArray {
         val first = get().toInt() and 0xff
-        val size = if (first < 128) first else {
+        val size = if (first < 128) {
+            first
+        } else {
             val high = get().toInt()
             require(high in 1..127)
             (high shl 7) or (first and 127)
@@ -118,7 +127,7 @@ class IrohaNativeTransferCodecTest {
                 assertArrayEquals(digest, markedHash(payload))
 
                 // The current intent uses tag 0 and the compact payload. The signature and attachment stay outside it.
-                require(payload.size in 128..16383)
+                require(payload.size in 128..16_383)
                 val size = byteArrayOf(((payload.size and 127) or 128).toByte(), (payload.size ushr 7).toByte())
                 val intent = markedHash(ByteArray(4) + size + payload)
                 val fixed = markedHash(ByteArray(4) + fixedLength(payload) + payload)
@@ -142,10 +151,14 @@ class IrohaNativeTransferCodecTest {
     @Test
     fun shouldMatchBothBrowserAndAppleNativeTransferHashes() {
         val expected = mapOf(
-            "taira" to ("dc851263d6f0b45626b82aa40475ca01a2e30beb455c72e78bd8410c3bf7ae38" to
-                "0d13b33099738791e497d16c64d90115d3ddab50abffff887821ffd3c6d4ccd5"),
-            "nexus" to ("5162f631cd46186c28a235dab5323c380647e64cc5753a27779eecb1d09b384c" to
-                "da852fde6ccab6a8b39c4afade04d37d71df4e6038bb8d43964aa0bf3a1dbf93")
+            "taira" to (
+                "dc851263d6f0b45626b82aa40475ca01a2e30beb455c72e78bd8410c3bf7ae38" to
+                "0d13b33099738791e497d16c64d90115d3ddab50abffff887821ffd3c6d4ccd5"
+            ),
+            "nexus" to (
+                "5162f631cd46186c28a235dab5323c380647e64cc5753a27779eecb1d09b384c" to
+                "da852fde6ccab6a8b39c4afade04d37d71df4e6038bb8d43964aa0bf3a1dbf93"
+            )
         )
         val signer = IrohaKeyDerivation.deriveAccount(vectors[0].asJsonObject["mnemonic"].asString)
         try {
@@ -188,14 +201,18 @@ class IrohaNativeTransferCodecTest {
         val (other, otherTerms) = fixture("nexus")
         val quote = IrohaNativeTransferCodec.quote(request, terms.copy(perByteFee = "0.000000001"))
         assertEquals(0, BigDecimal("0.01").add(BigDecimal.valueOf(quote.frameBytes.toLong(), 9)).compareTo(BigDecimal(quote.fee)))
-        for (bad in listOf(otherTerms, terms.copy(feeAssetDefinition = otherTerms.feeAssetDefinition),
+        for (bad in listOf(
+            otherTerms, terms.copy(feeAssetDefinition = otherTerms.feeAssetDefinition),
             terms.copy(assetDefinition = otherTerms.assetDefinition), terms.copy(scale = 18), terms.copy(signedTransactionSchema = "old"),
-            terms.copy(dataModelVersion = 3), terms.copy(prefix = otherTerms.prefix), terms.copy(perGasUnitFee = "-1"))) {
+            terms.copy(dataModelVersion = 3), terms.copy(prefix = otherTerms.prefix), terms.copy(perGasUnitFee = "-1")
+        )) {
             assertThrows(IllegalArgumentException::class.java) { IrohaNativeTransferCodec.quote(request, bad) }
         }
-        for (bad in listOf(request.copy(amount = "0.0000000001"), request.copy(amount = "0"), request.copy(amount = "1e9"),
+        for (bad in listOf(
+            request.copy(amount = "0.0000000001"), request.copy(amount = "0"), request.copy(amount = "1e9"),
             request.copy(destination = other.destination), request.copy(destination = request.expected.authority),
-            request.copy(expected = request.expected.copy(signingPublicKeyHex = "00".repeat(32))))) {
+            request.copy(expected = request.expected.copy(signingPublicKeyHex = "00".repeat(32)))
+        )) {
             assertThrows(IllegalArgumentException::class.java) { IrohaNativeTransferCodec.quote(bad, terms) }
         }
     }
@@ -235,8 +252,11 @@ class IrohaNativeTransferCodecTest {
                     adapter.prepare(payment, "0.01") { IrohaConnectCrypto.ed25519Sign(signer.privateKey, it) }
                 }
                 assertEquals(
-                    if (name == "taira") "0d13b33099738791e497d16c64d90115d3ddab50abffff887821ffd3c6d4ccd5"
-                    else "da852fde6ccab6a8b39c4afade04d37d71df4e6038bb8d43964aa0bf3a1dbf93",
+                    if (name == "taira") {
+                        "0d13b33099738791e497d16c64d90115d3ddab50abffff887821ffd3c6d4ccd5"
+                    } else {
+                        "da852fde6ccab6a8b39c4afade04d37d71df4e6038bb8d43964aa0bf3a1dbf93"
+                    },
                     signed.hashHex
                 )
                 assertEquals(12, origins.size)

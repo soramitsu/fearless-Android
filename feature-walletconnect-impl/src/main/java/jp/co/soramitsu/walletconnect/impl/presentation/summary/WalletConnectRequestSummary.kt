@@ -50,7 +50,7 @@ internal sealed interface WalletConnectRequestSummary {
     ) : WalletConnectRequestSummary {
         override val isComplete: Boolean
             get() = (selector == null || call != null) && gasLimit != null &&
-                (gasPrice != null || (maxFeePerGas != null && maxPriorityFeePerGas != null))
+                (gasPrice != null || maxFeePerGas != null && maxPriorityFeePerGas != null)
     }
 
     data class TypedData(val typedData: TypedDataSummary) : WalletConnectRequestSummary {

@@ -1,10 +1,6 @@
 package jp.co.soramitsu.walletconnect.impl.presentation
 
 import co.jp.soramitsu.walletconnect.model.WalletConnectRequest
-import java.math.BigInteger
-import java.security.MessageDigest
-import javax.inject.Inject
-import javax.inject.Singleton
 import jp.co.soramitsu.common.data.storage.Preferences
 import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumConnectionPool
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.awaitTransactionNode
@@ -16,6 +12,10 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.web3j.crypto.RawTransaction
 import org.web3j.utils.Numeric
+import java.math.BigInteger
+import java.security.MessageDigest
+import javax.inject.Inject
+import javax.inject.Singleton
 
 /** The old payment was cancelled or its replacement reverted. Only a new request may be reviewed. */
 internal class ReplacedEvmSubmission(val hash: String) :
@@ -51,7 +51,12 @@ class WalletConnectBroadcastJournal @Inject constructor(
         }
     }
 
-    internal fun entry(request: WalletConnectRequest, chainId: String, sender: ByteArray, raw: RawTransaction): Entry {
+    internal fun entry(
+        request: WalletConnectRequest,
+        chainId: String,
+        sender: ByteArray,
+        raw: RawTransaction
+    ): Entry {
         val id = digest(request.topic, request.request.id.toString())
         val payment = digest(
             chainId.toBigInteger().toString(), Numeric.toHexString(sender),
@@ -95,6 +100,8 @@ class WalletConnectBroadcastJournal @Inject constructor(
         }
 
         /** A preview of a retained payment is lookup-only, even if another screen resolves it first. */
+        // Every branch is one recovery outcome; splitting them would hide the order they are checked in.
+        @Suppress("CyclomaticComplexMethod")
         suspend fun recover(expectedHash: String? = null): String? = withContext(Dispatchers.IO) {
             val previous = synchronized(this@WalletConnectBroadcastJournal) {
                 val record = current()
@@ -146,26 +153,27 @@ class WalletConnectBroadcastJournal @Inject constructor(
             val key = nonceKey(record)
             val encoded = preferences.getString(key) ?: return null
             val number = encoded.substringBefore(' ')
-            if (number.length !in 1..20) return null
+            if (number.length !in 1..MAX_NONCE_DIGITS) return null
             val nonce = number.toBigIntegerOrNull() ?: return null
             return nonce.takeIf {
                 it.signum() >= 0 && it < EXHAUSTED_NONCE && encoded == "$it " + digest(key, record.owner, it.toString())
             }
         }
 
-        private fun markReplaced(previous: Record, nonce: BigInteger) = synchronized(this@WalletConnectBroadcastJournal) {
-            // The lookup may have raced with another resolution. Only this exact pending attempt
-            // can be released. Both original and lookup-only IDs must survive relay failure.
-            val ownerKey = REQUEST + previous.owner
-            check(read(pendingKey) == previous && read(ownerKey) == previous && retainedNonce(previous) == nonce)
-            val closed = previous.copy(replaced = true)
-            val updates = mutableMapOf(ownerKey to closed.encode())
-            if (id != previous.owner) {
-                check(read(requestKey) == null)
-                updates[requestKey] = closed.copy(content = content).encode()
+        private fun markReplaced(previous: Record, nonce: BigInteger) =
+            synchronized(this@WalletConnectBroadcastJournal) {
+                // The lookup may have raced with another resolution. Only this exact pending attempt
+                // can be released. Both original and lookup-only IDs must survive relay failure.
+                val ownerKey = REQUEST + previous.owner
+                check(read(pendingKey) == previous && read(ownerKey) == previous && retainedNonce(previous) == nonce)
+                val closed = previous.copy(replaced = true)
+                val updates = mutableMapOf(ownerKey to closed.encode())
+                if (id != previous.owner) {
+                    check(read(requestKey) == null)
+                    updates[requestKey] = closed.copy(content = content).encode()
+                }
+                persist(updates, setOf(pendingKey, nonceKey(previous)))
             }
-            persist(updates, setOf(pendingKey, nonceKey(previous)))
-        }
 
         /** Recheck even for a cached signature whose first connection failed before submission. */
         fun reserve(hash: String, signedNonce: BigInteger? = null) = synchronized(this@WalletConnectBroadcastJournal) {
@@ -188,9 +196,11 @@ class WalletConnectBroadcastJournal @Inject constructor(
         fun delivered(hash: String) = synchronized(this@WalletConnectBroadcastJournal) {
             val own = read(requestKey) ?: return@synchronized
             val pending = read(pendingKey) ?: return@synchronized
-            if (own.accepted && own.content == content && own.hash == hash &&
-                pending.accepted && pending.owner == own.owner && pending.hash == hash
-            ) persist(emptyMap(), setOf(pendingKey))
+            val ownAcknowledged = own.accepted && own.content == content && own.hash == hash
+            val pendingMatches = pending.accepted && pending.owner == own.owner && pending.hash == hash
+            if (ownAcknowledged && pendingMatches) {
+                persist(emptyMap(), setOf(pendingKey))
+            }
         }
 
         private fun finish(record: Record, accepted: Boolean) = synchronized(this@WalletConnectBroadcastJournal) {
@@ -214,16 +224,29 @@ class WalletConnectBroadcastJournal @Inject constructor(
     }
 
     private data class Record(
-        val owner: String, val content: String, val hash: String, val accepted: Boolean, val replaced: Boolean = false
+        val owner: String,
+        val content: String,
+        val hash: String,
+        val accepted: Boolean,
+        val replaced: Boolean = false
     ) {
-        fun encode() = listOf(owner, content, hash, if (replaced) "2" else if (accepted) "1" else "0").joinToString(" ")
+        fun encode(): String {
+            val state = when {
+                replaced -> "2"
+                accepted -> "1"
+                else -> "0"
+            }
+            return listOf(owner, content, hash, state).joinToString(" ")
+        }
     }
 
     private fun read(key: String): Record? {
         check(!unavailable)
         val value = preferences.getString(key) ?: return null
-        val parts = checkNotNull(RECORD.matchEntire(value)).groupValues
-        return Record(parts[1], parts[2], parts[3], parts[4] == "1", parts[4] == "2")
+        val match = checkNotNull(RECORD.matchEntire(value))
+        val (owner, content, hash) = match.destructured
+        val state = match.groupValues.last()
+        return Record(owner, content, hash, state == "1", state == "2")
     }
 
     private fun persist(put: Map<String, String>, remove: Set<String>) {
@@ -245,6 +268,9 @@ class WalletConnectBroadcastJournal @Inject constructor(
         const val PENDING = "wc.evm.pending.v1."
         const val REQUEST = "wc.evm.request.v1."
         val EXHAUSTED_NONCE: BigInteger = BigInteger.ONE.shiftLeft(64) - BigInteger.ONE
+
+        // 2^64 - 1 has 20 decimal digits.
+        const val MAX_NONCE_DIGITS = 20
         val HASH = Regex("0x[0-9a-f]{64}")
         val RECORD = Regex("([0-9a-f]{64}) ([0-9a-f]{64}) (0x[0-9a-f]{64}) ([012])")
 

@@ -22,7 +22,11 @@ internal class StagedIrohaNativePayments(
 ) : IrohaNativePayments {
     override suspend fun quote(payment: Payment): String = review(payment).fee
 
-    override suspend fun prepare(payment: Payment, approvedFee: String, signReviewedDigest: (ByteArray) -> ByteArray): Signed {
+    override suspend fun prepare(
+        payment: Payment,
+        approvedFee: String,
+        signReviewedDigest: (ByteArray) -> ByteArray
+    ): Signed {
         val quote = review(payment)
         require(approvedFee.toBigDecimal().compareTo(quote.fee.toBigDecimal()) == 0)
         val signature = signReviewedDigest(IrohaConnectEncoding.unhex(quote.review.payloadHashHex))

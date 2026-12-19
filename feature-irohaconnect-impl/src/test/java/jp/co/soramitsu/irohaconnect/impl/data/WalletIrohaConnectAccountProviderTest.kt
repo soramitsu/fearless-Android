@@ -99,7 +99,7 @@ class WalletIrohaConnectAccountProviderTest {
     @Test
     fun shouldRejectUnknownPrefixBeforeReadingAnySecret() = runTest {
         val provider = WalletIrohaConnectAccountProvider(mockk())
-        for (prefix in listOf(0, 12345)) {
+        for (prefix in listOf(0, 12_345)) {
             assertEquals(emptyList<IrohaConnectAccount>(), provider.accounts(prefix))
             expect(IrohaConnectActionError.ACCOUNT_UNAVAILABLE) {
                 provider.sign(account, prefix, byteArrayOf(1))

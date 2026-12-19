@@ -31,19 +31,21 @@ internal class PreparedEvmTransaction(
     val replyHash: String?
         get() = if (request.request.method == WalletConnectMethod.EthereumSendTransaction.method) {
             (signed as? SignedRequest.Response)?.result ?: recovery?.takeIf { it.canReply }?.hash
-        } else null
+        } else {
+            null
+        }
 
     override val remainingFeeMillis: Long?
-        get() = if (signed != null) null else preparedAt?.let {
-            (FEE_ESTIMATE_LIFETIME_MS - it.elapsedNow().inWholeMilliseconds).coerceAtLeast(0L)
+        get() = if (signed != null) {
+            null
+        } else {
+            preparedAt?.let {
+                (FEE_ESTIMATE_LIFETIME_MS - it.elapsedNow().inWholeMilliseconds).coerceAtLeast(0L)
+            }
         }
 
     override val needsTransactionLookup: Boolean
         get() = replyHash == null && (recovery != null || (signed as? SignedRequest.Transaction)?.needsLookup == true)
-
-    fun checkFee() {
-        if (remainingFeeMillis == 0L) throw EvmFeeExpired()
-    }
 
     private val dynamic = raw.transaction as? Transaction1559
     override val gasLimit: BigInteger? = raw.gasLimit
@@ -60,6 +62,10 @@ internal class PreparedEvmTransaction(
                 require(tip.signum() >= 0 && tip <= requireNotNull(maxFeePerGas))
             }
         }
+    }
+
+    fun checkFee() {
+        if (remainingFeeMillis == 0L) throw EvmFeeExpired()
     }
 }
 
@@ -111,6 +117,8 @@ internal class WalletConnectEvmTransaction private constructor(
         private val HEX_DATA = Regex("(0x)?([0-9a-fA-F]{2})*")
 
         /** Reads a dApp transaction; one that cannot be read exactly is refused, never guessed. */
+        // Each branch refuses one malformed or unsupported field; they are kept in reading order.
+        @Suppress("CyclomaticComplexMethod")
         fun parse(message: String): WalletConnectEvmTransaction {
             val transaction = runCatching { message.toJsonObject() }.getOrNull()
                 ?: rejectRequest("The transaction is malformed")
@@ -122,9 +130,11 @@ internal class WalletConnectEvmTransaction private constructor(
             val price = transaction.quantity("gasPrice")
             val cap = transaction.quantity("maxFeePerGas")
             val tip = transaction.quantity("maxPriorityFeePerGas")
-            val dynamicFees = when (val type = transaction["type"]) {
-                null -> cap != null || tip != null
-                else -> when ((type as? JsonPrimitive)?.content) {
+            val type = transaction["type"]
+            val dynamicFees = if (type == null) {
+                cap != null || tip != null
+            } else {
+                when ((type as? JsonPrimitive)?.content) {
                     "0", "0x0" -> false
                     "2", "0x2" -> true
                     else -> throw UnsupportedEvmFormatException("The transaction type is unsupported")
@@ -155,7 +165,11 @@ internal class WalletConnectEvmTransaction private constructor(
         }
 
         // Some dApps serialize the unused spelling as JSON null. An explicit pair still needs a valid value.
-        private fun <T : Any> JsonObject.aliased(first: String, second: String, read: JsonObject.(String) -> T?): T? {
+        private fun <T : Any> JsonObject.aliased(
+            first: String,
+            second: String,
+            read: JsonObject.(String) -> T?
+        ): T? {
             if (first !in this && second !in this) return null
             val left = if (this[first] is JsonNull) null else read(first)
             val right = if (this[second] is JsonNull) null else read(second)

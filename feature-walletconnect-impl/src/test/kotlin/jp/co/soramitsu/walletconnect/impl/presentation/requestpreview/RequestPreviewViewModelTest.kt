@@ -29,8 +29,8 @@ import jp.co.soramitsu.walletconnect.impl.presentation.PreparedEvmTransaction
 import jp.co.soramitsu.walletconnect.impl.presentation.PreviousEvmSubmission
 import jp.co.soramitsu.walletconnect.impl.presentation.ReplacedEvmSubmission
 import jp.co.soramitsu.walletconnect.impl.presentation.SignedRequest
-import jp.co.soramitsu.walletconnect.impl.presentation.WalletConnectBroadcastJournal
 import jp.co.soramitsu.walletconnect.impl.presentation.TEST_TOPIC
+import jp.co.soramitsu.walletconnect.impl.presentation.WalletConnectBroadcastJournal
 import jp.co.soramitsu.walletconnect.impl.presentation.awaitErrorDialog
 import jp.co.soramitsu.walletconnect.impl.presentation.caip2id
 import jp.co.soramitsu.walletconnect.impl.presentation.ethereumChain
@@ -48,13 +48,13 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
-import java.math.BigInteger
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import java.math.BigInteger
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class RequestPreviewViewModelTest {
@@ -252,7 +252,9 @@ class RequestPreviewViewModelTest {
         coVerify(exactly = 2) { interactor.prepareEvmTransaction(any(), any()) }
         coVerify(exactly = 0) { interactor.handleSignAction(any(), any(), any(), any(), any(), any(), any()) }
         model.onSignClick()
-        coVerify(exactly = 1) { interactor.handleSignAction(ethereumChain, TEST_TOPIC, request, any(), any(), any(), refreshed) }
+        coVerify(exactly = 1) {
+            interactor.handleSignAction(ethereumChain, TEST_TOPIC, request, any(), any(), any(), refreshed)
+        }
     }
 
     @Test
@@ -366,8 +368,10 @@ class RequestPreviewViewModelTest {
     fun aFailedResponseShowsTheAcceptedHashAndAReplyOnlyAction() {
         val request = transfer()
         val hash = "0x" + "f".repeat(64)
-        val raw = org.web3j.crypto.RawTransaction.createTransaction(BigInteger.ONE, BigInteger.ONE,
-            BigInteger.valueOf(21_000), evmAddress, BigInteger.ZERO, "deadbeef")
+        val raw = org.web3j.crypto.RawTransaction.createTransaction(
+            BigInteger.ONE, BigInteger.ONE,
+            BigInteger.valueOf(21_000), evmAddress, BigInteger.ZERO, "deadbeef"
+        )
         val review = PreparedEvmTransaction(request, raw, estimated = false)
         coEvery { interactor.prepareEvmTransaction(ethereumChain, request) } returns review
         coEvery { interactor.handleSignAction(any(), any(), any(), any(), any(), any(), review) } coAnswers {
@@ -392,8 +396,10 @@ class RequestPreviewViewModelTest {
         val hash = "0x" + "a".repeat(64)
         val raw = org.web3j.crypto.RawTransaction.createTransaction(null, null, null, evmAddress, BigInteger.ZERO, "deadbeef")
         for (accepted in listOf(false, true)) {
-            val review = PreparedEvmTransaction(request, raw, estimated = false,
-                recovery = WalletConnectBroadcastJournal.Recovery(hash, accepted))
+            val review = PreparedEvmTransaction(
+                request, raw, estimated = false,
+                recovery = WalletConnectBroadcastJournal.Recovery(hash, accepted)
+            )
             coEvery { interactor.prepareEvmTransaction(ethereumChain, request) } returns review
             val model = viewModel(request.request.id)
             assertEquals(accepted, model.state.value.retryResponse)
