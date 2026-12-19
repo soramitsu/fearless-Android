@@ -9,6 +9,9 @@ replacement. Restore each provider only after checking network identity,
 freshness, wallet query compatibility, pagination and representative response
 times. Verify TON Connect pairing and reconnection on a device after the
 production catalog refresh.
+Include a previously cached Tachi entry, a reward-only row, a quiet account
+with older transfers, a busy account with multiple pages and a provider
+timeout in Android device qualification.
 
 ## Local app instrumentation profiles — 26 October 2026
 

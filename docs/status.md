@@ -16,6 +16,13 @@ on master. The XCM route snapshot remains pinned and supplies no history
 or TON Connect service. A release using a signed catalog needs its own
 verified manifest before publication.
 
+The Android client also ignores retired history and bridge hosts in cached
+data. QR subscriptions wait for a usable connection. On the four replacement
+services, the client asks for rewards and first tries the last 24 hours.
+An incomplete page or a missing cursor triggers an unrestricted query.
+Subsequent pages have no time limit on transaction dates. These client changes
+require an app update.
+
 ## Local app instrumentation profiles — 26 October 2026
 
 The full local runner now distinguishes ordinary portable tests, mandatory
