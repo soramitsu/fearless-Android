@@ -10,8 +10,12 @@ update arrives after the dialog.
 
 ## Wallet service endpoints — 19 December 2026
 
-Keep optional history absent on the 27 affected chains without a confirmed
-replacement. Restore each provider only after checking network identity,
+Keep incompatible history APIs out of the shared catalog. On updated Android
+clients, verify Acala, Karura and Heima native transfers on a device with
+multiple pages, missing hashes and a previously cached Tachi entry. Check
+NeuroWeb's recent transfers and its behavior on an explorer cache miss.
+Confirm that non-native assets and reward-only filters remain unsupported.
+Restore additional providers only after checking network identity,
 freshness, wallet query compatibility, pagination and representative response
 times. Verify TON Connect pairing and reconnection on a device after the
 production catalog refresh.

@@ -2,6 +2,21 @@
 
 # Status Summary
 
+## Native transfer history — 20 December 2026
+
+When the catalog omits history, updated Android clients can read native
+transfers for Acala and Karura from Polkawallet and for Heima from Statescan.
+NeuroWeb's explorer supplies only recent cached native transfers. Its results
+are merged into local history without removing older entries. A cache miss
+or a response with no matching transfers leaves the local history intact.
+The client matches the configured chain, native asset and SS58 account before
+making a request. A dedicated client disables redirects and uses neither
+an HTTP disk cache nor HTTP logging. Polkawallet also supplies a genesis
+hash on each page.
+The adapters cover transfer events only. Fees remain unknown, as do
+transaction hashes that the indexers omit. Existing catalog entries take
+precedence, so older clients do not receive incompatible API URLs.
+
 ## Unbond confirmation test — 20 December 2026
 
 The stale-review test now waits for both the rejection dialog and the first

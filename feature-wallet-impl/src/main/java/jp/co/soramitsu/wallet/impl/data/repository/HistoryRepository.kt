@@ -20,6 +20,7 @@ import jp.co.soramitsu.runtime.multiNetwork.chain.model.ChainId
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.soraMainChainId
 import jp.co.soramitsu.fearless_utils.runtime.AccountId
 import jp.co.soramitsu.wallet.impl.data.historySource.HistorySourceProvider
+import jp.co.soramitsu.wallet.impl.data.historySource.NEUROWEB_GENESIS
 import jp.co.soramitsu.wallet.impl.data.mappers.mapOperationLocalToOperation
 import jp.co.soramitsu.wallet.impl.data.mappers.mapOperationToOperationLocalDb
 import jp.co.soramitsu.wallet.impl.data.network.subquery.HistoryNotSupportedException
@@ -58,13 +59,8 @@ class HistoryRepository(
         accountAddress: String? = null
     ): CursorPage<Operation> {
         return withContext(Dispatchers.Default) {
-            val historyUrl = chain.externalApi?.history?.url
-            val historyType = chain.externalApi?.history?.type
-
-            if (historyUrl == null || historyType?.isHistory() != true) {
-                throw HistoryNotSupportedException()
-            }
-            if (historyType in listOf(
+            val history = chain.externalApi?.history
+            if (history?.type in listOf(
                     Chain.ExternalApi.Section.Type.GIANTSQUID,
                     Chain.ExternalApi.Section.Type.SUBSQUID
                 ) && chainAsset.isUtility.not() && chain.id != soraMainChainId
@@ -77,7 +73,11 @@ class HistoryRepository(
                 emptyList()
             )
 
-            val historySource = historySourceProvider(historyUrl, historyType)
+            val historySource = when {
+                history == null -> historySourceProvider.nativeTransferHistory
+                history.type.isHistory() -> historySourceProvider(history.url, history.type)
+                else -> throw HistoryNotSupportedException()
+            }
             val operations = historySource?.getOperations(
                 pageSize,
                 cursor,
@@ -125,7 +125,12 @@ class HistoryRepository(
                 )
             })
         }
-        operationDao.insertFromSubquery(resolvedAccountAddress, chain.id, chainAsset.id, elements)
+        if (chain.id == NEUROWEB_GENESIS && chain.externalApi?.history == null) {
+            // The explorer supplies only recent transfers. Keep older cached operations.
+            operationDao.insertAll(elements)
+        } else {
+            operationDao.insertFromSubquery(resolvedAccountAddress, chain.id, chainAsset.id, elements)
+        }
 
         cursorStorage.saveCursor(chain.id, chainAsset.id, accountId, page.nextCursor)
         return page
