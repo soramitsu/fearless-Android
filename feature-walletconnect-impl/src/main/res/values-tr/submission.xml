@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="signing_retry_response">Yanıtı tekrar gönder</string>
+    <string name="signing_response_pending">Ağ bu işlemi kabul etti. Tekrar denediğinizde uygulamaya yalnızca işlem özeti gönderilir. Yeni bir işlem imzalanmaz.\n\n%1$s</string>
+</resources>

@@ -964,6 +964,14 @@
   <string name="signing_field_forward_amount">TON forwarded</string>
   <string name="signing_field_gas_limit">Gas limit</string>
   <string name="signing_field_gas_price">Gas price per unit</string>
+  <string name="signing_refresh_fee">Refresh fee</string>
+  <string name="signing_estimate_expired">The estimated network fee has expired. Refresh the fee and review the transaction again.</string>
+  <string name="signing_check_transaction">Check transaction status</string>
+  <string name="signing_transaction_unconfirmed">The network has not confirmed whether it accepted this transaction. Check its status before sending again to avoid paying twice.\n\n%1$s</string>
+  <string name="signing_prior_submission_found">The network found your earlier transaction. No new transaction was sent.\n\n%1$s</string>
+  <string name="signing_refused_evm_format">This wallet supports legacy and EIP-1559 transactions without access lists. Ask the dApp for a compatible transaction.</string>
+  <string name="signing_field_max_gas_price">Maximum price per gas unit</string>
+  <string name="signing_field_max_priority_fee">Maximum priority fee per gas unit</string>
   <string name="signing_field_jetton_wallet">Jetton wallet</string>
   <string name="signing_field_max_fee">Maximum network fee</string>
   <string name="signing_field_function">Function</string>
@@ -1587,10 +1595,10 @@
     <string name="send_existing_pending">A previous payment needs a status check. Open Recent payment on the balance screen to review its original amount and retry the same payment. This new quote will not be sent.</string>
     <string name="send_review_changed">The wallet, fee, balance or quote changed. Return to the amount screen and review the payment again.</string>
     <string name="send_pending_network_unavailable">The original network for this saved payment cannot be verified. The payment is kept on this device. Status checks and retries are unavailable.</string>
-    <string name="send_unsupported_account">This account or token cannot send with this wallet. Standard SPL tokens are supported; Token-2022 sends are unavailable.</string>
-    <string name="send_solana_token2022_unsupported">This token can\'t be sent yet. This version sends SOL and standard SPL tokens, and this token uses Token-2022. It stays in your wallet, and you can still receive it.</string>
+    <string name="send_unsupported_account">This account or token cannot send with this wallet.</string>
+    <string name="send_solana_token2022_unsupported">This Token-2022 extension is not supported for sending. You can still receive this token.</string>
     <string name="send_storage_unavailable">The retained payment could not be verified. Sending is blocked to prevent a duplicate. Keep this app data and try again.</string>
-    <string name="send_bitcoin_address_help">Bitcoin Send supports native SegWit addresses only: bc1q on Bitcoin, or tb1q on Bitcoin Testnet. Other address types cannot receive this send.</string>
+    <string name="send_bitcoin_address_help">Use a Bitcoin address for this network. Legacy, P2SH, native SegWit and Taproot are supported.</string>
     <string name="send_insufficient_spendable">The spendable balance is too low for this amount and its network fee. Pending Bitcoin funds must confirm first.</string>
     <string name="send_bitcoin_dust">This Bitcoin amount is below the minimum output amount. Increase the amount.</string>
     <string name="send_solana_rent">Keep enough SOL for the account minimum, network fee and any token account creation. Reduce the amount or add SOL.</string>
@@ -1736,7 +1744,7 @@
   <string name="iroha_connect_permissions">Requested permissions</string>
   <string name="iroha_connect_resources">Resources</string>
   <string name="iroha_connect_choose_account">Choose the account to connect</string>
-  <string name="iroha_connect_no_accounts">None of your wallets has a Taira account.</string>
+  <string name="iroha_connect_no_accounts">None of your wallets has an account on this network.</string>
   <string name="iroha_connect_connected_account">Connected account</string>
   <string name="iroha_connect_waiting_requests">Connected. Requests from the dApp appear here.</string>
   <string name="iroha_connect_review_transfer">Transfer request</string>
@@ -1759,7 +1767,7 @@
   <string name="iroha_connect_error_invalid_link">This IrohaConnect link is invalid.</string>
   <string name="iroha_connect_error_retired_link">This dApp uses a retired IrohaConnect version. Ask it to update.</string>
   <string name="iroha_connect_error_unknown_network">This link is for a network Fearless does not support.</string>
-  <string name="iroha_connect_error_network_unavailable">SORA Nexus is not available for IrohaConnect yet.</string>
+  <string name="iroha_connect_error_network_unavailable">SORA Minamoto is not available for IrohaConnect yet.</string>
   <string name="iroha_connect_error_wrong_node">This link names a relay that is not the network’s own node.</string>
   <string name="iroha_connect_error_connection_lost">The connection to the dApp was lost.</string>
   <string name="iroha_connect_error_open_timeout">The dApp did not open the session in time.</string>

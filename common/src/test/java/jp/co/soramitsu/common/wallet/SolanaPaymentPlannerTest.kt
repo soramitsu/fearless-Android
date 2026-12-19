@@ -122,9 +122,10 @@ class SolanaPaymentPlannerTest {
     }
 
     @Test
-    fun `a Token-2022 mint is refused with its own code before wallet checks token reads or a message`() = runBlocking {
+    fun `an extended Token-2022 mint is refused with its own code before wallet checks token reads or a message`() = runBlocking {
         val rpc = Client()
         rpc.mintProgram = TOKEN2022
+        rpc.mintSize = 171
         for (sendMax in listOf(false, true)) {
             val error = assertThrows(SolanaPaymentQuoteException::class.java) {
                 runBlocking { SolanaPaymentPlanner(rpc).token(SENDER, RECIPIENT, MINT, 6, BigInteger.ONE, sendMax = sendMax) }
@@ -137,10 +138,59 @@ class SolanaPaymentPlannerTest {
         assertEquals(emptyList<String>(), rpc.feeMessages)
         // A standard SPL mint still quotes normally.
         rpc.mintProgram = SPL
+        rpc.mintSize = 82
         assertEquals(BigInteger.ONE, SolanaPaymentPlanner(rpc).token(SENDER, RECIPIENT, MINT, 6, BigInteger.ONE).amount)
     }
 
+    @Test
+    fun `plain Token-2022 uses program-specific creation rent ATA and TransferChecked for normal and max sends`() = runBlocking {
+        val rpc = Client().apply { mintProgram = TOKEN2022; trailer = IMMUTABLE_OWNER }
+        val planner = SolanaPaymentPlanner(rpc)
+        val quote = planner.token(SENDER, RECIPIENT, MINT, 6, BigInteger.TEN)
+        val ata = SolanaTransferTransactionBuilder.deriveAssociatedTokenAccountAddress(RECIPIENT, MINT, SolanaTokenProgram.Token2022)
+        assertEquals(SolanaTokenProgram.Token2022, quote.tokenProgram)
+        assertEquals(ata, quote.destinationTokenAccount)
+        assertEquals(170, rpc.rentSize)
+        assertEquals(2074080L, quote.accountRentLamports)
+        val message = Base64.getDecoder().decode(quote.message.messageBase64)
+        val keys = (0 until message[3].toInt()).map { SolanaPublicKeyCodec.encode(message.copyOfRange(4 + it * 32, 36 + it * 32)) }
+        assertEquals(false, SPL in keys)
+        assertEquals(TOKEN2022, keys[message[message.size - 17].toInt()])
+        assertEquals(ata, keys[message[message.size - 13].toInt()])
+        assertEquals(12, message[message.size - 10].toInt())
+        planner.revalidate(quote)
+        rpc.destination = info(tokenData(MINT, RECIPIENT, BigInteger.ZERO) + IMMUTABLE_OWNER, TOKEN2022)
+        rpc.trailer = byteArrayOf()
+        val sweep = planner.token(SENDER, RECIPIENT, MINT, 6, BigInteger.ONE, sendMax = true)
+        assertEquals(false, sweep.createsAssociatedAccount)
+        assertEquals(0L, sweep.accountRentLamports)
+        assertEquals(BigInteger.ONE.shiftLeft(64) - BigInteger.ONE, sweep.amount)
+        planner.revalidate(sweep)
+    }
+
+    @Test
+    fun `program changes extra extensions and malformed or unknown TLVs cannot pass confirmation`() = runBlocking {
+        val rpc = Client().apply { mintProgram = TOKEN2022 }
+        val planner = SolanaPaymentPlanner(rpc)
+        val quote = planner.token(SENDER, RECIPIENT, MINT, 6, BigInteger.ONE)
+        for (bad in listOf(byteArrayOf(2), byteArrayOf(2, 8, 0, 0, 0), byteArrayOf(2, 7, 0, 1, 0), IMMUTABLE_OWNER + 0.toByte())) {
+            rpc.trailer = bad
+            val error = assertThrows(SolanaPaymentQuoteException::class.java) { runBlocking { planner.revalidate(quote) } }
+            assertEquals(SolanaPaymentQuoteException.Code.UNSUPPORTED_TOKEN, error.code)
+        }
+        rpc.trailer = byteArrayOf()
+        rpc.mintSize = 166
+        assertThrows(SolanaPaymentQuoteException::class.java) { runBlocking { planner.revalidate(quote) } }
+        rpc.mintSize = 82
+        rpc.mintProgram = SPL
+        assertThrows(SolanaAccountPreflightException::class.java) { runBlocking { planner.revalidate(quote) } }
+        Unit
+    }
+
     private class Client : SolanaRpcClient by mock(SolanaRpcClient::class.java) {
+        var mintSize = 82
+        var trailer = byteArrayOf()
+        var rentSize = 0
         var mintProgram = SPL
         val accountReads = mutableListOf<String>()
         var tokenAccountReads = 0
@@ -158,14 +208,17 @@ class SolanaPaymentPlannerTest {
         override suspend fun accountInfo(address: String, commitment: SolanaRpcCommitment, rpcUrl: String?): SolanaRpcAccountInfo? = when (address.also { accountReads += it }) {
             SENDER -> info(ByteArray(0), SYSTEM).copy(lamports = nativeBalance)
             RECIPIENT -> null
-            MINT -> info(ByteArray(82).also { it[44] = 6; it[45] = 1 }, mintProgram)
-            SOURCE, SECOND_SOURCE -> info(tokenData(MINT, SENDER, sourceAmountOverride ?: sources.single { it.address == address }.amount))
+            MINT -> info(ByteArray(mintSize).also { it[44] = 6; it[45] = 1 }, mintProgram)
+            SOURCE, SECOND_SOURCE -> info(tokenData(MINT, SENDER, sourceAmountOverride ?: sources.single { it.address == address }.amount) + trailer, mintProgram)
             else -> destination
         }
         override suspend fun balance(address: String, commitment: SolanaRpcCommitment, rpcUrl: String?) = nativeBalance
         override suspend fun tokenAccounts(address: String, programAddress: String, commitment: SolanaRpcCommitment, rpcUrl: String?) =
-            sources.also { tokenAccountReads++ }
-        override suspend fun minimumBalanceForRentExemption(dataLength: Int, commitment: SolanaRpcCommitment, rpcUrl: String?) = if (dataLength == 0) 890880L else 2039280L
+            sources.map { it.copy(ownerProgram = programAddress) }.also { tokenAccountReads++ }
+        override suspend fun minimumBalanceForRentExemption(dataLength: Int, commitment: SolanaRpcCommitment, rpcUrl: String?) = when (dataLength) {
+            0 -> 890880L
+            else -> (890880L + dataLength * 6960L).also { rentSize = dataLength }
+        }
         override suspend fun recentPrioritizationFees(rpcUrl: String?) = listOf(1000L, 1250L, 2000L)
         override suspend fun latestBlockhash(commitment: SolanaRpcCommitment, rpcUrl: String?): SolanaLatestBlockhashResponse {
             blockhashReads++
@@ -179,6 +232,7 @@ class SolanaPaymentPlannerTest {
     }
 
     private companion object {
+        val IMMUTABLE_OWNER = byteArrayOf(2, 7, 0, 0, 0)
         const val SENDER = "AKnL4NNf3DGWZJS6cPknBuEGnVsV4A4m5tgebLHaRSZ9"
         const val RECIPIENT = "9hSR6S7WPtxmTojgo6GG3k4yDPecgJY292j7xrsUGWBu"
         const val MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"

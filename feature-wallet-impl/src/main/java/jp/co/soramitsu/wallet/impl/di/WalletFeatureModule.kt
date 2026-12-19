@@ -78,6 +78,7 @@ import jp.co.soramitsu.wallet.impl.data.buyToken.MoonPayProvider
 import jp.co.soramitsu.wallet.impl.data.buyToken.RampProvider
 import jp.co.soramitsu.wallet.impl.data.historySource.HistorySourceProvider
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EthereumRemoteSource
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmSendJournal
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.SubstrateRemoteSource
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.WssSubstrateSource
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.balance.BalanceLoaderProvider
@@ -231,8 +232,8 @@ class WalletFeatureModule {
     )
 
     @Provides
-    fun provideEthereumRemoteSource(ethereumConnectionPool: EthereumConnectionPool): EthereumRemoteSource =
-        EthereumRemoteSource(ethereumConnectionPool)
+    fun provideEthereumRemoteSource(ethereumConnectionPool: EthereumConnectionPool, journal: EvmSendJournal): EthereumRemoteSource =
+        EthereumRemoteSource(ethereumConnectionPool, journal)
 
     @Provides
     fun provideTokenRepository(
@@ -337,7 +338,9 @@ class WalletFeatureModule {
         tonRemoteSource: TonRemoteSource,
         bitcoinTransactionHistorySync: BitcoinTransactionHistorySync,
         solanaTransactionHistorySync: SolanaTransactionHistorySync,
-        irohaToriiClient: IrohaToriiClient
+        irohaToriiClient: IrohaToriiClient,
+        accountRepository: AccountRepository,
+        wrappedAccounts: jp.co.soramitsu.wallet.impl.data.BitcoinWrappedAccounts
     ) = HistorySourceProvider(
         walletOperationsHistoryApi,
         chainRegistry,
@@ -345,7 +348,9 @@ class WalletFeatureModule {
         tonRemoteSource,
         bitcoinTransactionHistorySync,
         solanaTransactionHistorySync,
-        irohaToriiClient
+        irohaToriiClient,
+        accountRepository,
+        wrappedAccounts
     )
 
     @Provides
@@ -759,7 +764,8 @@ class WalletFeatureModule {
         chainDao: ChainDao,
         networkScanStateStore: NetworkScanStateStore,
         accountRepository: AccountRepository,
-        metadataDescriptorStore: AssetMetadataDescriptorStore
+        metadataDescriptorStore: AssetMetadataDescriptorStore,
+        wrappedAccounts: jp.co.soramitsu.wallet.impl.data.BitcoinWrappedAccounts
     ): BalanceLoader.Provider {
         return BalanceLoaderProvider(
             chainRegistry,
@@ -777,7 +783,8 @@ class WalletFeatureModule {
             networkScanStateStore,
             BitcoinBalanceSync(BitcoinReceiveDiscovery(bitcoinIndexerClient)),
             accountRepository,
-            metadataDescriptorStore
+            metadataDescriptorStore,
+            wrappedAccounts
         )
     }
 
@@ -788,13 +795,15 @@ class WalletFeatureModule {
         bitcoinIndexerClient: BitcoinIndexerClient,
         solanaBalanceSource: SolanaBalanceSource,
         tonRemoteSource: TonRemoteSource,
-        irohaToriiClient: IrohaToriiClient
+        irohaToriiClient: IrohaToriiClient,
+        wrappedAccounts: jp.co.soramitsu.wallet.impl.data.BitcoinWrappedAccounts
     ): UniversalWalletFundsProbe = NetworkUniversalWalletFundsProbe(
         chainsRepository,
         bitcoinIndexerClient,
         solanaBalanceSource,
         tonRemoteSource,
-        irohaToriiClient
+        irohaToriiClient,
+        wrappedAccounts = wrappedAccounts
     )
 
     @Provides
@@ -902,7 +911,8 @@ class WalletFeatureModule {
         quoteStore: jp.co.soramitsu.wallet.impl.data.repository.tranfser.NativeSendQuoteStore,
         preferences: jp.co.soramitsu.common.data.storage.Preferences,
         chainRegistry: ChainRegistry,
-        operationDao: OperationDao
+        operationDao: OperationDao,
+        wrappedAccounts: jp.co.soramitsu.wallet.impl.data.BitcoinWrappedAccounts
     ): TransferServiceProvider {
         return TransferServiceProvider(
             substrateSource,
@@ -919,6 +929,7 @@ class WalletFeatureModule {
             quoteStore = quoteStore,
             sendJournal = jp.co.soramitsu.common.data.network.send.WalletSendJournal(preferences),
             currentChain = { chainRegistry.getChain(it) },
+            wrappedAccounts = wrappedAccounts,
             onPaymentReleased = { payment, verified ->
                 // The pending row from this app is closed: failed when the payment provably never reached the chain,
                 // unknown when it was too old for its expiry to prove that.

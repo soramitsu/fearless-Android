@@ -94,6 +94,23 @@ abstract class OperationDao {
     )
     abstract fun getOperationAddresses(chainId: String, address: String, limit: Int): List<String>
 
+    /** A Bitcoin refresh replaces the entire address inventory, including on a successful empty page.
+     * Keep local payments until the indexer reports the same hash, even if the local row is older.
+     */
+    @Transaction
+    open suspend fun replaceBitcoinHistory(
+        accountAddress: String,
+        chainId: String,
+        chainAssetId: String,
+        operations: List<OperationLocal>
+    ) {
+        clearBySource(accountAddress, chainId, chainAssetId, OperationLocal.Source.BLOCKCHAIN)
+        clearBySource(accountAddress, chainId, chainAssetId, OperationLocal.Source.SUBQUERY)
+        val hashes = operations.mapNotNullTo(mutableSetOf(), OperationLocal::hash)
+        if (hashes.isNotEmpty()) clearByHashes(accountAddress, chainId, chainAssetId, hashes)
+        insertAll(operations)
+    }
+
     @Transaction
     open suspend fun insertFromSubquery(
         accountAddress: String,

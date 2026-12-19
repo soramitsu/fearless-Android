@@ -1,5 +1,7 @@
 package jp.co.soramitsu.wallet.impl.presentation.balance.list
 
+import jp.co.soramitsu.common.data.network.bitcoin.BitcoinPaymentRequest
+import jp.co.soramitsu.runtime.ext.universalWalletBitcoinIndexerNetwork
 import jp.co.soramitsu.common.feedback.TransferSeal
 import android.util.Log
 import android.widget.LinearLayout
@@ -1470,6 +1472,23 @@ class BalanceListViewModel @Inject constructor(
                 }
 
                 else -> {
+                    val bitcoin = BitcoinPaymentRequest.parse(content)
+                    if (bitcoin != null || BitcoinPaymentRequest.isLink(content)) {
+                        val chain = bitcoin?.let { request ->
+                            interactor.getChains().first().singleOrNull { it.universalWalletBitcoinIndexerNetwork() == request.network }
+                        }
+                        val asset = chain?.assets?.singleOrNull { it.isNative == true && it.precision == 8 }
+                        if (bitcoin == null || chain == null || asset == null) {
+                            showError(resourceManager.getString(R.string.error_invalid_address))
+                        } else if (interactor.getSelectedMetaAccount().address(chain) == null) {
+                            showError(resourceManager.getString(R.string.send_unsupported_account))
+                        } else if (sendPausePolicy.isPaused(chain)) {
+                            sendClicked(AssetPayload(chain.id, asset.id))
+                        } else {
+                            router.openSend(AssetPayload(chain.id, asset.id), initialSendToAddress = bitcoin.address, amount = bitcoin.amount)
+                        }
+                        return@launch
+                    }
                     val soraFormat =
                         interactor.tryReadSoraFormat(content)
                     if (soraFormat != null) {

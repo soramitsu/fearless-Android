@@ -266,8 +266,8 @@ class NetworkModule {
 
     @Provides
     @Singleton
-    fun provideSolanaTransactionHistorySync(client: SolanaIndexerClient): SolanaTransactionHistorySync {
-        return SolanaTransactionHistorySync(client)
+    fun provideSolanaTransactionHistorySync(api: SolanaRpcApi): SolanaTransactionHistorySync {
+        return SolanaTransactionHistorySync(RetrofitSolanaRpcClient(api))
     }
 
     @Provides

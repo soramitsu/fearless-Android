@@ -41,7 +41,7 @@ class RetrofitSolanaRpcClient(
     private val nextId = AtomicLong(1)
     private val configuredEndpoints = (listOf(defaultRpcUrl) + fallbackRpcUrls).map(SolanaRpcRoutes::normalizeRpcUrl).distinct()
 
-    override fun withEndpoints(rpcUrls: List<String>): SolanaRpcClient {
+    override fun withEndpoints(rpcUrls: List<String>): RetrofitSolanaRpcClient {
         require(rpcUrls.isNotEmpty() && rpcUrls.size <= 8)
         val configured = rpcUrls.map(SolanaRpcRoutes::normalizeRpcUrl).distinct()
         // Sticky successes belong to one ordered configuration. A new selected first peer
@@ -50,7 +50,7 @@ class RetrofitSolanaRpcClient(
         return RetrofitSolanaRpcClient(api, rpcUrls.first(), rpcUrls.drop(1), routing, expectedGenesisHash, pacer)
     }
 
-    override fun withGenesisHash(expectedGenesisHash: String): SolanaRpcClient {
+    override fun withGenesisHash(expectedGenesisHash: String): RetrofitSolanaRpcClient {
         SolanaPublicKeyCodec.decode(expectedGenesisHash)
         return if (this.expectedGenesisHash == expectedGenesisHash) this else {
             // Routing cooldowns and preferred endpoints belong to one cluster.
@@ -76,7 +76,7 @@ class RetrofitSolanaRpcClient(
 
     override suspend fun accountInfo(address: String, commitment: SolanaRpcCommitment, rpcUrl: String?): SolanaRpcAccountInfo? = request(
         "getAccountInfo", jsonArray(SolanaRpcRoutes.normalizePublicKey(address), jsonObject(
-            "commitment" to commitment.value, "encoding" to "base64", "dataSlice" to jsonObject("offset" to 0, "length" to 165)
+            "commitment" to commitment.value, "encoding" to "base64", "dataSlice" to jsonObject("offset" to 0, "length" to SolanaRpcAccountInfo.PROBE_SIZE)
         )), rpcUrl
     ) { result ->
         val response = result.asObjectOrThrow(SolanaRpcException.Code.INVALID_ACCOUNT_INFO_RESPONSE)
@@ -104,6 +104,52 @@ class RetrofitSolanaRpcClient(
     override suspend fun blockHeight(commitment: SolanaRpcCommitment, rpcUrl: String?): Long = request(
         "getBlockHeight", jsonArray(jsonObject("commitment" to commitment.value)), rpcUrl
     ) { requireUnsignedLong(it, SolanaRpcException.Code.INVALID_BLOCK_HEIGHT_RESPONSE) }
+
+    // Owner queries may be refused by every provider that still serves transaction history.
+    // Their method-specific failures must not cool down the account and signature reads.
+    // Keep the same endpoint order, cluster attestation and shared host request pacer.
+    private val historyInventory: RetrofitSolanaRpcClient by lazy {
+        RetrofitSolanaRpcClient(api, defaultRpcUrl, fallbackRpcUrls, expectedGenesisHash = expectedGenesisHash, pacer = pacer)
+    }
+
+    internal suspend fun historyTokenAccounts(wallet: String, program: SolanaTokenProgram): List<SolanaRpcTokenAccount> =
+        historyInventory.tokenAccounts(wallet, program.programAddress, SolanaRpcCommitment.Finalized)
+
+    /** Finalized, newest-first and exclusive of the requested signature. */
+    internal suspend fun historySignatures(address: String, before: String?, limit: Int): List<SolanaRpcHistory.Signature> {
+        require(limit in 1..1000)
+        val options = jsonObject("commitment" to "finalized", "limit" to limit)
+        if (before != null) options.addProperty("before", normalizeSignature(JsonPrimitive(before)))
+        val code = SolanaRpcException.Code.INVALID_SIGNATURE_RESPONSE
+        return request("getSignaturesForAddress", jsonArray(SolanaRpcRoutes.normalizePublicKey(address), options), null) { result ->
+            require(result.isJsonArray && result.asJsonArray.size() <= limit)
+            val seen = mutableSetOf<String>()
+            var previous = Long.MAX_VALUE
+            result.asJsonArray.map { element ->
+                val item = element.asObjectOrThrow(code)
+                val signature = normalizeSignature(item["signature"] ?: throw SolanaRpcException(code))
+                val slot = requireUnsignedLong(item["slot"], code)
+                require(signature != before && seen.add(signature) && slot <= previous)
+                previous = slot
+                SolanaRpcHistory.Signature(signature, slot)
+            }
+        }
+    }
+
+    /** A pruned body is absent. A mismatched signature or slot invalidates the response. */
+    internal suspend fun historyTransaction(signature: SolanaRpcHistory.Signature): JsonObject? {
+        val options = jsonObject("commitment" to "finalized", "encoding" to "jsonParsed", "maxSupportedTransactionVersion" to 0)
+        return request("getTransaction", jsonArray(normalizeSignature(JsonPrimitive(signature.id)), options), null) { result ->
+            if (result.isJsonNull) return@request null
+            val code = SolanaRpcException.Code.INVALID_SIGNATURE_RESPONSE
+            val body = result.asObjectOrThrow(code)
+            val signatures = body["transaction"].asObjectOrThrow(code)["signatures"]
+            require(requireUnsignedLong(body["slot"], code) == signature.slot)
+            require(signatures != null && signatures.isJsonArray && signatures.asJsonArray.size() > 0 &&
+                normalizeSignature(signatures.asJsonArray[0]) == signature.id)
+            body
+        }
+    }
 
     override suspend fun signatureStatus(signature: String, rpcUrl: String?): SolanaRpcSignatureStatus? = request(
         "getSignatureStatuses", signatureStatusParams(signature), rpcUrl, ::normalizeSignatureStatus

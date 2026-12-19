@@ -22,4 +22,5 @@
     <string name="cross_chain_route_inventory_minimum_select_route">最小額：具体的な元ネットワーク、資産、宛先ネットワークを選択してください</string>
     <string name="cross_chain_route_inventory_minimum_not_supplied">最小額：このカタログには記載されていません</string>
     <string name="cross_chain_route_inventory_minimum_no_reviewed_value">最小額：確認済みの値はありません</string>
+    <string name="send_evm_replaced">同じノンスのキャンセル取引または失敗した取引がネットワークで確定しました。元の送金が実行されることはありません。</string>
 </resources>

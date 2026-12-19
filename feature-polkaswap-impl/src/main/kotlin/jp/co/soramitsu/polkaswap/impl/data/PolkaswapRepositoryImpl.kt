@@ -1,5 +1,7 @@
 package jp.co.soramitsu.polkaswap.impl.data
 
+import java.math.BigInteger
+import javax.inject.Inject
 import jp.co.soramitsu.account.api.domain.interfaces.AccountRepository
 import jp.co.soramitsu.account.api.domain.model.MetaAccount
 import jp.co.soramitsu.account.api.domain.model.accountId
@@ -12,25 +14,10 @@ import jp.co.soramitsu.common.utils.poolTBC
 import jp.co.soramitsu.common.utils.poolXYK
 import jp.co.soramitsu.common.utils.u32ArgumentFromStorageKey
 import jp.co.soramitsu.core.extrinsic.ExtrinsicService
+import jp.co.soramitsu.core.extrinsic.MutationExecutionGuard
 import jp.co.soramitsu.core.runtime.ChainConnection
 import jp.co.soramitsu.core.runtime.models.responses.QuoteResponse
 import jp.co.soramitsu.core.utils.soraAssetIdCode
-import jp.co.soramitsu.polkaswap.api.data.PolkaswapRepository
-import jp.co.soramitsu.polkaswap.api.models.Market
-import jp.co.soramitsu.polkaswap.api.models.WithDesired
-import jp.co.soramitsu.polkaswap.api.models.backStrings
-import jp.co.soramitsu.polkaswap.api.models.toFilters
-import jp.co.soramitsu.polkaswap.api.models.toMarkets
-import jp.co.soramitsu.polkaswap.api.domain.PolkaswapInteractor
-import jp.co.soramitsu.polkaswap.impl.data.network.blockchain.bindings.bindDexInfos
-import jp.co.soramitsu.polkaswap.impl.data.network.blockchain.swap
-import jp.co.soramitsu.runtime.ext.addressOf
-import jp.co.soramitsu.runtime.multiNetwork.ChainRegistry
-import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
-import jp.co.soramitsu.runtime.multiNetwork.chain.model.ChainId
-import jp.co.soramitsu.runtime.multiNetwork.chain.model.soraMainChainId
-import jp.co.soramitsu.runtime.multiNetwork.chain.model.soraTestChainId
-import jp.co.soramitsu.runtime.storage.source.StorageDataSource
 import jp.co.soramitsu.fearless_utils.extensions.toHexString
 import jp.co.soramitsu.fearless_utils.runtime.RuntimeSnapshot
 import jp.co.soramitsu.fearless_utils.runtime.definitions.types.composite.Struct
@@ -44,12 +31,27 @@ import jp.co.soramitsu.fearless_utils.wsrpc.mappers.pojo
 import jp.co.soramitsu.fearless_utils.wsrpc.mappers.pojoList
 import jp.co.soramitsu.fearless_utils.wsrpc.request.runtime.RuntimeRequest
 import jp.co.soramitsu.fearless_utils.wsrpc.state.SocketStateMachine
+import jp.co.soramitsu.polkaswap.api.data.PolkaswapRepository
+import jp.co.soramitsu.polkaswap.api.domain.PolkaswapInteractor
+import jp.co.soramitsu.polkaswap.api.domain.SwapScope
+import jp.co.soramitsu.polkaswap.api.models.Market
+import jp.co.soramitsu.polkaswap.api.models.WithDesired
+import jp.co.soramitsu.polkaswap.api.models.backStrings
+import jp.co.soramitsu.polkaswap.api.models.toFilters
+import jp.co.soramitsu.polkaswap.api.models.toMarkets
+import jp.co.soramitsu.polkaswap.impl.data.network.blockchain.bindings.bindDexInfos
+import jp.co.soramitsu.polkaswap.impl.data.network.blockchain.swap
+import jp.co.soramitsu.runtime.ext.addressOf
+import jp.co.soramitsu.runtime.multiNetwork.ChainRegistry
+import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
+import jp.co.soramitsu.runtime.multiNetwork.chain.model.ChainId
+import jp.co.soramitsu.runtime.multiNetwork.chain.model.soraMainChainId
+import jp.co.soramitsu.runtime.multiNetwork.chain.model.soraTestChainId
+import jp.co.soramitsu.runtime.storage.source.StorageDataSource
+import jp.co.soramitsu.wallet.impl.domain.interfaces.WalletRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
-import java.math.BigInteger
-import javax.inject.Inject
-import jp.co.soramitsu.wallet.impl.domain.interfaces.WalletRepository
 import jp.co.soramitsu.wallet.impl.domain.model.Asset as WalletAsset
 
 class PolkaswapRepositoryImpl @Inject constructor(
@@ -61,6 +63,7 @@ class PolkaswapRepositoryImpl @Inject constructor(
     private val featureToggleStore: ProductFeatureToggleStore,
     private val preferences: Preferences,
     private val walletRepository: WalletRepository,
+    private val submissions: SwapSubmissions
 ) : PolkaswapRepository {
 
     override suspend fun getAvailableDexes(chainId: ChainId): List<BigInteger> {
@@ -201,7 +204,8 @@ class PolkaswapRepositoryImpl @Inject constructor(
         limit: BigInteger,
         filter: String,
         markets: List<String>,
-        desired: WithDesired
+        desired: WithDesired,
+        review: SwapScope
     ): Result<String> {
         return runCatching {
             val request = SwapSubmissionRequest(
@@ -220,28 +224,44 @@ class PolkaswapRepositoryImpl @Inject constructor(
                 feeInPlanks = BigInteger.ZERO,
                 expectedAuthorization = null
             )
-            val feeInPlanks = extrinsicService.estimateFee(preliminary.chain, preliminary.accountId) {
-                swap(dexId, inputAssetId, outputAssetId, amount, limit, filter, markets, desired)
-            }
+            check(
+                review.chainId == request.chainId &&
+                    review.walletId == preliminary.authorization.account.metaId &&
+                    review.accountHex == preliminary.accountId.toHexString(withPrefix = false)
+            ) { "The selected wallet or network changed. Review the swap again." }
 
-            // Fee estimation must not silently move authorization to a different wallet, account,
-            // runtime or connection. Any drift invalidates the review and requires confirmation.
-            val finalContext = validateSwapSubmission(
-                request = request,
-                feeInPlanks = feeInPlanks,
-                expectedAuthorization = preliminary.authorization
-            )
+            submissions.submit(review) { tracking ->
+                val feeInPlanks = extrinsicService.estimateFee(preliminary.chain, preliminary.accountId) {
+                    swap(dexId, inputAssetId, outputAssetId, amount, limit, filter, markets, desired)
+                }
+                // Re-pin the wallet, connection and balances after the finalized anchor and fee RPC.
+                val finalContext = validateSwapSubmission(request, feeInPlanks, preliminary.authorization)
+                requireSwapEnabled()
+                extrinsicService.submitTrackedExtrinsicForWallet(
+                    chain = finalContext.chain,
+                    accountId = finalContext.accountId,
+                    walletId = review.walletId,
+                    authorize = ::authorization,
+                    tracking = tracking
+                ) {
+                    swap(dexId, inputAssetId, outputAssetId, amount, limit, filter, markets, desired)
+                }.getOrThrow()
+            }
+        }
+    }
 
-            // No asynchronous work is allowed between these final policy checks and submission.
-            check(featureToggleStore.polkaswapMutationsEnabled) {
-                "Polkaswap actions are temporarily disabled"
-            }
-            check(preferences.getBoolean(PolkaswapInteractor.HAS_READ_DISCLAIMER_KEY, false)) {
-                "Accept the Polkaswap disclaimer before swapping"
-            }
-            extrinsicService.submitExtrinsic(finalContext.chain, finalContext.accountId) {
-                swap(dexId, inputAssetId, outputAssetId, amount, limit, filter, markets, desired)
-            }.getOrThrow()
+    private fun authorization(intent: String) = object : MutationExecutionGuard {
+        override fun <T> runIfAuthorized(intentSha256: String, operation: () -> T): T {
+            check(intent == intentSha256) { "The reviewed swap changed" }
+            requireSwapEnabled()
+            return operation()
+        }
+    }
+
+    private fun requireSwapEnabled() {
+        check(featureToggleStore.polkaswapMutationsEnabled) { "Polkaswap actions are temporarily disabled" }
+        check(preferences.getBoolean(PolkaswapInteractor.HAS_READ_DISCLAIMER_KEY, false)) {
+            "Accept the Polkaswap disclaimer before swapping"
         }
     }
 
@@ -250,12 +270,7 @@ class PolkaswapRepositoryImpl @Inject constructor(
         feeInPlanks: BigInteger,
         expectedAuthorization: SwapAuthorizationIdentity?
     ): ValidatedSwapContext {
-        check(featureToggleStore.polkaswapMutationsEnabled) {
-            "Polkaswap actions are temporarily disabled"
-        }
-        check(preferences.getBoolean(PolkaswapInteractor.HAS_READ_DISCLAIMER_KEY, false)) {
-            "Accept the Polkaswap disclaimer before swapping"
-        }
+        requireSwapEnabled()
         check(request.chainId == soraMainChainId || request.chainId == soraTestChainId) {
             "Polkaswap swaps require an exact SORA network"
         }

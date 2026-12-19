@@ -7,7 +7,8 @@ import jp.co.soramitsu.account.api.domain.universalWalletSlotAccount
 import jp.co.soramitsu.common.data.secrets.v2.ChainAccountSecrets
 import jp.co.soramitsu.common.data.storage.envelope.WalletSecretLockedException
 import jp.co.soramitsu.common.data.storage.pin.WalletViewOnlyAccess
-import jp.co.soramitsu.common.model.UniversalWalletRegistry
+import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectProfiles
+import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectNetwork
 import jp.co.soramitsu.common.utils.IrohaAddressCodec
 import jp.co.soramitsu.common.utils.IrohaKeyDerivation
 import jp.co.soramitsu.fearless_utils.encrypt.mnemonic.MnemonicCreator
@@ -21,20 +22,27 @@ import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectEncoding
 import kotlinx.coroutines.CancellationException
 
 /**
- * The wallets' Taira accounts, and signing with their Iroha keys. A key is re-derived from the wallet's root for
- * every signature (the universal BIP39 root, or a Taira account's own imported entropy) and must reproduce the listed
+ * The selected ledger's accounts, and signing with their Iroha keys. A key is re-derived from the wallet's root for
+ * every signature (the universal BIP39 root, or that account’s own imported entropy) and must reproduce the listed
  * public key and address before anything is signed; the private key is wiped right after.
  */
 internal class WalletIrohaConnectAccountProvider(
     private val accountRepository: AccountRepository
 ) : IrohaConnectAccountProvider {
 
+    private fun availableSlot(prefix: Int): UniversalWalletSlot? {
+        val profile = IrohaConnectProfiles.forPrefix(prefix)?.takeIf { it.pairingAvailable } ?: return null
+        return when (profile.network) {
+            IrohaConnectNetwork.TAIRA -> UniversalWalletSlot.TAIRA
+            IrohaConnectNetwork.NEXUS -> UniversalWalletSlot.MINAMOTO
+        }
+    }
+
     override suspend fun accounts(networkPrefix: Int): List<IrohaConnectAccount> {
-        if (networkPrefix != UniversalWalletRegistry.taira.chainDiscriminant) return emptyList()
+        val slot = availableSlot(networkPrefix) ?: return emptyList()
         return accountRepository.allMetaAccounts().mapNotNull { meta ->
-            // A stored Taira row wins. Without one (no chain catalog lists Taira yet, so the account upgrade never adds
-            // the row) the account is the one the wallet's universal root derives, as in the browser wallet.
-            val publicKey = meta.universalWalletSlotAccount(UniversalWalletSlot.TAIRA)?.second ?: rootTairaKey(meta.id)
+            // A stored row for the exact ledger wins. During enrollment the wallet may still only have its universal root.
+            val publicKey = meta.universalWalletSlotAccount(slot)?.second ?: rootKey(meta.id, slot)
             if (publicKey == null || publicKey.size != IrohaConnectCrypto.KEY_BYTES) return@mapNotNull null
             val publicKeyHex = IrohaConnectEncoding.hex(publicKey)
             val address = runCatching {
@@ -44,9 +52,8 @@ internal class WalletIrohaConnectAccountProvider(
         }.distinctBy { it.address }
     }
 
-    // The Taira key UniversalWalletSlot.TAIRA would add for this wallet, or null without readable root material.
-    private suspend fun rootTairaKey(metaId: Long): ByteArray? = try {
-        accountRepository.universalWalletRoot(metaId)?.let { root -> UniversalWalletSlot.TAIRA.publicKey(root.mnemonic, root.passphrase) }
+    private suspend fun rootKey(metaId: Long, slot: UniversalWalletSlot): ByteArray? = try {
+        accountRepository.universalWalletRoot(metaId)?.let { root -> slot.publicKey(root.mnemonic, root.passphrase) }
     } catch (error: CancellationException) {
         throw error
     } catch (_: Exception) {
@@ -64,8 +71,9 @@ internal class WalletIrohaConnectAccountProvider(
         } catch (error: Exception) {
             throw IrohaConnectActionException(IrohaConnectActionError.WALLET_LOCKED, error)
         }
+        val slot = availableSlot(networkPrefix) ?: throw IrohaConnectActionException(IrohaConnectActionError.ACCOUNT_UNAVAILABLE)
         val roots = try {
-            signingRoots(account)
+            signingRoots(account, slot)
         } catch (error: CancellationException) {
             throw error
         } catch (error: IrohaConnectActionException) {
@@ -90,9 +98,9 @@ internal class WalletIrohaConnectAccountProvider(
     }
 
     @Suppress("ThrowsCount")
-    private suspend fun signingRoots(account: IrohaConnectAccount): List<Pair<String, String>> {
+    private suspend fun signingRoots(account: IrohaConnectAccount, slot: UniversalWalletSlot): List<Pair<String, String>> {
         val meta = accountRepository.getMetaAccount(account.metaId)
-        val stored = meta.universalWalletSlotAccount(UniversalWalletSlot.TAIRA)
+        val stored = meta.universalWalletSlotAccount(slot)
         if (stored != null && IrohaConnectEncoding.hex(stored.second) != account.publicKeyHex) {
             throw IrohaConnectActionException(IrohaConnectActionError.ACCOUNT_UNAVAILABLE)
         }

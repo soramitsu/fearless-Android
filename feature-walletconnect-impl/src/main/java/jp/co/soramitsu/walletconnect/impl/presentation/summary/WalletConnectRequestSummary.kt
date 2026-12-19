@@ -15,6 +15,7 @@ import jp.co.soramitsu.walletconnect.impl.presentation.PolkadotSignPayload
 import jp.co.soramitsu.walletconnect.impl.presentation.PolkadotSigningRuntimes
 import jp.co.soramitsu.walletconnect.impl.presentation.PolkadotTransaction
 import jp.co.soramitsu.walletconnect.impl.presentation.PolkadotTransactionRefusedException
+import jp.co.soramitsu.walletconnect.impl.presentation.UnsupportedEvmFormatException
 import jp.co.soramitsu.walletconnect.impl.presentation.WalletConnectEvmTransaction
 import jp.co.soramitsu.walletconnect.impl.presentation.WalletConnectMethod
 import jp.co.soramitsu.walletconnect.impl.presentation.message
@@ -43,10 +44,13 @@ internal sealed interface WalletConnectRequestSummary {
         /** The function selector (all the data when it is shorter), or null when the transaction has no data. */
         val selector: String?,
         val gasPrice: BigInteger? = null,
-        val gasLimit: BigInteger? = null
+        val gasLimit: BigInteger? = null,
+        val maxFeePerGas: BigInteger? = null,
+        val maxPriorityFeePerGas: BigInteger? = null
     ) : WalletConnectRequestSummary {
         override val isComplete: Boolean
-            get() = (selector == null || call != null) && gasPrice != null && gasLimit != null
+            get() = (selector == null || call != null) && gasLimit != null &&
+                (gasPrice != null || (maxFeePerGas != null && maxPriorityFeePerGas != null))
     }
 
     data class TypedData(val typedData: TypedDataSummary) : WalletConnectRequestSummary {
@@ -67,6 +71,11 @@ internal sealed interface WalletConnectRequestSummary {
     ) : WalletConnectRequestSummary {
         override val isComplete: Boolean
             get() = call?.isComplete == true
+    }
+
+    /** This dApp transaction cannot be represented by a supported transaction envelope. */
+    data object UnsupportedEvmFormat : WalletConnectRequestSummary {
+        override val isComplete = false
     }
 
     /** Nothing could be decoded: only the raw request can be shown. */
@@ -107,6 +116,8 @@ internal class WalletConnectRequestDecoder(
             }
         } catch (error: CancellationException) {
             throw error
+        } catch (ignored: UnsupportedEvmFormatException) {
+            WalletConnectRequestSummary.UnsupportedEvmFormat
         } catch (ignored: Exception) {
             // The signer refuses what cannot be read; the preview shows it as raw data.
             WalletConnectRequestSummary.Undecoded
@@ -122,7 +133,9 @@ internal class WalletConnectRequestDecoder(
             call = EvmCalldata.decode(data),
             selector = data.takeIf { it.isNotEmpty() }?.let { EvmCalldata.selector(it) ?: it.toHexString(withPrefix = true) },
             gasPrice = transaction.gasPrice,
-            gasLimit = transaction.gasLimit
+            gasLimit = transaction.gasLimit,
+            maxFeePerGas = transaction.maxFeePerGas,
+            maxPriorityFeePerGas = transaction.maxPriorityFeePerGas
         )
     }
 

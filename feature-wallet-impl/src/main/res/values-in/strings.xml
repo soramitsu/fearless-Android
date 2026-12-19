@@ -22,4 +22,5 @@
     <string name="cross_chain_route_inventory_minimum_select_route">Minimum: pilih jaringan asal, aset, dan jaringan tujuan yang spesifik</string>
     <string name="cross_chain_route_inventory_minimum_not_supplied">Minimum: tidak disediakan oleh katalog ini</string>
     <string name="cross_chain_route_inventory_minimum_no_reviewed_value">Minimum: tidak ada nilai yang telah ditinjau</string>
+    <string name="send_evm_replaced">Jaringan telah memfinalisasi pembatalan atau transaksi yang gagal dengan nonce yang sama. Pembayaran awal tidak dapat diproses lagi.</string>
 </resources>

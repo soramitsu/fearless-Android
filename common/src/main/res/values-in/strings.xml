@@ -863,6 +863,14 @@
   <string name="signing_field_forward_amount">TON yang diteruskan</string>
   <string name="signing_field_gas_limit">Batas gas</string>
   <string name="signing_field_gas_price">Harga gas per unit</string>
+  <string name="signing_refresh_fee">Perbarui biaya</string>
+  <string name="signing_estimate_expired">Estimasi biaya jaringan telah kedaluwarsa. Perbarui biaya dan periksa kembali transaksi.</string>
+  <string name="signing_check_transaction">Periksa status transaksi</string>
+  <string name="signing_transaction_unconfirmed">Jaringan belum mengonfirmasi apakah transaksi ini diterima. Periksa statusnya sebelum mengirim lagi agar tidak membayar dua kali.\n\n%1$s</string>
+  <string name="signing_prior_submission_found">Jaringan menemukan transaksi Anda sebelumnya. Tidak ada transaksi baru yang dikirim.\n\n%1$s</string>
+  <string name="signing_refused_evm_format">Dompet ini mendukung transaksi lama dan EIP-1559 tanpa daftar akses. Minta dApp membuat transaksi yang kompatibel.</string>
+  <string name="signing_field_max_gas_price">Harga maksimum per unit gas</string>
+  <string name="signing_field_max_priority_fee">Biaya prioritas maksimum per unit gas</string>
   <string name="signing_field_jetton_wallet">Dompet jetton</string>
   <string name="signing_field_max_fee">Biaya jaringan maksimum</string>
   <string name="signing_field_function">Fungsi</string>
@@ -1590,10 +1598,10 @@
     <string name="send_existing_pending">Pembayaran sebelumnya perlu diperiksa. Buka Pembayaran terakhir di layar saldo untuk melihat jumlah asli dan mengirim ulang pembayaran yang sama. Penawaran baru ini tidak akan dikirim.</string>
     <string name="send_review_changed">Dompet, biaya, saldo, atau penawaran berubah. Kembali ke layar jumlah dan tinjau pembayaran lagi.</string>
     <string name="send_pending_network_unavailable">Jaringan asal pembayaran tersimpan ini tidak dapat diverifikasi. Pembayaran tetap disimpan di perangkat ini. Pemeriksaan status dan pengiriman ulang tidak tersedia.</string>
-    <string name="send_unsupported_account">Akun atau token ini tidak dapat mengirim dengan dompet ini. Token SPL standar didukung; pengiriman Token-2022 tidak tersedia.</string>
-    <string name="send_solana_token2022_unsupported">Token ini belum dapat dikirim. Versi ini mengirim SOL dan token SPL standar, sedangkan token ini menggunakan Token-2022. Token tetap ada di dompet Anda, dan Anda masih dapat menerimanya.</string>
+    <string name="send_unsupported_account">Akun atau token ini tidak dapat mengirim dengan dompet ini.</string>
+    <string name="send_solana_token2022_unsupported">Ekstensi Token-2022 ini belum didukung untuk pengiriman. Anda masih dapat menerima token ini.</string>
     <string name="send_storage_unavailable">Pembayaran tersimpan tidak dapat diverifikasi. Pengiriman diblokir untuk mencegah duplikasi. Simpan data aplikasi ini dan coba lagi.</string>
-    <string name="send_bitcoin_address_help">Pengiriman Bitcoin hanya mendukung alamat SegWit asli: bc1q untuk Bitcoin, atau tb1q untuk Bitcoin Testnet. Jenis alamat lain tidak dapat menerima pengiriman ini.</string>
+    <string name="send_bitcoin_address_help">Gunakan alamat Bitcoin untuk jaringan ini. Legacy, P2SH, SegWit asli, dan Taproot didukung.</string>
     <string name="send_insufficient_spendable">Saldo yang dapat dibelanjakan tidak cukup untuk jumlah ini dan biaya jaringan. Dana Bitcoin tertunda harus dikonfirmasi terlebih dahulu.</string>
     <string name="send_bitcoin_dust">Jumlah Bitcoin ini di bawah jumlah keluaran minimum. Tambahkan jumlahnya.</string>
     <string name="send_solana_rent">Sisakan cukup SOL untuk saldo minimum akun, biaya jaringan, dan pembuatan akun token. Kurangi jumlah atau tambahkan SOL.</string>
@@ -1824,7 +1832,7 @@
   <string name="iroha_connect_permissions">Izin yang diminta</string>
   <string name="iroha_connect_resources">Sumber daya</string>
   <string name="iroha_connect_choose_account">Pilih akun untuk dihubungkan</string>
-  <string name="iroha_connect_no_accounts">Tidak ada dompet Anda yang memiliki akun Taira.</string>
+  <string name="iroha_connect_no_accounts">Tidak ada dompet Anda yang memiliki akun di jaringan ini.</string>
   <string name="iroha_connect_connected_account">Akun terhubung</string>
   <string name="iroha_connect_waiting_requests">Terhubung. Permintaan dari dApp akan muncul di sini.</string>
   <string name="iroha_connect_review_transfer">Permintaan transfer</string>
@@ -1847,7 +1855,7 @@
   <string name="iroha_connect_error_invalid_link">Tautan IrohaConnect ini tidak valid.</string>
   <string name="iroha_connect_error_retired_link">dApp ini memakai versi IrohaConnect yang sudah dihentikan. Minta dApp memperbarui.</string>
   <string name="iroha_connect_error_unknown_network">Tautan ini untuk jaringan yang tidak didukung Fearless.</string>
-  <string name="iroha_connect_error_network_unavailable">SORA Nexus belum tersedia untuk IrohaConnect.</string>
+  <string name="iroha_connect_error_network_unavailable">SORA Minamoto belum tersedia untuk IrohaConnect.</string>
   <string name="iroha_connect_error_wrong_node">Tautan ini menyebut relay yang bukan node milik jaringan itu sendiri.</string>
   <string name="iroha_connect_error_connection_lost">Koneksi ke dApp terputus.</string>
   <string name="iroha_connect_error_open_timeout">dApp tidak membuka sesi tepat waktu.</string>

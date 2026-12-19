@@ -35,6 +35,8 @@ internal class WalletConnectSummaryPresenter(
             is WalletConnectRequestSummary.EvmTransaction -> builder.evmTransaction(summary)
             is WalletConnectRequestSummary.TypedData -> builder.typedData(summary.typedData)
             is WalletConnectRequestSummary.PolkadotTransaction -> builder.polkadotTransaction(summary)
+            WalletConnectRequestSummary.UnsupportedEvmFormat ->
+                builder.refuse(resourceManager.getString(R.string.signing_refused_evm_format))
             WalletConnectRequestSummary.Undecoded -> builder.headline = resourceManager.getString(R.string.common_unknown)
         }
         return builder.build(summary.isComplete)
@@ -85,9 +87,12 @@ internal class WalletConnectSummaryPresenter(
 
     private fun SummaryBuilder.evmFeeDetails(summary: WalletConnectRequestSummary.EvmTransaction) {
         summary.gasPrice?.let { row(R.string.signing_field_gas_price, nativeAmount(it)) }
+        summary.maxFeePerGas?.let { row(R.string.signing_field_max_gas_price, nativeAmount(it)) }
+        summary.maxPriorityFeePerGas?.let { row(R.string.signing_field_max_priority_fee, nativeAmount(it)) }
         summary.gasLimit?.let { row(R.string.signing_field_gas_limit, it.toString()) }
-        if (summary.gasPrice != null && summary.gasLimit != null) {
-            row(R.string.signing_field_max_fee, nativeAmount(summary.gasPrice * summary.gasLimit))
+        val maximumPrice = summary.gasPrice ?: summary.maxFeePerGas
+        if (maximumPrice != null && summary.gasLimit != null) {
+            row(R.string.signing_field_max_fee, nativeAmount(maximumPrice * summary.gasLimit))
         }
         if ((summary.call != null || summary.selector != null) && summary.value.signum() > 0) {
             row(R.string.signing_field_value, nativeAmount(summary.value))

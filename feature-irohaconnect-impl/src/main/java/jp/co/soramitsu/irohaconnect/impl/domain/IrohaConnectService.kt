@@ -46,13 +46,14 @@ class IrohaConnectService(
     private val makeWalletKeyPair: () -> Pair<ByteArray, ByteArray> = IrohaConnectCrypto::x25519KeyPair,
     private val makePingNonce: () -> Long = {
         IrohaConnectCrypto.randomBytes(4).fold(0L) { acc, byte -> (acc shl 8) or (byte.toLong() and 0xff) }
-    }
+    },
+    private val verifyMinamoto: suspend () -> Boolean = { false }
 ) {
     private val state = MutableStateFlow(IrohaConnectSnapshot())
     val snapshot: StateFlow<IrohaConnectSnapshot> = state.asStateFlow()
 
     private sealed class Event {
-        class Connect(val uri: String, val result: CompletableDeferred<IrohaConnectFailure?>) : Event()
+        class Connect(val link: IrohaConnectLink, val result: CompletableDeferred<IrohaConnectFailure?>) : Event()
         class Opened(val generation: Int) : Event()
         class Binary(val generation: Int, val bytes: ByteArray) : Event()
         class Text(val generation: Int) : Event()
@@ -121,8 +122,30 @@ class IrohaConnectService(
 
     /** Joins the session behind [uri]; returns why the link was refused, or null once the socket is opening. */
     suspend fun connect(uri: String): IrohaConnectFailure? {
+        // Run outside the serial session loop. Public preflight must not stall an existing wallet's keepalive.
+        val link = try {
+            IrohaConnectLink.parse(uri)
+        } catch (error: IrohaConnectException) {
+            return when (error.code) {
+                IrohaConnectErrorCode.RETIRED_LINK -> IrohaConnectFailure.RETIRED_LINK
+                IrohaConnectErrorCode.UNKNOWN_NETWORK -> IrohaConnectFailure.UNKNOWN_NETWORK
+                IrohaConnectErrorCode.NETWORK_UNAVAILABLE -> IrohaConnectFailure.NETWORK_UNAVAILABLE
+                IrohaConnectErrorCode.WRONG_NODE -> IrohaConnectFailure.WRONG_NODE
+                else -> IrohaConnectFailure.INVALID_LINK
+            }
+        }
+        if (link.profile.network == IrohaConnectNetwork.NEXUS) {
+            val verified = try {
+                verifyMinamoto()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                false
+            }
+            if (!verified) return IrohaConnectFailure.NETWORK_UNAVAILABLE
+        }
         val result = CompletableDeferred<IrohaConnectFailure?>()
-        events.send(Event.Connect(uri, result))
+        events.send(Event.Connect(link, result))
         return result.await()
     }
 
@@ -271,7 +294,7 @@ class IrohaConnectService(
     @Suppress("CyclomaticComplexMethod") // One branch per event kind.
     private suspend fun handle(event: Event) {
         when (event) {
-            is Event.Connect -> event.result.complete(open(event.uri))
+            is Event.Connect -> event.result.complete(open(event.link))
             is Event.Opened -> if (event.generation == generation) session?.open = true
             is Event.Binary -> if (event.generation == generation) onFrame(event.bytes)
             is Event.Text -> if (event.generation == generation) fail(IrohaConnectFailure.PROTOCOL_ERROR)
@@ -292,18 +315,7 @@ class IrohaConnectService(
         }
     }
 
-    private fun open(uri: String): IrohaConnectFailure? {
-        val link = try {
-            IrohaConnectLink.parse(uri)
-        } catch (error: IrohaConnectException) {
-            return when (error.code) {
-                IrohaConnectErrorCode.RETIRED_LINK -> IrohaConnectFailure.RETIRED_LINK
-                IrohaConnectErrorCode.UNKNOWN_NETWORK -> IrohaConnectFailure.UNKNOWN_NETWORK
-                IrohaConnectErrorCode.NETWORK_UNAVAILABLE -> IrohaConnectFailure.NETWORK_UNAVAILABLE
-                IrohaConnectErrorCode.WRONG_NODE -> IrohaConnectFailure.WRONG_NODE
-                else -> IrohaConnectFailure.INVALID_LINK
-            }
-        }
+    private fun open(link: IrohaConnectLink): IrohaConnectFailure? {
         // The same invitation again (a recreated screen re-reading its intent) keeps the session it already joined.
         if (session?.link?.sid == link.sid && state.value.isActive) return null
         closeSocket(publishIdle = false)
@@ -647,8 +659,8 @@ class IrohaConnectService(
         private const val NORMAL_CLOSURE = 1000
 
         private fun IrohaConnectNetwork.displayName() = when (this) {
-            IrohaConnectNetwork.TAIRA -> "SORA Taira"
-            IrohaConnectNetwork.NEXUS -> "SORA Nexus"
+            IrohaConnectNetwork.TAIRA -> "SORA Taira Testnet"
+            IrohaConnectNetwork.NEXUS -> "SORA Minamoto Mainnet"
         }
 
         @Suppress("ReturnCount")

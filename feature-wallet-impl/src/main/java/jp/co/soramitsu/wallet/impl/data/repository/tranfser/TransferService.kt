@@ -78,6 +78,7 @@ class TransferServiceProvider(
     private val quoteStore: NativeSendQuoteStore = NativeSendQuoteStore(),
     private val sendJournal: jp.co.soramitsu.common.data.network.send.WalletSendJournal? = null,
     private val currentChain: (suspend (String) -> Chain)? = null,
+    private val wrappedAccounts: jp.co.soramitsu.wallet.impl.data.BitcoinWrappedAccounts? = null,
     /**
      * Told before a retained payment is released because it can never land, so its history row can close;
      * `verified` is false when the payment was too old for its expiry to show that nothing left the wallet.
@@ -104,7 +105,8 @@ class TransferServiceProvider(
                 client = bitcoinIndexerClient,
                 quotes = quoteStore,
                 executor = NativeSendExecutor(requireNotNull(sendJournal)),
-                pausePolicy = sendPausePolicy
+                pausePolicy = sendPausePolicy,
+                wrappedAccounts = wrappedAccounts
             )
         } else if (chain.isUniversalWalletSolana()) {
             SolanaTransferService(

@@ -23,6 +23,7 @@ import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
 import androidx.fragment.app.FragmentFactory
 import androidx.navigation.fragment.NavHostFragment
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
 import co.jp.soramitsu.walletconnect.model.WalletConnectEvent
 import io.mockk.coEvery
@@ -285,9 +286,13 @@ class WalletRootActivityTest {
     fun lifecycleRevokesSavedEndpointAccessAndDetachesTheNavigator() {
         ready()
         launch(main())
-        activity.onMoveToBackground()
+        activity.onStateChanged(activity, Lifecycle.Event.ON_STOP)
         assertEquals(ChainConnection.ExternalRequirement.STOPPED, connections.value)
-        activity.onMoveToForeground()
+        activity.onStateChanged(activity, Lifecycle.Event.ON_CREATE)
+        assertEquals(ChainConnection.ExternalRequirement.STOPPED, connections.value)
+        activity.onStateChanged(activity, Lifecycle.Event.ON_START)
+        assertEquals(ChainConnection.ExternalRequirement.ALLOWED, connections.value)
+        activity.onStateChanged(activity, Lifecycle.Event.ON_PAUSE)
         assertEquals(ChainConnection.ExternalRequirement.ALLOWED, connections.value)
         val timer = RootViewModel::class.java.getDeclaredField("timerTask").apply { isAccessible = true }
         assertTrue(timer.get(activity.viewModel) == null)

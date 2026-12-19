@@ -933,6 +933,14 @@
   <string name="signing_field_forward_amount">TON được chuyển tiếp</string>
   <string name="signing_field_gas_limit">Giới hạn gas</string>
   <string name="signing_field_gas_price">Giá gas mỗi đơn vị</string>
+  <string name="signing_refresh_fee">Cập nhật phí</string>
+  <string name="signing_estimate_expired">Ước tính phí mạng đã hết hạn. Hãy cập nhật phí và kiểm tra lại giao dịch.</string>
+  <string name="signing_check_transaction">Kiểm tra trạng thái</string>
+  <string name="signing_transaction_unconfirmed">Chưa rõ mạng đã chấp nhận giao dịch này hay chưa. Hãy kiểm tra trạng thái trước khi gửi lại để tránh thanh toán hai lần.\n\n%1$s</string>
+  <string name="signing_prior_submission_found">Mạng đã tìm thấy giao dịch trước của bạn. Không có giao dịch mới nào được gửi.\n\n%1$s</string>
+  <string name="signing_refused_evm_format">Ví này hỗ trợ giao dịch kiểu cũ và EIP-1559 không có danh sách truy cập. Hãy yêu cầu dApp tạo giao dịch tương thích.</string>
+  <string name="signing_field_max_gas_price">Giá tối đa mỗi đơn vị gas</string>
+  <string name="signing_field_max_priority_fee">Phí ưu tiên tối đa mỗi đơn vị gas</string>
   <string name="signing_field_jetton_wallet">Ví jetton</string>
   <string name="signing_field_max_fee">Phí mạng tối đa</string>
   <string name="signing_field_function">Hàm</string>
@@ -1508,10 +1516,10 @@
     <string name="send_existing_pending">Cần kiểm tra thanh toán trước đó. Mở Thanh toán gần đây trên màn hình số dư để xem số tiền gốc và gửi lại đúng thanh toán đó. Báo giá mới này sẽ không được gửi.</string>
     <string name="send_review_changed">Ví, phí, số dư hoặc báo giá đã thay đổi. Quay lại màn hình số tiền và kiểm tra lại thanh toán.</string>
     <string name="send_pending_network_unavailable">Không thể xác minh mạng ban đầu của khoản thanh toán đã lưu này. Khoản thanh toán vẫn được giữ trên thiết bị này. Hiện không thể kiểm tra trạng thái hoặc gửi lại.</string>
-    <string name="send_unsupported_account">Tài khoản hoặc token này không thể gửi bằng ví này. Hỗ trợ token SPL tiêu chuẩn; chưa hỗ trợ gửi Token-2022.</string>
-    <string name="send_solana_token2022_unsupported">Chưa thể gửi token này. Phiên bản này gửi được SOL và token SPL tiêu chuẩn, còn token này dùng Token-2022. Token vẫn nằm trong ví của bạn và bạn vẫn có thể nhận token này.</string>
+    <string name="send_unsupported_account">Tài khoản hoặc token này không thể gửi bằng ví này.</string>
+    <string name="send_solana_token2022_unsupported">Chưa hỗ trợ gửi token dùng tiện ích mở rộng Token-2022 này. Bạn vẫn có thể nhận token này.</string>
     <string name="send_storage_unavailable">Không thể xác minh thanh toán đã lưu. Tạm chặn gửi để tránh trùng lặp. Giữ nguyên dữ liệu ứng dụng và thử lại.</string>
-    <string name="send_bitcoin_address_help">Gửi Bitcoin chỉ hỗ trợ địa chỉ SegWit gốc: bc1q trên Bitcoin hoặc tb1q trên Bitcoin Testnet. Các loại địa chỉ khác không thể nhận lần gửi này.</string>
+    <string name="send_bitcoin_address_help">Dùng địa chỉ Bitcoin của mạng này. Hỗ trợ Legacy, P2SH, SegWit gốc và Taproot.</string>
     <string name="send_insufficient_spendable">Số dư khả dụng không đủ cho số tiền này và phí mạng. Bitcoin đang chờ phải được xác nhận trước.</string>
     <string name="send_bitcoin_dust">Số Bitcoin này thấp hơn mức đầu ra tối thiểu. Hãy tăng số tiền.</string>
     <string name="send_solana_rent">Giữ đủ SOL cho số dư tối thiểu của tài khoản, phí mạng và việc tạo tài khoản token. Giảm số tiền hoặc thêm SOL.</string>
@@ -1742,7 +1750,7 @@
   <string name="iroha_connect_permissions">Quyền được yêu cầu</string>
   <string name="iroha_connect_resources">Tài nguyên</string>
   <string name="iroha_connect_choose_account">Chọn tài khoản để kết nối</string>
-  <string name="iroha_connect_no_accounts">Không ví nào của bạn có tài khoản Taira.</string>
+  <string name="iroha_connect_no_accounts">Không có ví nào của bạn có tài khoản trên mạng này.</string>
   <string name="iroha_connect_connected_account">Tài khoản đã kết nối</string>
   <string name="iroha_connect_waiting_requests">Đã kết nối. Yêu cầu từ dApp sẽ hiện ở đây.</string>
   <string name="iroha_connect_review_transfer">Yêu cầu chuyển tiền</string>
@@ -1765,7 +1773,7 @@
   <string name="iroha_connect_error_invalid_link">Liên kết IrohaConnect này không hợp lệ.</string>
   <string name="iroha_connect_error_retired_link">dApp này dùng phiên bản IrohaConnect đã ngừng hỗ trợ. Hãy yêu cầu dApp cập nhật.</string>
   <string name="iroha_connect_error_unknown_network">Liên kết này dành cho mạng mà Fearless không hỗ trợ.</string>
-  <string name="iroha_connect_error_network_unavailable">SORA Nexus chưa hỗ trợ IrohaConnect.</string>
+  <string name="iroha_connect_error_network_unavailable">SORA Minamoto chưa hỗ trợ IrohaConnect.</string>
   <string name="iroha_connect_error_wrong_node">Liên kết này chỉ định relay không phải nút của chính mạng đó.</string>
   <string name="iroha_connect_error_connection_lost">Mất kết nối với dApp.</string>
   <string name="iroha_connect_error_open_timeout">dApp không mở phiên kịp thời.</string>

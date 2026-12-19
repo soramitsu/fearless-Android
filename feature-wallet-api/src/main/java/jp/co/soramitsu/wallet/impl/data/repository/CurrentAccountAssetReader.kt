@@ -3,12 +3,17 @@ package jp.co.soramitsu.wallet.impl.data.repository
 import jp.co.soramitsu.account.api.domain.interfaces.AccountRepository
 import jp.co.soramitsu.account.api.domain.model.MetaAccount
 import jp.co.soramitsu.account.api.domain.model.accountId
+import jp.co.soramitsu.account.api.domain.model.address
 import jp.co.soramitsu.common.domain.SelectedFiat
 import jp.co.soramitsu.coredb.dao.AssetDao
 import jp.co.soramitsu.coredb.dao.TokenPriceDao
 import jp.co.soramitsu.coredb.model.cache.CachedAssetRead
 import jp.co.soramitsu.coredb.model.cache.CachedAssetWithPriceRead
+import jp.co.soramitsu.coredb.model.cache.CachedNumericState
 import jp.co.soramitsu.coredb.model.cache.CachedTokenPriceRead
+import jp.co.soramitsu.runtime.ext.isUniversalWalletBitcoin
+import jp.co.soramitsu.runtime.ext.isUniversalWalletIroha
+import jp.co.soramitsu.runtime.ext.isUniversalWalletSolana
 import jp.co.soramitsu.runtime.multiNetwork.chain.ChainsRepository
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
 import jp.co.soramitsu.wallet.impl.domain.model.FiatValuationContext
@@ -185,7 +190,31 @@ internal fun selectCurrentAccountAssets(
     }
     val exactKeys = candidates.asSequence().filter { it.asset.accountId.isNotEmpty() }
         .map { it.asset.chainId to it.asset.id }.toSet()
+    // Account upgrades can finish after the catalog was installed. Allow Receive before a
+    // successful balance scan, including on a testnet which is not synced in the background.
+    // An empty-account preference can follow the account, but never its old balances.
+    val pending = meta.chainAccounts.mapNotNull { (id, account) ->
+        val chain = chains[id] ?: return@mapNotNull null
+        if (!chain.isUniversalWalletBitcoin() && !chain.isUniversalWalletSolana() && !chain.isUniversalWalletIroha()) return@mapNotNull null
+        val native = chain.assetsById.values.singleOrNull { it.isUtility && it.isNative == true } ?: return@mapNotNull null
+        val key = id to native.id
+        if (key in exactKeys || native.chainId != id || account.metaId != meta.id ||
+            !account.accountId.contentEquals(account.publicKey) || meta.address(chain) == null
+        ) return@mapNotNull null
+        val preference = candidates.firstOrNull { it.asset.chainId == id && it.asset.id == native.id }?.asset
+        val missing = CachedNumericState.Missing
+        key to CachedAssetWithPriceRead(
+            CachedAssetRead(
+                id = native.id, chainId = id, accountId = account.accountId.copyOf(), metaId = meta.id,
+                tokenPriceId = native.priceId, sortIndex = preference?.sortIndex ?: Int.MAX_VALUE,
+                enabled = preference?.enabled, markedNotNeed = false, chainAccountName = account.accountName, status = null,
+                free = missing, reserved = missing, miscFrozen = missing, feeFrozen = missing,
+                bonded = missing, redeemable = missing, unbonding = missing
+            ), null
+        )
+    }.toMap()
     return candidates.filter { row ->
-        row.asset.accountId.isNotEmpty() || (row.asset.chainId to row.asset.id) !in exactKeys
-    }
+        val key = row.asset.chainId to row.asset.id
+        row.asset.accountId.isNotEmpty() || (key !in exactKeys && key !in pending)
+    } + pending.values
 }

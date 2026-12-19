@@ -18,8 +18,8 @@ import androidx.activity.viewModels
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleObserver
-import androidx.lifecycle.OnLifecycleEvent
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.NavController
@@ -51,7 +51,7 @@ import kotlinx.coroutines.withContext
 import timber.log.Timber
 
 @AndroidEntryPoint
-class WalletRootActivity : BaseActivity<RootViewModel>(), LifecycleObserver {
+class WalletRootActivity : BaseActivity<RootViewModel>(), LifecycleEventObserver {
 
     companion object {
         private const val ANIM_DURATION = 150L
@@ -351,14 +351,14 @@ class WalletRootActivity : BaseActivity<RootViewModel>(), LifecycleObserver {
         }
     }
 
-    @OnLifecycleEvent(Lifecycle.Event.ON_STOP)
-    fun onMoveToBackground() {
-        viewModel.noticeInBackground()
-    }
-
-    @OnLifecycleEvent(Lifecycle.Event.ON_START)
-    fun onMoveToForeground() {
-        viewModel.noticeInForeground()
+    // Observe process visibility directly. Reflecting over this activity and its base
+    // classes on the main thread can delay the first frame on a cold start.
+    override fun onStateChanged(source: LifecycleOwner, event: Lifecycle.Event) {
+        when (event) {
+            Lifecycle.Event.ON_STOP -> viewModel.noticeInBackground()
+            Lifecycle.Event.ON_START -> viewModel.noticeInForeground()
+            else -> Unit
+        }
     }
 
     override fun subscribe(viewModel: RootViewModel) {

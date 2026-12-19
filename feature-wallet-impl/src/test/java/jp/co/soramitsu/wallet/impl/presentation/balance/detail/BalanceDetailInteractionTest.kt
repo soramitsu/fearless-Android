@@ -28,6 +28,7 @@ import jp.co.soramitsu.feature_wallet_impl.R
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
 import jp.co.soramitsu.wallet.impl.WalletTestModels
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.balance.InMemoryPreferences
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmSendJournal
 import jp.co.soramitsu.wallet.impl.data.repository.tranfser.NativeSendRecovery
 import jp.co.soramitsu.wallet.impl.data.repository.tranfser.NativeSendRecoverySnapshot
 import jp.co.soramitsu.wallet.impl.domain.ChainInteractor
@@ -301,14 +302,32 @@ class BalanceDetailInteractionTest {
         AddressDisplayState("From", "sender", "image"), AddressDisplayState("To", "recipient", "image"),
         OperationStatusAppearance.COMPLETED, emptyList())
 
-    private fun model(): BalanceDetailViewModel {
+    @Test fun unresolvedEvmHashCanBeCheckedDirectlyOnTheAssetScreen() {
+        chain = WalletTestModels.chain(ecosystem = Ecosystem.Ethereum, assets = listOf(config))
+        val hash = "0x" + "d".repeat(64)
+        val journal = mockk<EvmSendJournal>()
+        every { journal.hashes(chain.id, WalletTestModels.ALICE, config.id) } returns listOf(hash)
+        coEvery { journal.checkStatus(chain.id, WalletTestModels.ALICE, config.id, hash) } coAnswers {
+            every { journal.hashes(chain.id, WalletTestModels.ALICE, config.id) } returns emptyList()
+            EvmSendJournal.Status.Failed
+        }
+        val vm = model(journal)
+        await { vm.state.value.pendingEvmHashes == listOf(hash) }
+        vm.checkEvmPayment("unrelated")
+        vm.checkEvmPayment(hash)
+        await { vm.messageLiveData.value != null && vm.state.value.pendingEvmHashes.isEmpty() }
+        assertTrue(vm.messageLiveData.value!!.peekContent().contains(hash))
+        coVerify(exactly = 1) { journal.checkStatus(any(), any(), any(), any()) }
+    }
+
+    private fun model(journal: EvmSendJournal? = null): BalanceDetailViewModel {
         val chains = mockk<ChainInteractor> { every { getChainsFlow() } returns flowOf(listOf(chain)) }
         val currentAddress = mockk<CurrentAccountAddressUseCase>().also { useCase -> coEvery { useCase(any()) } returns WalletTestModels.ALICE }
         return BalanceDetailViewModel(wallet, router, buy, external, mockk(relaxed = true), chains,
             HistoryFiltersProvider(), SavedStateHandle(mapOf(KEY_ASSET_PAYLOAD to payload)), resources, clipboard,
             mockk(relaxed = true), currentAddress, mockk(relaxed = true), mockk(relaxed = true),
             ProductFeatureToggleStore(InMemoryPreferences(), mockk(relaxed = true)),
-            SendPausePolicy({ true }, { true }, { error("No paused networks") }), recovery).also { store.put("detail", it); models += it }
+            SendPausePolicy({ true }, { true }, { error("No paused networks") }), recovery, journal).also { store.put("detail", it); models += it }
     }
 
     private fun await(condition: () -> Boolean) {

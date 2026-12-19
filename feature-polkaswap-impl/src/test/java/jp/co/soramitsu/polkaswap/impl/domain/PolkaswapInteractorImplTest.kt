@@ -5,6 +5,8 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import java.math.BigDecimal
+import java.math.BigInteger
 import jp.co.soramitsu.account.api.domain.interfaces.AccountRepository
 import jp.co.soramitsu.account.api.domain.model.MetaAccount
 import jp.co.soramitsu.common.data.storage.Preferences
@@ -14,6 +16,7 @@ import jp.co.soramitsu.core.runtime.models.responses.QuoteResponse
 import jp.co.soramitsu.polkaswap.api.data.PolkaswapRepository
 import jp.co.soramitsu.polkaswap.api.domain.InsufficientLiquidityException
 import jp.co.soramitsu.polkaswap.api.domain.PolkaswapInteractor
+import jp.co.soramitsu.polkaswap.api.domain.SwapScope
 import jp.co.soramitsu.polkaswap.api.models.Market
 import jp.co.soramitsu.polkaswap.api.models.WithDesired
 import jp.co.soramitsu.runtime.multiNetwork.ChainRegistry
@@ -23,6 +26,7 @@ import jp.co.soramitsu.runtime.multiNetwork.chain.model.soraMainChainId
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.soraTestChainId
 import jp.co.soramitsu.wallet.impl.domain.interfaces.WalletRepository
 import jp.co.soramitsu.wallet.impl.domain.model.Asset
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
@@ -35,9 +39,6 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
-import java.math.BigDecimal
-import java.math.BigInteger
-import kotlin.coroutines.EmptyCoroutineContext
 import jp.co.soramitsu.core.models.Asset as CoreAsset
 
 class PolkaswapInteractorImplTest {
@@ -293,13 +294,16 @@ class PolkaswapInteractorImplTest {
     }
 
     @Test fun swapIsSubmittedOnTheSelectedNetwork() = runTest {
-        coEvery { repository.swap(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns Result.success("0xhash")
+        coEvery { repository.swap(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns Result.success("0xhash")
         interactor.setChainId(soraTestChainId)
 
-        val result = interactor.swap(1, XOR_ID, VAL_ID, BigInteger.TEN, BigInteger.ONE, "Disabled", emptyList(), WithDesired.INPUT)
+        val review = SwapScope(META_ID, soraTestChainId, "07".repeat(32))
+        // A restored testnet review must never default to the mainnet selection.
+        interactor.setChainId(soraMainChainId)
+        val result = interactor.swap(1, XOR_ID, VAL_ID, BigInteger.TEN, BigInteger.ONE, "Disabled", emptyList(), WithDesired.INPUT, review)
 
         assertEquals("0xhash", result.getOrThrow())
-        coVerify { repository.swap(soraTestChainId, 1, XOR_ID, VAL_ID, BigInteger.TEN, BigInteger.ONE, "Disabled", emptyList(), WithDesired.INPUT) }
+        coVerify { repository.swap(soraTestChainId, 1, XOR_ID, VAL_ID, BigInteger.TEN, BigInteger.ONE, "Disabled", emptyList(), WithDesired.INPUT, review) }
         assertFalse(result.isFailure)
     }
 

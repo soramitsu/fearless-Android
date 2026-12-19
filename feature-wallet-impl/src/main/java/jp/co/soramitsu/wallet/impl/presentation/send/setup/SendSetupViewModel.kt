@@ -1,6 +1,9 @@
 package jp.co.soramitsu.wallet.impl.presentation.send.setup
 
+import jp.co.soramitsu.common.data.network.bitcoin.BitcoinPaymentRequest
+import jp.co.soramitsu.runtime.ext.universalWalletBitcoinIndexerNetwork
 import jp.co.soramitsu.runtime.ext.isUniversalWalletBitcoin
+import jp.co.soramitsu.runtime.ext.isUniversalWalletIroha
 import jp.co.soramitsu.runtime.ext.isUniversalWalletSolana
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
@@ -348,7 +351,7 @@ class SendSetupViewModel @Inject constructor(
             feeAmount
         }
 
-        val native = walletInteractor.getChain(asset.token.configuration.chainId).let { it.isUniversalWalletBitcoin() || it.isUniversalWalletSolana() }
+        val native = walletInteractor.getChain(asset.token.configuration.chainId).let { it.isUniversalWalletBitcoin() || it.isUniversalWalletSolana() || it.isUniversalWalletIroha() }
         val feeFormatted = assetFeeAmount?.let {
             if (native) jp.co.soramitsu.wallet.impl.presentation.send.NativeSendFormat.amount(it, showFeeAsset.token.configuration.symbol)
             else it.formatCryptoDetail(showFeeAsset.token.configuration.symbol)
@@ -565,7 +568,7 @@ class SendSetupViewModel @Inject constructor(
 
                 else -> {
                     val chain = asset?.token?.configuration?.chainId?.let { walletInteractor.getChain(it) }
-                    if (chain?.isUniversalWalletBitcoin() == true || chain?.isUniversalWalletSolana() == true) {
+                    if (chain?.isUniversalWalletBitcoin() == true || chain?.isUniversalWalletSolana() == true || chain?.isUniversalWalletIroha() == true) {
                         listOf(object : jp.co.soramitsu.common.compose.component.QuickInput {
                             override val label = resourceManager.getString(R.string.send_max)
                             override val value = 1.0
@@ -633,8 +636,8 @@ class SendSetupViewModel @Inject constructor(
         }.launchIn(this)
 
         selectedChain.filterNotNull().distinctUntilChanged().onEach { chain ->
-            state.update { it.copy(nativeReview = chain.isUniversalWalletBitcoin() || chain.isUniversalWalletSolana(),
-                crossChainAvailable = !chain.isUniversalWalletBitcoin() && !chain.isUniversalWalletSolana(), recipientHint = if (chain.isUniversalWalletBitcoin()) resourceManager.getString(R.string.send_bitcoin_address_help) else null) }
+            state.update { it.copy(nativeReview = chain.isUniversalWalletBitcoin() || chain.isUniversalWalletSolana() || chain.isUniversalWalletIroha(),
+                crossChainAvailable = !chain.isUniversalWalletBitcoin() && !chain.isUniversalWalletSolana() && !chain.isUniversalWalletIroha(), recipientHint = if (chain.isUniversalWalletBitcoin()) resourceManager.getString(R.string.send_bitcoin_address_help) else null) }
             messageInputState.update { prevState ->
                 if (chain.ecosystem == Ecosystem.Ton) {
                     prevState ?: TextInputViewState(
@@ -906,7 +909,7 @@ class SendSetupViewModel @Inject constructor(
 
     override val onCrossChainClick: () -> Unit = crossChain@{
         val chain = selectedChain.value ?: return@crossChain
-        if (chain.isUniversalWalletBitcoin() || chain.isUniversalWalletSolana() || lockInputFlow.value) return@crossChain
+        if (chain.isUniversalWalletBitcoin() || chain.isUniversalWalletSolana() || chain.isUniversalWalletIroha() || lockInputFlow.value) return@crossChain
         val selectedAsset = assetFlow.value?.token?.configuration ?: return@crossChain
         if (selectedAsset.chainId != chain.id || sharedState.chainId != chain.id) return@crossChain
         router.openCrossChainSend(AssetPayload(selectedAsset.chainId, selectedAsset.id))
@@ -940,6 +943,31 @@ class SendSetupViewModel @Inject constructor(
         viewModelScope.launch {
             val chain = sharedState.chainId?.let {
                 walletInteractor.getChain(it)
+            }
+
+            val bitcoin = BitcoinPaymentRequest.parse(content)
+            if (bitcoin != null || BitcoinPaymentRequest.isLink(content)) {
+                if (bitcoin == null || chain != null && chain.universalWalletBitcoinIndexerNetwork() != bitcoin.network) {
+                    showInvalidAddressError()
+                    return@launch
+                }
+                val target = chain ?: getAccountSupportedChains(bitcoin.address).singleOrNull {
+                    it.universalWalletBitcoinIndexerNetwork() == bitcoin.network
+                }
+                val asset = target?.assets?.singleOrNull { it.isNative == true && it.precision == 8 }
+                if (target == null || asset == null || currentMetaAccountDeffered.await().address(target) == null) {
+                    showInvalidAddressError()
+                    return@launch
+                }
+                if (chain == null) sharedState.update(target.id, asset.id)
+                fillQrContentToAddressField(bitcoin.address)
+                bitcoin.amount?.let { amount ->
+                    maxSelection = null
+                    sendAllToggleState.value = ToggleState.INITIAL
+                    initialAmountFlow.value = amount
+                    onAmountInput(amount)
+                }
+                return@launch
             }
 
             if (chain?.ecosystem == Ecosystem.Ton) {
@@ -978,6 +1006,7 @@ class SendSetupViewModel @Inject constructor(
         val chains = walletInteractor.getChains().first()
         val meta = currentMetaAccountDeffered.await()
         val accountSupportedChains = chains.filter {
+            if (it.isUniversalWalletBitcoin() || it.isUniversalWalletSolana() || it.isUniversalWalletIroha()) return@filter meta.address(it) != null
             when (it.ecosystem) {
                 Ecosystem.Substrate -> meta.hasSubstrate
                 Ecosystem.Ton -> meta.hasTon
@@ -1032,7 +1061,7 @@ class SendSetupViewModel @Inject constructor(
             val asset = assetFlow.firstOrNull() ?: return@launch
             val chain = selectedChain.firstOrNull() ?: return@launch
             if (!quickAmountGate.isCurrent(request, sharedState.revision)) return@launch
-            val native = chain.isUniversalWalletBitcoin() || chain.isUniversalWalletSolana()
+            val native = chain.isUniversalWalletBitcoin() || chain.isUniversalWalletSolana() || chain.isUniversalWalletIroha()
             val useMax = input == 1.0 && native
             val amount = if (useMax) {
                 val wallet = walletInteractor.getSelectedMetaAccount()

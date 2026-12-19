@@ -4,9 +4,75 @@ Android supplies TON Mainnet (`-239`) and TON Testnet (`-3`) even when the signe
 
 Receive and history keep the testnet address flag. Mainnet refuses testnet-only addresses before signing. TON Connect offers a Testnet switch at approval. Existing QR and browser connections keep their mainnet identities. New testnet connections have separate database and encrypted storage identities on the existing Room schema. Approval, proof, preview and submission use the session's network. Both networks share the public bridge and retain provider identity checks.
 
+## Android SORA payment verification — 13 December 2026
+
+The [offline Android wire check](iroha-production-send-readiness.md#verify-the-android-app-codec-on-an-isolated-emulator) reproduced the Taira and Minamoto v4 payment bytes, intent hashes and quoted fees on the JVM and an Android 16 arm64 emulator. Both the debug APK and a separately optimized R8 codec rejected altered proofs, future creation times, expired approvals, changed fees and mismatched ledgers. This exercise used public signatures and made no transfers. The production signer remains disabled.
+
+A separate run of the pinned SDK 3 and staged Java bridge on the same emulator reproduced the fixed-width hashing defect and the expected compact hash for the older 565-byte envelope. The original Android build tools warned about the SDK’s Kotlin metadata. A separate run with D8 9.4.24 reproduced the two hashes without warnings. The SDK and bridge remain outside the app.
+
+## WalletConnect transaction recovery — 12 December 2026
+
+Android WalletConnect keeps the nonce used to sign a submitted Ethereum transaction with its pending hash. Status checks can now identify a finalized cancellation or a reverted replacement, including after an app restart. A nonce increase alone, a successful replacement that might move funds, a missing lookup, and older records without a trusted nonce all keep the guard in place. A resolved cancellation closes the original and lookup-only request IDs. Another send needs a fresh request and approval.
+
+## Native payment and history updates — 12 December 2026
+
+Unlocked Bitcoin balance and history scans check that the local BIP84 first receive address matches the selected account before querying any derived addresses. A password-protected universal wallet can use its current account or the earlier account derived without the password. The scan covers both receive and change branches with the existing 20-address gap limit. Changing wallets, locking or entering view-only mode stops the scan.
+
+History queries the primary address and up to 100 additional active addresses. Each address has its own Esplora position. More continues a bounded page even when it contained only internal moves. Payments shared across several wallet addresses appear once, with change excluded and the fee shown separately. Shared-input transactions and multi-recipient sends need explorer review. Wallets without matching words retain single-address coverage. Wrapped SegWit recovery remains unavailable on Android.
+
+Solana history reads finalized transactions from the same cluster-verified RPC endpoints as balances. It checks explicit SOL transfers, legacy and checked SPL transfers and Token-2022 credits. It tracks the associated account and up to three additional owned accounts per mint. A recipient can see a transfer to an existing token account even when their wallet address is absent from the transaction. The More action continues through sparse pages. Solscan remains available for complex operations and older or unavailable records.
+
+Bitcoin can pay legacy P2PKH, P2SH, P2WPKH, P2WSH and Taproot recipients. Input ownership and change still require wallet P2WPKH addresses. Fees, dust checks and Send Max use the recipient script. Receive creates BIP21 requests for a BTC amount. Both scanners verify the network and amount before opening a review.
+
+Solana checks the exact mint owner, mint layout and token account contents before quoting and again before signing. Token-2022 transfers support an extension-free mint and plain or ImmutableOwner token accounts. New Token-2022 associated accounts use the program-specific address and a 170-byte rent quote. Other extensions remain blocked.
+
+SORA history accepts the canonical 64-digit uppercase hexadecimal source ID in a version 2 Nexus fee receipt. The transaction hash, block height, payer and XOR definition must all match a successful transfer. A signed fee limit or an old cached placeholder zero leaves the fee unknown. Minamoto XOR still lacks a verified fiat feed.
+
+Minamoto pairing checks the network ID and prefix at the pinned accounts capability endpoint. It joins an existing session at the public Connect WebSocket path. The relay exposes no public status endpoint. The client rejects mismatched origins and identifiers, follows no redirects and supplies no synthetic browser origin.
+
+The staged Taira payment path binds a quote and approval to the wallet, network, asset, amount and destination. It reads the wire schema, native XOR definition and fee policy at the pinned origin. It verifies the global balance, fee and wallet again before using the signing key. A durable payment record is stored before submission. After interruption, the client checks the retained hash against authoritative ledger state before accepting another payment. Cache and queue responses alone leave the transfer pending.
+
+External Torii submissions must return both `entrypoint_hash` and `signed_transaction_hash`. Each must match the locally computed intent ID. An optional `tx_hash` must also agree. A missing or conflicting identifier keeps the payment unconfirmed. The Taira JVM receipt at block 21710 supplied the signed hash literal for checksum tests. The earlier receipt capture predates the stricter identifier checks.
+
+The pinned mobile SDK 3 Java bridge and Kotlin consumer tests reproduced its fixed-width length hashing defect. The current data model v4 tests decode signed Taira and Minamoto fixtures, verify the Ed25519 signature over the payload digest with the JDK provider and independently reconstruct the compact intent ID. The older SDK vector covers a different signed envelope. The application keeps that SDK isolated from its runtime.
+
+The test-only Java bridge uses the same Bouncy Castle Ed25519 byte-array interface as the wallet. It wipes the caller buffer as soon as the working copy is made. It also wipes that snapshot after signing and on every failure. Release checks reject the provider-owned private key wrapper. Runtime key lifetimes still need review.
+
+An offline candidate SDK test compares independently generated XOR transfers to the exact public Taira and Minamoto wallet fixtures. A read-only replay of the public payment at Taira block 21710 reconstructed the envelope from its published signature, timestamp and payment details. Torii verified the signature and both transaction identifiers. The account transaction entrypoint matched global applied state.
+
+The R8-optimized payment code passed on an isolated Android 16 ARM64 emulator in airplane mode. The public browser vector produced the expected signed hash. The same run verified key and network refusal, changed approvals, cached rejection followed by applied state and duplicate prevention with a simulated ledger. The full release APK still needs validation. The production provider remains UnavailableIrohaTransferSigner and both native SORA transfer controls remain paused under the existing readiness policy.
+
 ## Yatagarasu send sound — 12 December 2026
 
 The 740 ms eagle and crow call plays when the network accepts a wallet transfer, cross-chain transfer or NFT send. Settings → Preferences → Sound effects starts on and keeps the user's choice. Silent and vibrate modes mute the call. The receive sound and welcome call are unchanged.
+
+## Bitcoin, Solana, SORA Taira and SORA Minamoto — 12 December 2026
+
+The Android catalog includes Bitcoin and Solana mainnets, SORA Taira Testnet and SORA Minamoto Mainnet. Minamoto retains the Nexus account identifiers. The two SORA ledgers have separate account rows, I105 prefixes (369 and 753), Torii origins and XOR definition IDs. Both use nine decimal places. Torii account reads check the network identity before sending an address. Balances, Receive and transfer history are available for both networks. Taira follows the wallet's Testnets setting. Neither network inherits an XOR price from a different ledger.
+
+Mnemonic wallets gain missing accounts through the existing upgrade path. An enrolled account can receive while its balance is unknown. Changing networks on Receive changes the address and QR together. Bitcoin and Solana retain their existing send controls. Minamoto is explicitly listed for reads while the Nexus production activation flag stays off. Native SORA sends are disabled because the production Torii signer is unavailable. This change does not activate Minamoto IrohaConnect signing.
+
+## WalletConnect proposal approval
+
+The relay failure test waits for the approval indicator to appear before a second tap. It checks that the wallet sends one approval, clears the indicator on failure and rejects the proposal once when the user closes the error.
+
+## WalletConnect EVM swap and bridge calls
+
+Native Ethereum Send shows the maximum network fee in full and keeps it fixed through validation. Before signing, it checks the gas limit times the legacy gas price or EIP-1559 fee cap in the network currency, including for token transfers. A higher maximum requires a new review. A dynamic-fee node can process these transfers without serving a legacy gas price.
+
+Native Send saves the transaction hash and nonce on this device before broadcast. An uncertain result adds a pending history entry and blocks a matching transfer across app restarts. Check transaction status is available on both Confirm Send and the asset detail screen. It queries the original network without signing or submitting a payment. A receipt must match the sender, transaction hash, block and exact position on the canonical chain. A known acceptance or definite refusal clears the temporary record immediately.
+
+If the original hash is missing, the wallet can also identify a finalized cancellation or reverted replacement. It searches up to 16,384 recent finalized blocks using the sender’s nonce and verifies the replacement in its block and receipt. A cancellation must be an empty zero-value transfer to the same sender with exactly 21,000 gas. Older records without a nonce still require the original receipt. A missing transaction, a higher nonce alone, a possible successful payment or an unavailable or inconsistent node leaves the payment blocked. These checks rely on the connected RPC provider’s chain data.
+
+A network fee estimated by the wallet expires after one minute. If the estimate fails or expires, Refresh fee gets a new quote for the same pending request. Signing requires a separate tap. Fees supplied in full by the dApp stay unchanged.
+
+After an uncertain WalletConnect submission, Android saves the hash before handing the payment to the node. Reopening the outstanding request after a restart checks its original hash without obtaining a fresh quote, signing or resubmitting. If the network accepted the transaction but the relay did not confirm the reply, Retry response returns only the original hash. A matching request from a new session cannot claim the earlier hash or submit the same call while delivery is unresolved. The payment guard clears after the relay acknowledges the original reply or a rejection identifying the previous payment. The per-request record remains available to prevent replay.
+
+Polkaswap pins the reviewed wallet, signing account and SORA network. Android retains the exact signed call, a finalized block reference and the mortal validity window before the socket can write. An interrupted or node-accepted swap blocks a second submission from the same signing account on that network. Both swap screens can check status without a fresh quote. After exact finalized inclusion, Android checks System.Events at that block using the runtime metadata from its verified parent. Only one System.ExtrinsicSuccess or System.ExtrinsicFailed at the matching transaction index establishes the result. With missing or ambiguous evidence the app shows inclusion only. Users can check again or consult their activity and balances. The other terminal outcome requires a complete finalized search of the remaining validity window without that call. The record stays until the user acknowledges the result. Missing history, a failed read or an incomplete scan leaves the swap blocked.
+
+Approval resolves missing gas and fees with the approved public address before enabling Sign. The wallet preserves a supplied nonce and fetches an omitted nonce in signing order. The reviewed transaction is reused through signing and response retries. Unsupported types and access lists block approval with a localized explanation.
+
+The review and signer use the same gas limit and calldata for both JSON-RPC and wallet field names. Conflicting values are refused. Type 2 transactions keep their network and fee caps. A legacy transaction without a gas price can use the node’s gas price when priority fee or base fee data is unavailable. Signing and broadcast wait for a connected client.
 
 ## Verified Android catalog updates
 

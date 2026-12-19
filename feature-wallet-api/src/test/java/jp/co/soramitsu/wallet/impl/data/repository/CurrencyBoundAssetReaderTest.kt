@@ -5,6 +5,8 @@ import jp.co.soramitsu.account.api.domain.interfaces.AccountRepository
 import jp.co.soramitsu.account.api.domain.model.MetaAccount
 import jp.co.soramitsu.common.data.network.coingecko.FiatCurrency
 import jp.co.soramitsu.common.domain.SelectedFiat
+import jp.co.soramitsu.common.model.UniversalWalletRegistry
+import jp.co.soramitsu.core.models.CryptoType
 import jp.co.soramitsu.core.models.Ecosystem
 import jp.co.soramitsu.coredb.dao.AssetDao
 import jp.co.soramitsu.coredb.dao.TokenPriceDao
@@ -38,6 +40,39 @@ class CurrencyBoundAssetReaderTest {
 
     private val currencyList = listOf(FiatCurrency("usd", "$", "US Dollar", ""), FiatCurrency("eur", "€", "Euro", ""))
     private fun listedCurrency(id: String) = currencyList.firstOrNull { it.id == id }
+
+    @Test
+    fun `native accounts can receive before their first scan without borrowing a balance`() {
+        val profiles = listOf(
+            UniversalWalletRegistry.bitcoinMainnetRegistryEntry, UniversalWalletRegistry.solanaMainnetRegistryEntry,
+            UniversalWalletRegistry.tairaRegistryEntry, UniversalWalletRegistry.nexusRegistryEntry
+        )
+        profiles.forEach { profile ->
+            val id = profile.id
+            val nativeId = requireNotNull(profile.nativeAsset).id
+            val token = config(nativeId, id).apply {
+                every { isUtility } returns true
+                every { isNative } returns true
+            }
+            val chain = chain(id = id, configs = listOf(token))
+            val catalog = mapOf(id to chain)
+            val bitcoin = id == UniversalWalletRegistry.bitcoinMainnet.id
+            val key = ByteArray(if (bitcoin) 33 else 32) { 2 }
+            val account = MetaAccount.ChainAccount(7, chain, key, key, if (bitcoin) CryptoType.ECDSA else CryptoType.ED25519, "fixture")
+            val wallet = meta(overrides = mapOf(id to account))
+            assertTrue(selectCurrentAccountAssets(meta(), catalog, emptyList()).isEmpty())
+            val pending = selectCurrentAccountAssets(wallet, catalog, emptyList()).single().asset
+            assertArrayEquals(key, pending.accountId)
+            assertEquals(CachedNumericState.Missing, pending.free)
+            assertNull(pending.enabled)
+            val unowned = raw(byteArrayOf(), nativeId, id).decode()
+            val hidden = selectCurrentAccountAssets(wallet, catalog, listOf(unowned)).single().asset
+            assertEquals(false, hidden.enabled)
+            assertEquals(CachedNumericState.Missing, hidden.free)
+            val funded = raw(key, nativeId, id).decode()
+            assertSame(funded, selectCurrentAccountAssets(wallet, catalog, listOf(unowned, funded)).single())
+        }
+    }
 
     private class Fixture {
         var selection = "usd"

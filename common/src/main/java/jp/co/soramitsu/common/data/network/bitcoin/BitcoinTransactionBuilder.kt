@@ -24,9 +24,6 @@ object BitcoinTransactionBuilder {
     private val SECP256K1 = CustomNamedCurves.getByName("secp256k1")
     private val DOMAIN = ECDomainParameters(SECP256K1.curve, SECP256K1.g, SECP256K1.n, SECP256K1.h)
     private val HALF_CURVE_ORDER = SECP256K1.n.shiftRight(1)
-    private val BECH32_ALPHABET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
-    private val BECH32_GENERATORS = intArrayOf(0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3)
-
     fun buildP2wpkhTransaction(
         mnemonic: String,
         passphrase: String = "",
@@ -35,9 +32,10 @@ object BitcoinTransactionBuilder {
         changeAddress: String? = null,
         feeRateSatPerVbyte: Double? = null,
         feeSats: Long? = null,
-        network: BitcoinKeyDerivation.Network = BitcoinKeyDerivation.Network.Mainnet
+        network: BitcoinKeyDerivation.Network = BitcoinKeyDerivation.Network.Mainnet,
+        includeWrapped: Boolean = false
     ): BitcoinBuiltTransaction {
-        val normalizedInputs = normalizeInputs(inputs)
+        val normalizedInputs = normalizeInputs(inputs, network, includeWrapped)
         val normalizedOutputs = normalizeOutputs(outputs, network)
         val inputTotal = sumSats(normalizedInputs.map { it.valueSats })
         val outputTotal = sumSats(normalizedOutputs.map { it.valueSats })
@@ -45,7 +43,9 @@ object BitcoinTransactionBuilder {
             feeSats = feeSats,
             feeRateSatPerVbyte = feeRateSatPerVbyte,
             inputCount = normalizedInputs.size,
-            outputCount = normalizedOutputs.size + if (changeAddress != null) 1 else 0
+            wrappedInputCount = normalizedInputs.count { it.isWrapped },
+            outputCount = normalizedOutputs.size + (if (changeAddress != null) 1 else 0),
+            extraOutputBytes = normalizedOutputs.sumOf { it.script.size - 22 }
         )
         val change = inputTotal - outputTotal - fee
 
@@ -59,49 +59,21 @@ object BitcoinTransactionBuilder {
             if (change < BitcoinUtxoSelector.BITCOIN_P2WPKH_DUST_SATS) {
                 throw BitcoinTransactionException(BitcoinTransactionException.Code.CHANGE_BELOW_DUST)
             }
-            finalOutputs += normalizeOutput(BitcoinPaymentOutput(normalizedChangeAddress, change), network)
+            finalOutputs += normalizeOutput(BitcoinPaymentOutput(normalizedChangeAddress, change), network, change = true)
         }
 
         val normalizedMnemonic = normalizeMnemonic(mnemonic)
-        val signingInputs = normalizedInputs.map { input ->
-            val key = try {
-                BitcoinKeyDerivation.deriveKey(
-                    mnemonic = normalizedMnemonic,
-                    passphrase = passphrase,
-                    derivationPath = input.derivationPath ?: BitcoinKeyDerivation.getReceivePath(network),
-                    network = network
-                )
-            } catch (_: IllegalArgumentException) {
-                throw BitcoinTransactionException(BitcoinTransactionException.Code.INVALID_DERIVATION_PATH)
+        val signingInputs = mutableListOf<BitcoinSigningInput>()
+        val witnesses = try {
+            normalizedInputs.mapTo(signingInputs) {
+                signingInput(it, normalizedMnemonic, passphrase, network, includeWrapped)
             }
-            val witnessScript = p2wpkhOutputScript(key.publicKey)
-
-            if (input.address != null && input.address.lowercase() != key.address.lowercase()) {
-                throw BitcoinTransactionException(BitcoinTransactionException.Code.UTXO_ADDRESS_MISMATCH)
-            }
-            if (input.scriptPubKey != null && input.scriptPubKey.lowercase() != witnessScript.toHex()) {
-                throw BitcoinTransactionException(BitcoinTransactionException.Code.UTXO_SCRIPT_MISMATCH)
-            }
-
-            BitcoinSigningInput(
-                address = input.address,
-                derivationPath = input.derivationPath,
-                scriptPubKey = input.scriptPubKey,
-                txid = input.txid,
-                valueSats = input.valueSats,
-                vout = input.vout,
-                privateKey = key.privateKey,
-                publicKey = key.publicKey,
-                scriptCode = p2wpkhScriptCode(key.publicKey),
-                witnessScript = witnessScript
-            )
+            signingInputs.map { signP2wpkhInput(signingInputs, finalOutputs, it) }
+        } finally {
+            signingInputs.forEach { it.privateKey.fill(0) }
         }
-        val serializedOutputs = finalOutputs.map { output ->
-            BitcoinSerializedOutput(script = p2wpkhOutputScriptFromAddress(output.address), valueSats = output.valueSats)
-        }
-        val witnesses = signingInputs.map { signP2wpkhInput(signingInputs, serializedOutputs, it) }
-        val baseTx = serializeTransaction(signingInputs, serializedOutputs)
-        val witnessTx = serializeTransaction(signingInputs, serializedOutputs, witnesses)
+        val baseTx = serializeTransaction(signingInputs, finalOutputs)
+        val witnessTx = serializeTransaction(signingInputs, finalOutputs, witnesses)
 
         return BitcoinBuiltTransaction(
             changeSats = change,
@@ -114,11 +86,58 @@ object BitcoinTransactionBuilder {
         )
     }
 
-    fun estimateP2wpkhTransactionVSize(inputCount: Int, outputCount: Int): Int {
-        return BitcoinUtxoSelector().estimateP2wpkhTransactionVSize(inputCount, outputCount)
+    private fun signingInput(
+        input: BitcoinSpendableUtxo,
+        mnemonic: String,
+        passphrase: String,
+        network: BitcoinKeyDerivation.Network,
+        includeWrapped: Boolean
+    ): BitcoinSigningInput {
+        val path = input.derivationPath ?: BitcoinKeyDerivation.getReceivePath(network)
+        val key = try {
+            BitcoinKeyDerivation.deriveKey(mnemonic, passphrase, path, network, includeWrapped)
+        } catch (_: IllegalArgumentException) {
+            throw BitcoinTransactionException(BitcoinTransactionException.Code.INVALID_DERIVATION_PATH)
+        }
+        key.chainCode.fill(0)
+        val witnessProgram = p2wpkhOutputScript(key.publicKey)
+        val expectedScript = if (input.isWrapped) {
+            byteArrayOf(0xa9.toByte(), 0x14) + hash160(witnessProgram) + byteArrayOf(0x87.toByte())
+        } else witnessProgram
+        val addressMatches = if (input.isWrapped) {
+            input.address == key.address
+        } else input.address == null || input.address == key.address || input.address == key.address.uppercase()
+
+        if (!addressMatches) {
+            key.privateKey.fill(0)
+            throw BitcoinTransactionException(BitcoinTransactionException.Code.UTXO_ADDRESS_MISMATCH)
+        }
+        if (input.scriptPubKey != null && input.scriptPubKey.lowercase() != expectedScript.toHex()) {
+            key.privateKey.fill(0)
+            throw BitcoinTransactionException(BitcoinTransactionException.Code.UTXO_SCRIPT_MISMATCH)
+        }
+
+        // BIP143 uses the same P2PKH scriptCode for native and nested v0 witness programs.
+        return BitcoinSigningInput(
+            txid = input.txid,
+            valueSats = input.valueSats,
+            vout = input.vout,
+            privateKey = key.privateKey,
+            publicKey = key.publicKey,
+            scriptCode = p2wpkhScriptCode(key.publicKey),
+            scriptSig = if (input.isWrapped) varSlice(witnessProgram) else ByteArray(0)
+        )
     }
 
-    private fun normalizeInputs(inputs: List<BitcoinSpendableUtxo>): List<BitcoinSpendableUtxo> {
+    fun estimateP2wpkhTransactionVSize(inputCount: Int, outputCount: Int, wrappedInputCount: Int = 0): Int {
+        return BitcoinUtxoSelector().estimateP2wpkhTransactionVSize(inputCount, outputCount, wrappedInputCount)
+    }
+
+    private fun normalizeInputs(
+        inputs: List<BitcoinSpendableUtxo>,
+        network: BitcoinKeyDerivation.Network,
+        includeWrapped: Boolean
+    ): List<BitcoinSpendableUtxo> {
         if (inputs.isEmpty()) {
             throw BitcoinTransactionException(BitcoinTransactionException.Code.INPUTS_REQUIRED)
         }
@@ -141,7 +160,7 @@ object BitcoinTransactionBuilder {
                 }
             }
             input.derivationPath?.let {
-                if (!DERIVATION_PATH.matches(it)) {
+                if ((input.isWrapped && !includeWrapped) || !BitcoinKeyDerivation.isSpendingPath(it, network, input.isWrapped)) {
                     throw BitcoinTransactionException(BitcoinTransactionException.Code.INVALID_DERIVATION_PATH)
                 }
             }
@@ -163,7 +182,7 @@ object BitcoinTransactionBuilder {
         return words.joinToString(" ")
     }
 
-    private fun normalizeOutputs(outputs: List<BitcoinPaymentOutput>, network: BitcoinKeyDerivation.Network): List<BitcoinPaymentOutput> {
+    private fun normalizeOutputs(outputs: List<BitcoinPaymentOutput>, network: BitcoinKeyDerivation.Network): List<BitcoinSerializedOutput> {
         if (outputs.isEmpty()) {
             throw BitcoinTransactionException(BitcoinTransactionException.Code.OUTPUTS_REQUIRED)
         }
@@ -171,25 +190,31 @@ object BitcoinTransactionBuilder {
         return outputs.map { normalizeOutput(it, network) }
     }
 
-    private fun normalizeOutput(output: BitcoinPaymentOutput, network: BitcoinKeyDerivation.Network): BitcoinPaymentOutput {
-        val indexerNetwork = network.toIndexerNetwork()
-        val normalizedAddress = try {
-            BitcoinIndexerRoutes.normalizeAddress(output.address, indexerNetwork)
-        } catch (_: BitcoinIndexerRoutes.BitcoinIndexerRouteException) {
+    private fun normalizeOutput(
+        output: BitcoinPaymentOutput,
+        network: BitcoinKeyDerivation.Network,
+        change: Boolean = false
+    ): BitcoinSerializedOutput {
+        val decoded = try {
+            BitcoinPaymentAddress.decode(output.address, network.toIndexerNetwork()).also {
+                require(!change || it.type == BitcoinPaymentAddress.Type.P2WPKH)
+            }
+        } catch (_: IllegalArgumentException) {
             throw BitcoinTransactionException(BitcoinTransactionException.Code.INVALID_OUTPUT_ADDRESS)
         }
-        if (output.valueSats < BitcoinUtxoSelector.BITCOIN_P2WPKH_DUST_SATS || output.valueSats > BitcoinUtxoSelector.MAX_SATOSHI) {
+        if (output.valueSats !in decoded.type.dustSats..BitcoinUtxoSelector.MAX_SATOSHI) {
             throw BitcoinTransactionException(BitcoinTransactionException.Code.INVALID_OUTPUT_VALUE)
         }
-
-        return BitcoinPaymentOutput(normalizedAddress, output.valueSats)
+        return BitcoinSerializedOutput(decoded.script, output.valueSats)
     }
 
     private fun normalizeFee(
         feeSats: Long?,
         feeRateSatPerVbyte: Double?,
         inputCount: Int,
-        outputCount: Int
+        wrappedInputCount: Int,
+        outputCount: Int,
+        extraOutputBytes: Int
     ): Long {
         feeSats?.let {
             if (it <= 0 || it > BitcoinUtxoSelector.MAX_SATOSHI) {
@@ -204,7 +229,7 @@ object BitcoinTransactionBuilder {
             throw BitcoinTransactionException(BitcoinTransactionException.Code.INVALID_FEE_RATE)
         }
 
-        return ceil(estimateP2wpkhTransactionVSize(inputCount, outputCount) * feeRate).toLong()
+        return ceil((estimateP2wpkhTransactionVSize(inputCount, outputCount, wrappedInputCount) + extraOutputBytes) * feeRate).toLong()
     }
 
     private fun signP2wpkhInput(
@@ -264,7 +289,7 @@ object BitcoinTransactionBuilder {
     }
 
     private fun serializeInput(input: BitcoinSigningInput): ByteArray {
-        return concat(serializeOutpoint(input), varSlice(ByteArray(0)), uint32LE(DEFAULT_SEQUENCE))
+        return concat(serializeOutpoint(input), varSlice(input.scriptSig), uint32LE(DEFAULT_SEQUENCE))
     }
 
     private fun serializeOutpoint(input: BitcoinSigningInput): ByteArray {
@@ -287,19 +312,6 @@ object BitcoinTransactionBuilder {
         return concat(byteArrayOf(0x76, 0xa9.toByte(), 0x14), hash160(publicKey), byteArrayOf(0x88.toByte(), 0xac.toByte()))
     }
 
-    private fun p2wpkhOutputScriptFromAddress(address: String): ByteArray {
-        val decoded = bech32Decode(address)
-        val program = convertBits(decoded.words.drop(1), fromBits = 5, toBits = 8, pad = false)
-            .map { it.toByte() }
-            .toByteArray()
-
-        if (decoded.words.firstOrNull() != 0 || program.size != 20) {
-            throw BitcoinTransactionException(BitcoinTransactionException.Code.INVALID_OUTPUT_ADDRESS)
-        }
-
-        return concat(byteArrayOf(0x00, 0x14), program)
-    }
-
     private fun derSignature(r: BigInteger, s: BigInteger): ByteArray {
         val encodedR = derInteger(r)
         val encodedS = derInteger(s)
@@ -316,79 +328,6 @@ object BitcoinTransactionBuilder {
         } else {
             concat(byteArrayOf(0x02, raw.size.toByte()), raw)
         }
-    }
-
-    private fun bech32Decode(address: String): Bech32Decoded {
-        if (address != address.lowercase() && address != address.uppercase()) {
-            throw BitcoinTransactionException(BitcoinTransactionException.Code.INVALID_OUTPUT_ADDRESS)
-        }
-        val normalized = address.lowercase()
-        val separator = normalized.lastIndexOf('1')
-        if (separator <= 0 || separator + 7 > normalized.length) {
-            throw BitcoinTransactionException(BitcoinTransactionException.Code.INVALID_OUTPUT_ADDRESS)
-        }
-        val hrp = normalized.substring(0, separator)
-        val values = normalized.substring(separator + 1).map { char ->
-            val index = BECH32_ALPHABET.indexOf(char)
-            if (index < 0) {
-                throw BitcoinTransactionException(BitcoinTransactionException.Code.INVALID_OUTPUT_ADDRESS)
-            }
-            index
-        }
-        if (bech32Polymod(expandHrp(hrp) + values) != 1) {
-            throw BitcoinTransactionException(BitcoinTransactionException.Code.INVALID_OUTPUT_ADDRESS)
-        }
-
-        return Bech32Decoded(hrp, values.dropLast(6))
-    }
-
-    private fun bech32Polymod(values: List<Int>): Int {
-        var checksum = 1
-
-        values.forEach { value ->
-            val top = checksum shr 25
-            checksum = ((checksum and 0x1ffffff) shl 5) xor value
-            BECH32_GENERATORS.forEachIndexed { index, generator ->
-                if (((top shr index) and 1) == 1) {
-                    checksum = checksum xor generator
-                }
-            }
-        }
-
-        return checksum
-    }
-
-    private fun expandHrp(hrp: String): List<Int> = hrp.map { it.code shr 5 } + listOf(0) + hrp.map { it.code and 31 }
-
-    private fun convertBits(values: List<Int>, fromBits: Int, toBits: Int, pad: Boolean): List<Int> {
-        var accumulator = 0
-        var bits = 0
-        val maxValue = (1 shl toBits) - 1
-        val maxAccumulator = (1 shl (fromBits + toBits - 1)) - 1
-        val result = mutableListOf<Int>()
-
-        values.forEach { value ->
-            if (value < 0 || value ushr fromBits != 0) {
-                throw BitcoinTransactionException(BitcoinTransactionException.Code.INVALID_OUTPUT_ADDRESS)
-            }
-            accumulator = ((accumulator shl fromBits) or value) and maxAccumulator
-            bits += fromBits
-
-            while (bits >= toBits) {
-                bits -= toBits
-                result += (accumulator shr bits) and maxValue
-            }
-        }
-
-        if (pad) {
-            if (bits > 0) {
-                result += (accumulator shl (toBits - bits)) and maxValue
-            }
-        } else if (bits >= fromBits || ((accumulator shl (toBits - bits)) and maxValue) != 0) {
-            throw BitcoinTransactionException(BitcoinTransactionException.Code.INVALID_OUTPUT_ADDRESS)
-        }
-
-        return result
     }
 
     private fun hash160(value: ByteArray): ByteArray {
@@ -481,7 +420,6 @@ object BitcoinTransactionBuilder {
 
     private val TXID = Regex("^[0-9a-f]{64}$", RegexOption.IGNORE_CASE)
     private val SCRIPT_PUBKEY = Regex("^(?:[0-9a-fA-F]{2})+$")
-    private val DERIVATION_PATH = Regex("^m(?:/\\d+'?)+$")
 }
 
 data class BitcoinPaymentOutput(
@@ -531,10 +469,7 @@ private data class BitcoinSigningInput(
     val privateKey: ByteArray,
     val publicKey: ByteArray,
     val scriptCode: ByteArray,
-    val witnessScript: ByteArray,
-    val address: String?,
-    val derivationPath: String?,
-    val scriptPubKey: String?,
+    val scriptSig: ByteArray,
     val txid: String,
     val valueSats: Long,
     val vout: Long
@@ -543,9 +478,4 @@ private data class BitcoinSigningInput(
 private data class BitcoinSerializedOutput(
     val script: ByteArray,
     val valueSats: Long
-)
-
-private data class Bech32Decoded(
-    val hrp: String,
-    val words: List<Int>
 )

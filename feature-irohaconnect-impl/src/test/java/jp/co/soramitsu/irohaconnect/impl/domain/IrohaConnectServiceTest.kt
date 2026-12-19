@@ -10,6 +10,8 @@ import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectControl
 import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectCrypto
 import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectEncoding
 import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectFrame
+import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectLink
+import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectProfiles
 import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectWire
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -64,7 +66,7 @@ class IrohaConnectServiceTest {
         }
     }
 
-    private class Harness(scope: TestScope, val accounts: Accounts = Accounts()) {
+    private class Harness(scope: TestScope, val accounts: Accounts = Accounts(), verifyMinamoto: suspend () -> Boolean = { false }) {
         val socket = Socket()
         var listener: IrohaConnectSocketListener? = null
         val walletPrivate: ByteArray = WebVectors.root.getAsJsonObject("keys").bytes("walletPrivateHex")
@@ -79,7 +81,8 @@ class IrohaConnectServiceTest {
             now = { scope.testScheduler.currentTime },
             makeRequestId = { "request" },
             makeWalletKeyPair = { walletPrivate.copyOf() to IrohaConnectCrypto.x25519PublicKey(walletPrivate) },
-            makePingNonce = { 41 }
+            makePingNonce = { 41 },
+            verifyMinamoto = verifyMinamoto
         )
     }
 
@@ -96,6 +99,27 @@ class IrohaConnectServiceTest {
         runCurrent()
         act { harness.service.approveSession(WebVectors.accountAddress) }
         assertEquals(IrohaConnectPhase.CONNECTED, harness.service.snapshot.value.phase)
+    }
+
+    @Test
+    fun minamotoVerifiesItsOwnLedgerBeforeOpeningTheRelay() = runTest {
+        val profile = IrohaConnectProfiles.nexus
+        val taira = IrohaConnectLink.parse(uri)
+        val sessionId = IrohaConnectEncoding.toBase64Url(
+            IrohaConnectLink.deriveSessionId(profile.networkId.toBytes(), taira.appPublicKey, taira.nonce)
+        )
+        val invitation = uri.replace("taira.sora.org", "minamoto.sora.org").replace(taira.sid, sessionId)
+            .replace(Regex("network_id=[^&]+"), "network_id=" + profile.networkId.literal.replace(":", "%3A").replace("#", "%23"))
+        val mismatch = Harness(this) { false }
+        assertEquals(IrohaConnectFailure.NETWORK_UNAVAILABLE, mismatch.service.connect(invitation))
+        assertNull(mismatch.listener)
+        val unavailable = Harness(this) { error("unavailable") }
+        assertEquals(IrohaConnectFailure.NETWORK_UNAVAILABLE, unavailable.service.connect(invitation))
+        assertNull(unavailable.listener)
+        val verified = Harness(this) { true }
+        act { assertNull(verified.service.connect(invitation)) }
+        assertTrue(verified.listener != null)
+        assertEquals("SORA Minamoto Mainnet", verified.service.snapshot.value.session?.networkName)
     }
 
     @Test

@@ -7,6 +7,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
+import java.math.BigInteger
 import jp.co.soramitsu.account.api.domain.interfaces.AccountRepository
 import jp.co.soramitsu.account.api.domain.model.MetaAccount
 import jp.co.soramitsu.common.data.network.config.AvailableDexId
@@ -15,10 +16,14 @@ import jp.co.soramitsu.common.data.network.config.ProductFeatureToggleStore
 import jp.co.soramitsu.common.data.network.config.RemoteConfigFetcher
 import jp.co.soramitsu.common.data.storage.Preferences
 import jp.co.soramitsu.core.extrinsic.ExtrinsicService
+import jp.co.soramitsu.core.extrinsic.ExtrinsicSubmissionTracking
+import jp.co.soramitsu.core.extrinsic.MutationExecutionGuard
+import jp.co.soramitsu.core.extrinsic.mortality.ExtrinsicValidity
 import jp.co.soramitsu.core.models.ChainNode
 import jp.co.soramitsu.core.models.CryptoType
 import jp.co.soramitsu.core.models.Ecosystem
 import jp.co.soramitsu.core.models.IChain
+import jp.co.soramitsu.core.rpc.FinalizedExtrinsicReader
 import jp.co.soramitsu.core.runtime.ChainConnection
 import jp.co.soramitsu.core.runtime.models.responses.QuoteResponse
 import jp.co.soramitsu.fearless_utils.runtime.RuntimeSnapshot
@@ -30,6 +35,7 @@ import jp.co.soramitsu.fearless_utils.wsrpc.response.RpcError
 import jp.co.soramitsu.fearless_utils.wsrpc.response.RpcResponse
 import jp.co.soramitsu.fearless_utils.wsrpc.state.SocketStateMachine
 import jp.co.soramitsu.polkaswap.api.domain.PolkaswapInteractor
+import jp.co.soramitsu.polkaswap.api.domain.SwapScope
 import jp.co.soramitsu.polkaswap.api.models.Market
 import jp.co.soramitsu.polkaswap.api.models.WithDesired
 import jp.co.soramitsu.runtime.multiNetwork.ChainRegistry
@@ -47,7 +53,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
-import java.math.BigInteger
 import jp.co.soramitsu.core.models.Asset as CoreAsset
 import jp.co.soramitsu.wallet.impl.domain.model.Asset as WalletAsset
 
@@ -78,8 +83,11 @@ class PolkaswapRepositoryImplTest {
     }
     private val accountId = ByteArray(32) { 7 }
 
+    private val finality = mockk<FinalizedExtrinsicReader>()
+    private val submissions = SwapSubmissions(accountRepository, chainRegistry, preferences, finality)
+    private val review = SwapScope(META_ID, soraMainChainId, "07".repeat(32))
     private val repository = PolkaswapRepositoryImpl(
-        remoteConfigFetcher, remoteStorage, extrinsicService, chainRegistry, accountRepository, toggles, preferences, walletRepository
+        remoteConfigFetcher, remoteStorage, extrinsicService, chainRegistry, accountRepository, toggles, preferences, walletRepository, submissions
     )
 
     private fun coreAsset(id: String, currencyId: String, symbol: String, utility: Boolean): CoreAsset = mockk {
@@ -98,6 +106,10 @@ class PolkaswapRepositoryImplTest {
         )
 
     @Before fun setUp() {
+        every { preferences.getString(any()) } returns null
+        coEvery { finality.anchor(soraMainChainId) } returns FinalizedExtrinsicReader.Anchor(
+            "0x" + soraMainChainId, BigInteger.ONE, "0x" + "aa".repeat(32)
+        )
         every { socket.jsonMapper } returns Gson()
         every { connection.socketService } returns socket
         every { connection.chain } returns chain
@@ -252,11 +264,11 @@ class PolkaswapRepositoryImplTest {
         )
         coEvery { walletRepository.getAsset(META_ID, any(), any(), null) } answers { balances[thirdArg<CoreAsset>().id] }
         coEvery { extrinsicService.estimateFee(chain, any(), any(), any(), any(), any()) } returns BigInteger.TEN
-        coEvery { extrinsicService.submitExtrinsic(chain, any(), any(), any(), any(), any()) } returns Result.success("0xhash")
+        coEvery { extrinsicService.submitTrackedExtrinsicForWallet(chain, any(), META_ID, any(), any(), any(), any()) } returns Result.success("0xhash")
     }
 
-    private suspend fun swap(inputId: String = INPUT_ID, desired: WithDesired = WithDesired.INPUT) =
-        repository.swap(soraMainChainId, 0, inputId, OUTPUT_ID, BigInteger.valueOf(100), BigInteger.valueOf(90), "Disabled", emptyList(), desired)
+    private suspend fun swap(inputId: String = INPUT_ID, desired: WithDesired = WithDesired.INPUT, scope: SwapScope = review) =
+        repository.swap(soraMainChainId, 0, inputId, OUTPUT_ID, BigInteger.valueOf(100), BigInteger.valueOf(90), "Disabled", emptyList(), desired, scope)
 
     @Test fun validSwapIsSubmittedForEveryStableConnectionState() = runTest {
         val states = listOf(
@@ -272,7 +284,7 @@ class PolkaswapRepositoryImplTest {
             prepareSwap(state)
             assertEquals("0xhash", swap().getOrThrow())
         }
-        coVerify(exactly = states.size) { extrinsicService.submitExtrinsic(chain, any(), any(), any(), any(), any()) }
+        coVerify(exactly = states.size) { extrinsicService.submitTrackedExtrinsicForWallet(chain, any(), META_ID, any(), any(), any(), any()) }
     }
 
     @Test fun xorInputPaysAmountAndFeeFromOneBalance() = runTest {
@@ -291,8 +303,8 @@ class PolkaswapRepositoryImplTest {
             inputBalance = BigInteger.valueOf(90)
         )
 
-        assertEquals("0xhash", swap(desired = WithDesired.OUTPUT).getOrThrow())
-        coVerify { extrinsicService.submitExtrinsic(chain, match { it.contentEquals(ByteArray(32) { 4 }) }, any(), any(), any(), any()) }
+        assertEquals("0xhash", swap(desired = WithDesired.OUTPUT, scope = review.copy(accountHex = "04".repeat(32))).getOrThrow())
+        coVerify { extrinsicService.submitTrackedExtrinsicForWallet(chain, match { it.contentEquals(ByteArray(32) { 4 }) }, META_ID, any(), any(), any(), any()) }
     }
 
     @Test fun killSwitchOrRevokedDisclaimerAfterReviewStopsSubmission() = runTest {
@@ -302,26 +314,83 @@ class PolkaswapRepositoryImplTest {
         prepareSwap(SocketStateMachine.State.Disconnected, disclaimerAnswers = listOf(true, true, false))
         assertEquals("Accept the Polkaswap disclaimer before swapping", swap().exceptionOrNull()?.message)
 
-        coVerify(exactly = 0) { extrinsicService.submitExtrinsic(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { extrinsicService.submitTrackedExtrinsicForWallet(any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test fun aRestoredReviewCannotMoveToAnotherNetworkWalletOrAccount() = runTest {
+        prepareSwap(SocketStateMachine.State.Disconnected)
+        for (changed in listOf(review.copy(walletId = 22), review.copy(chainId = "other"), review.copy(accountHex = "99".repeat(32)))) {
+            assertEquals("The selected wallet or network changed. Review the swap again.", swap(scope = changed).exceptionOrNull()?.message)
+        }
+        coVerify(exactly = 0) { finality.anchor(any()) }
+        coVerify(exactly = 0) { extrinsicService.submitTrackedExtrinsicForWallet(any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test fun theFinalKeyAndSendGuardRejectsChangedIntentAndRevocation() = runTest {
+        prepareSwap(SocketStateMachine.State.Disconnected)
+        val authorize = slot<(String) -> MutationExecutionGuard>()
+        coEvery {
+            extrinsicService.submitTrackedExtrinsicForWallet(chain, any(), META_ID, capture(authorize), any(), any(), any())
+        } returns Result.success("0xhash")
+        swap().getOrThrow()
+        val gate = authorize.captured("review")
+        var operations = 0
+        gate.runIfAuthorized("review") { operations++ }
+        assertTrue(runCatching { gate.runIfAuthorized("different") { operations++ } }.isFailure)
+        every { toggles.polkaswapMutationsEnabled } returns false
+        assertTrue(runCatching { gate.runSubmissionIfAuthorized("review") { operations++ } }.isFailure)
+        assertEquals(1, operations)
+    }
+
+    @Test fun lostResponseReturnsTheOriginalHashAndASecondSwapCannotEvenPrepareAFee() = runTest {
+        prepareSwap(SocketStateMachine.State.Disconnected)
+        val stored = mutableMapOf<String, String>()
+        every { preferences.getString(any()) } answers { stored[firstArg()] }
+        every { preferences.replaceStringsDurably(any(), any()) } answers {
+            stored.putAll(firstArg<Map<String, String>>())
+            secondArg<Set<String>>().forEach(stored::remove)
+            true
+        }
+        coEvery {
+            extrinsicService.submitTrackedExtrinsicForWallet(chain, any(), META_ID, any(), any(), any(), any())
+        } coAnswers {
+            val tracking = arg<ExtrinsicSubmissionTracking>(4)
+            val authority = arg<(String) -> MutationExecutionGuard>(3).invoke("reviewed")
+            tracking.validity(ExtrinsicValidity(BigInteger.TWO, 64))
+            try {
+                tracking.guard("0x1122", "reviewed", authority).runSubmissionIfAuthorized("reviewed") {
+                    assertTrue(stored.values.single().contains("0x1122"))
+                }
+                Result.failure<String>(java.io.IOException("lost reply"))
+            } finally {
+                tracking.finished()
+            }
+        }
+        val first = (swap().exceptionOrNull() as PreviousSwap).receipt
+        assertEquals(SwapOutcome.UNKNOWN, first.outcome)
+        val second = (swap().exceptionOrNull() as PreviousSwap).receipt
+        assertEquals(first, second)
+        coVerify(exactly = 1) { extrinsicService.estimateFee(chain, any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { extrinsicService.submitTrackedExtrinsicForWallet(chain, any(), META_ID, any(), any(), any(), any()) }
     }
 
     @Test fun refusedSubmissionIsReturnedAsFailure() = runTest {
         prepareSwap(SocketStateMachine.State.Disconnected)
-        coEvery { extrinsicService.submitExtrinsic(chain, any(), any(), any(), any(), any()) } returns
+        coEvery { extrinsicService.submitTrackedExtrinsicForWallet(chain, any(), META_ID, any(), any(), any(), any()) } returns
             Result.failure(IllegalStateException("1010: Invalid Transaction"))
 
         assertEquals("1010: Invalid Transaction", swap().exceptionOrNull()?.message)
     }
 
     private suspend fun swapBetween(inputId: String, outputId: String) =
-        repository.swap(soraMainChainId, 0, inputId, outputId, BigInteger.valueOf(100), BigInteger.valueOf(90), "Disabled", emptyList(), WithDesired.INPUT)
+        repository.swap(soraMainChainId, 0, inputId, outputId, BigInteger.valueOf(100), BigInteger.valueOf(90), "Disabled", emptyList(), WithDesired.INPUT, review)
 
     @Test fun feeEstimateAndSubmissionBuildTheSameLiquidityProxySwap() = runTest {
         prepareSwap(SocketStateMachine.State.Disconnected)
         val estimated = slot<suspend ExtrinsicBuilder.() -> Unit>()
         val submitted = slot<suspend ExtrinsicBuilder.() -> Unit>()
         coEvery { extrinsicService.estimateFee(chain, any(), any(), any(), any(), capture(estimated)) } returns BigInteger.TEN
-        coEvery { extrinsicService.submitExtrinsic(chain, any(), any(), any(), any(), capture(submitted)) } returns Result.success("0xhash")
+        coEvery { extrinsicService.submitTrackedExtrinsicForWallet(chain, any(), META_ID, any(), any(), any(), capture(submitted)) } returns Result.success("0xhash")
 
         swap().getOrThrow()
 
@@ -348,7 +417,7 @@ class PolkaswapRepositoryImplTest {
 
         assertEquals("Swap assets must have exact registered currency ids", swapBetween(" ", OUTPUT_ID).exceptionOrNull()?.message)
         assertEquals("Output currency id is not uniquely registered on SORA", swapBetween(INPUT_ID, "0x09").exceptionOrNull()?.message)
-        coVerify(exactly = 0) { extrinsicService.submitExtrinsic(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { extrinsicService.submitTrackedExtrinsicForWallet(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test fun unreadableBalancesAreRefused() = runTest {
@@ -359,7 +428,7 @@ class PolkaswapRepositoryImplTest {
         prepareSwap(SocketStateMachine.State.Disconnected)
         coEvery { walletRepository.getAsset(META_ID, any(), xor, null) } returns null
         assertEquals("XOR fee balance is unavailable", swap().exceptionOrNull()?.message)
-        coVerify(exactly = 0) { extrinsicService.submitExtrinsic(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { extrinsicService.submitTrackedExtrinsicForWallet(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test fun connectionToAnotherChainIsRefused() = runTest {

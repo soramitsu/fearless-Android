@@ -5,6 +5,8 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import jp.co.soramitsu.account.api.domain.interfaces.AccountRepository
+import jp.co.soramitsu.irohaconnect.api.IrohaNativePayments
+import jp.co.soramitsu.irohaconnect.impl.review.StagedIrohaNativePayments
 import jp.co.soramitsu.irohaconnect.impl.data.OkHttpIrohaConnectSocketFactory
 import jp.co.soramitsu.irohaconnect.impl.data.WalletIrohaConnectAccountProvider
 import jp.co.soramitsu.irohaconnect.impl.domain.IrohaConnectService
@@ -18,6 +20,11 @@ import javax.inject.Singleton
 @InstallIn(SingletonComponent::class)
 @Module
 class IrohaConnectModule {
+
+    /** The protocol codec has no signing key. Wallet signer activation is a separate release decision. */
+    @Provides
+    @Singleton
+    fun provideNativePayments(): IrohaNativePayments = StagedIrohaNativePayments()
 
     private fun irohaConnectDispatcher() = Executors.newSingleThreadScheduledExecutor { runnable ->
         Thread(runnable, "IrohaConnect").apply { isDaemon = true }
@@ -34,6 +41,7 @@ class IrohaConnectModule {
             // and a starved event loop stops the keepalive pings Torii needs (seen on a busy emulator: sessions dropped).
             scope = CoroutineScope(SupervisorJob() + irohaConnectDispatcher()),
             socketFactory = OkHttpIrohaConnectSocketFactory(okHttpClient),
-            accountProvider = WalletIrohaConnectAccountProvider(accountRepository)
+            accountProvider = WalletIrohaConnectAccountProvider(accountRepository),
+            verifyMinamoto = StagedIrohaNativePayments()::verifyMinamotoRelay
         )
 }

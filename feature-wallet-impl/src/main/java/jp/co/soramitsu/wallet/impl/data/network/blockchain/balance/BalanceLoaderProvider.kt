@@ -42,7 +42,8 @@ class BalanceLoaderProvider(
     private val scanStateStore: NetworkScanStateStore? = null,
     private val bitcoinBalanceSync: BitcoinBalanceSync? = null,
     private val accountRepository: AccountRepository? = null,
-    private val metadataDescriptorStore: AssetMetadataDescriptorStore? = null
+    private val metadataDescriptorStore: AssetMetadataDescriptorStore? = null,
+    private val wrappedAccounts: jp.co.soramitsu.wallet.impl.data.BitcoinWrappedAccounts? = null
 ): BalanceLoader.Provider {
 
     override fun invoke(chain: Chain): BalanceLoader {
@@ -55,7 +56,8 @@ class BalanceLoaderProvider(
                 bitcoinIndexerClient,
                 bitcoinBalanceSync,
                 accountRepository,
-                scanStateStore
+                scanStateStore,
+                wrappedAccounts
             )
             chain.isUniversalWalletSolana() -> SolanaBalanceLoader(
                 chain,

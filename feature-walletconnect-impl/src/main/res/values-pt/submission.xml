@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="signing_retry_response">Reenviar resposta</string>
+    <string name="signing_response_pending">A rede aceitou esta transação. Ao tentar de novo, apenas o hash será enviado à aplicação. Nenhuma nova transação será assinada.\n\n%1$s</string>
+</resources>

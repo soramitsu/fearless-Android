@@ -58,43 +58,43 @@ internal data class IrohaConnectProfile(
     val network: IrohaConnectNetwork,
     val chainId: String,
     val toriiBaseUrl: String,
-    /** Null while the network's genesis NetworkId is not pinned: its links are refused. */
-    val networkId: IrohaNetworkId?,
-    val networkPrefix: Int
+    val networkId: IrohaNetworkId,
+    val networkPrefix: Int,
+    val nativeAssetDefinition: String,
+    /** A ledger identity alone cannot attest a deployed, verified Connect relay. */
+    val pairingAvailable: Boolean
 )
 
 internal enum class IrohaConnectNetwork { TAIRA, NEXUS }
 
 internal object IrohaConnectProfiles {
-    /**
-     * Genesis hash of the deployed Taira ledger (2026-10-22 reset), the same pin as the browser wallet's
-     * `UNIVERSAL_WALLET_IROHA_NETWORKS.taira.networkId`. Update both after a Taira reset.
-     */
-    const val TAIRA_NETWORK_ID = "hash:4978D0BD15FC32B834672B27BBD8A03653B1DF060A1EEE7E9374D29AF3886D91#6774"
+    val TAIRA_NETWORK_ID = UniversalWalletRegistry.taira.networkId
 
-    /** Taira's native XOR asset definition, shown by symbol in reviews. */
-    const val TAIRA_XOR_ASSET_DEFINITION = "6TEAJqbb8oEPmLncoNiMRbLEK6tw"
+    val taira = profile(IrohaConnectNetwork.TAIRA, UniversalWalletRegistry.taira, pairingAvailable = true)
 
-    val taira = IrohaConnectProfile(
-        network = IrohaConnectNetwork.TAIRA,
-        chainId = UniversalWalletRegistry.taira.chainId,
-        toriiBaseUrl = requireNotNull(UniversalWalletRegistry.taira.toriiBaseUrl),
-        networkId = requireNotNull(IrohaNetworkId.parse(TAIRA_NETWORK_ID)),
-        networkPrefix = UniversalWalletRegistry.taira.chainDiscriminant
-    )
-
-    /** SORA Nexus stays refused until its genesis NetworkId is pinned (its Torii also served a foreign certificate). */
-    val nexus = IrohaConnectProfile(
-        network = IrohaConnectNetwork.NEXUS,
-        chainId = UniversalWalletRegistry.nexus.chainId,
-        toriiBaseUrl = requireNotNull(UniversalWalletRegistry.nexus.toriiBaseUrl),
-        networkId = null,
-        networkPrefix = UniversalWalletRegistry.nexus.chainDiscriminant
-    )
+    // The public relay exposes /v1/connect/ws. Check the pinned account capabilities before sending a token.
+    val nexus = profile(IrohaConnectNetwork.NEXUS, UniversalWalletRegistry.nexus, pairingAvailable = true)
 
     val all = listOf(taira, nexus)
 
-    val knownAssets: Map<String, String> = mapOf(TAIRA_XOR_ASSET_DEFINITION to "XOR")
+    private fun profile(
+        network: IrohaConnectNetwork,
+        ledger: UniversalWalletRegistry.IrohaNetwork,
+        pairingAvailable: Boolean
+    ) = IrohaConnectProfile(
+        network = network,
+        chainId = ledger.chainId,
+        toriiBaseUrl = requireNotNull(ledger.toriiBaseUrl),
+        networkId = requireNotNull(IrohaNetworkId.parse(ledger.networkId)),
+        networkPrefix = ledger.chainDiscriminant,
+        nativeAssetDefinition = requireNotNull(ledger.nativeAsset).id,
+        pairingAvailable = pairingAvailable
+    )
 
-    fun forNetworkId(networkId: IrohaNetworkId): IrohaConnectProfile? = all.firstOrNull { it.networkId == networkId }
+    fun forNetworkId(networkId: IrohaNetworkId): IrohaConnectProfile? = all.singleOrNull { it.networkId == networkId }
+
+    fun forPrefix(prefix: Int): IrohaConnectProfile? = all.singleOrNull { it.networkPrefix == prefix }
+
+    fun assetSymbol(prefix: Int, definition: String): String? =
+        if (forPrefix(prefix)?.nativeAssetDefinition == definition) "XOR" else null
 }

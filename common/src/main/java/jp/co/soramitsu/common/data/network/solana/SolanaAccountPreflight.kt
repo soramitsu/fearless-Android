@@ -31,16 +31,17 @@ object SolanaAccountPreflight {
             account.dataBase64.isNotEmpty()) fail(Code.RECIPIENT_IS_NOT_WALLET)
     }
 
-    /** Checks an initialized standard SPL mint and binds its decimals to the reviewed asset. */
-    fun requireMint(account: SolanaRpcAccountInfo?, decimals: Int) {
-        val bytes = tokenData(account, 82, Code.INVALID_TOKEN_MINT)
+    /** Checks an initialized, extension-free mint and binds its decimals to the reviewed asset. */
+    fun requireMint(account: SolanaRpcAccountInfo?, decimals: Int, program: SolanaTokenProgram = SolanaTokenProgram.SplToken) {
+        val bytes = tokenData(account, 82, Code.INVALID_TOKEN_MINT, program)
         if (decimals !in 0..255 || bytes[44].toInt() and 255 != decimals || bytes[45] != 1.toByte() ||
             !validOption(bytes, 0) || !validOption(bytes, 46)) fail(Code.INVALID_TOKEN_MINT)
     }
 
     /** Binds a standard SPL account to its exact mint, wallet owner and initialized spendable state. */
-    fun tokenBalance(account: SolanaRpcAccountInfo?, mint: String, wallet: String): BigInteger {
-        val bytes = tokenData(account, 165, Code.INVALID_TOKEN_ACCOUNT)
+    fun tokenBalance(account: SolanaRpcAccountInfo?, mint: String, wallet: String,
+        program: SolanaTokenProgram = SolanaTokenProgram.SplToken): BigInteger {
+        val bytes = tokenData(account, 165, Code.INVALID_TOKEN_ACCOUNT, program)
         val expectedMint = SolanaPublicKeyCodec.decode(mint)
         val expectedWallet = SolanaPublicKeyCodec.decode(wallet)
         if (!bytes.copyOfRange(0, 32).contentEquals(expectedMint) || !bytes.copyOfRange(32, 64).contentEquals(expectedWallet) ||
@@ -67,12 +68,24 @@ object SolanaAccountPreflight {
         if (remaining.signum() > 0 && remaining < BigInteger.valueOf(walletRent)) fail(Code.SENDER_BELOW_RENT)
     }
 
-    private fun tokenData(account: SolanaRpcAccountInfo?, length: Int, code: Code): ByteArray {
-        if (account == null || account.executable || account.ownerProgram != SolanaTransferTransactionBuilder.SPL_TOKEN_PROGRAM_ADDRESS ||
-            account.dataBase64.length > 220) fail(code)
+    // The associated account program creates a Token-2022 account with the zero-length ImmutableOwner
+    // extension. The exact trailer is Account (2), type (7, LE), length (0, LE). No other TLVs are safe.
+    private val immutableOwner = byteArrayOf(2, 7, 0, 0, 0)
+
+    internal fun associatedAccountSize(program: SolanaTokenProgram): Int =
+        if (program == SolanaTokenProgram.Token2022) 165 + immutableOwner.size else 165
+
+    private fun tokenData(account: SolanaRpcAccountInfo?, length: Int, code: Code, program: SolanaTokenProgram): ByteArray {
+        if (account == null || account.executable || account.ownerProgram != program.programAddress ||
+            account.dataBase64.length > 228) fail(code)
         val bytes = try { Base64.getDecoder().decode(account.dataBase64) } catch (_: IllegalArgumentException) { fail(code) }
-        if (bytes.size != length) fail(code)
-        return bytes
+        if (bytes.size == length) return bytes
+        if (program == SolanaTokenProgram.Token2022 && bytes.size > length) {
+            if (length == 165 && bytes.size == associatedAccountSize(program) &&
+                bytes.copyOfRange(length, bytes.size).contentEquals(immutableOwner)) return bytes
+            throw SolanaPaymentQuoteException(SolanaPaymentQuoteException.Code.UNSUPPORTED_TOKEN)
+        }
+        fail(code)
     }
 
     private fun validOption(bytes: ByteArray, offset: Int): Boolean = bytes[offset] in 0..1 &&

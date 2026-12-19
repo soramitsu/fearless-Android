@@ -893,6 +893,14 @@
   <string name="signing_field_forward_amount">转发的 TON</string>
   <string name="signing_field_gas_limit">Gas 限额</string>
   <string name="signing_field_gas_price">每单位 Gas 价格</string>
+  <string name="signing_refresh_fee">刷新手续费</string>
+  <string name="signing_estimate_expired">预估的网络手续费已过期。请刷新手续费并再次核对交易。</string>
+  <string name="signing_check_transaction">查询交易状态</string>
+  <string name="signing_transaction_unconfirmed">尚不确定网络是否已接受此交易。为避免重复付款，请在再次发送前查询交易状态。\n\n%1$s</string>
+  <string name="signing_prior_submission_found">网络上已找到您之前的交易。未发送新交易。\n\n%1$s</string>
+  <string name="signing_refused_evm_format">此钱包支持不含访问列表的传统交易和 EIP-1559 交易。请让 dApp 创建兼容的交易。</string>
+  <string name="signing_field_max_gas_price">每单位 Gas 最高价格</string>
+  <string name="signing_field_max_priority_fee">每单位 Gas 最高优先费</string>
   <string name="signing_field_jetton_wallet">Jetton 钱包</string>
   <string name="signing_field_max_fee">最高网络手续费</string>
   <string name="signing_field_function">函数</string>
@@ -1549,10 +1557,10 @@
     <string name="send_existing_pending">需要检查之前的付款。请打开余额页面的“最近付款”，查看原始金额并重新提交同一笔付款。此新报价不会被发送。</string>
     <string name="send_review_changed">钱包、费用、余额或报价已更改。请返回金额页面，重新核对付款。</string>
     <string name="send_pending_network_unavailable">无法验证这笔已保存付款的原始网络。付款记录仍保留在此设备上，暂时无法查询状态或重试。</string>
-    <string name="send_unsupported_account">此账户或代币无法使用此钱包发送。支持标准 SPL 代币；暂不支持发送 Token-2022。</string>
-    <string name="send_solana_token2022_unsupported">此代币暂时无法发送。此版本可发送 SOL 和标准 SPL 代币，而此代币使用 Token-2022。它会保留在您的钱包中，您仍可接收该代币。</string>
+    <string name="send_unsupported_account">此账户或代币无法使用此钱包发送。</string>
+    <string name="send_solana_token2022_unsupported">暂不支持发送使用此 Token-2022 扩展的代币，仍可接收。</string>
     <string name="send_storage_unavailable">无法验证已保留的付款。为防止重复付款，发送已被阻止。请保留此应用的数据并重试。</string>
-    <string name="send_bitcoin_address_help">Bitcoin 发送仅支持原生 SegWit 地址：Bitcoin 使用 bc1q，Bitcoin Testnet 使用 tb1q。其他类型的地址无法接收此笔转账。</string>
+    <string name="send_bitcoin_address_help">请使用此网络的比特币地址。支持传统地址、P2SH、原生隔离见证和 Taproot。</string>
     <string name="send_insufficient_spendable">可用余额不足以支付此金额及网络费用。待处理的 Bitcoin 资金必须先获得确认。</string>
     <string name="send_bitcoin_dust">此 Bitcoin 金额低于最小输出金额。请增加金额。</string>
     <string name="send_solana_rent">请保留足够的 SOL，以满足账户最低余额、网络费用及代币账户创建费用。请减少金额或添加 SOL。</string>
@@ -1783,7 +1791,7 @@
   <string name="iroha_connect_permissions">请求的权限</string>
   <string name="iroha_connect_resources">资源</string>
   <string name="iroha_connect_choose_account">选择要连接的账户</string>
-  <string name="iroha_connect_no_accounts">您的钱包中没有 Taira 账户。</string>
+  <string name="iroha_connect_no_accounts">您的钱包在此网络上没有账户。</string>
   <string name="iroha_connect_connected_account">已连接账户</string>
   <string name="iroha_connect_waiting_requests">已连接。来自 dApp 的请求将显示在这里。</string>
   <string name="iroha_connect_review_transfer">转账请求</string>
@@ -1806,7 +1814,7 @@
   <string name="iroha_connect_error_invalid_link">此 IrohaConnect 链接无效。</string>
   <string name="iroha_connect_error_retired_link">此 dApp 使用已停用的 IrohaConnect 版本，请让其更新。</string>
   <string name="iroha_connect_error_unknown_network">此链接所属的网络 Fearless 不支持。</string>
-  <string name="iroha_connect_error_network_unavailable">SORA Nexus 暂不支持 IrohaConnect。</string>
+  <string name="iroha_connect_error_network_unavailable">SORA Minamoto 暂不支持 IrohaConnect。</string>
   <string name="iroha_connect_error_wrong_node">此链接指定的中继不是该网络自身的节点。</string>
   <string name="iroha_connect_error_connection_lost">与 dApp 的连接已断开。</string>
   <string name="iroha_connect_error_open_timeout">dApp 未能及时打开会话。</string>

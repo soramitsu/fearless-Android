@@ -1,5 +1,7 @@
 package jp.co.soramitsu.runtime.ext
 
+import jp.co.soramitsu.common.data.network.solana.SolanaPublicKeyCodec
+import jp.co.soramitsu.common.utils.IrohaAddressCodec
 import jp.co.soramitsu.common.utils.accountIdFromMapKey
 import jp.co.soramitsu.common.utils.ethereumAddressFromMapKey
 import jp.co.soramitsu.common.utils.ethereumAddressToHex
@@ -13,6 +15,11 @@ import jp.co.soramitsu.fearless_utils.ss58.SS58Encoder.toAccountId
 import jp.co.soramitsu.fearless_utils.ss58.SS58Encoder.toAddress
 
 fun Chain.addressOf(accountId: ByteArray): String {
+    // Native chain accounts store their public key. Never render it as an SS58 pending-operation sender.
+    if (isUniversalWalletBitcoin()) return requireNotNull(bitcoinAddressFromPublicKey(accountId))
+    if (isUniversalWalletSolana()) return requireNotNull(solanaAddressFromPublicKey(accountId))
+    if (isUniversalWalletIroha()) return requireNotNull(irohaAddressFromPublicKey(accountId))
+
     return when (ecosystem) {
         Ecosystem.Substrate -> accountId.toAddress(addressPrefix.toShort())
         Ecosystem.EthereumBased,
@@ -22,6 +29,13 @@ fun Chain.addressOf(accountId: ByteArray): String {
 }
 
 fun Chain.accountIdOf(address: String): ByteArray {
+    check(!isUniversalWalletBitcoin()) { "A Bitcoin payment address does not identify the public key" }
+    if (isUniversalWalletSolana()) return SolanaPublicKeyCodec.decode(address)
+    if (isUniversalWalletIroha()) {
+        val network = requireNotNull(universalWalletIrohaNetwork())
+        return IrohaAddressCodec.parse(address, network.chainDiscriminant).publicKeyHex.fromHex()
+    }
+
     return when (ecosystem) {
         Ecosystem.Substrate -> address.toAccountId()
         Ecosystem.EthereumBased,

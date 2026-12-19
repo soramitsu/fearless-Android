@@ -14,7 +14,8 @@ data class NativeSendBinding(
     val requestedRawAmount: String,
     val sendMax: Boolean,
     val selectionEpoch: Long = jp.co.soramitsu.common.data.storage.WalletSelectionEpoch.snapshot(),
-    val solanaNetwork: jp.co.soramitsu.common.data.network.send.SolanaSendNetworkIdentity? = null
+    val solanaNetwork: jp.co.soramitsu.common.data.network.send.SolanaSendNetworkIdentity? = null,
+    val bitcoinDiscoveryRevision: String? = null
 ) {
     /** Provider changes do not create another payment slot for the same wallet and chain. */
     val scope: String get() = "$metaId:${chainId.length}:$chainId"
@@ -22,5 +23,6 @@ data class NativeSendBinding(
     /** Length-prefixed fields avoid ambiguous string joins and omit untrusted ticker text. */
     val fingerprint: String get() = WalletSendJournal.scopeHash((listOf(metaId.toString(), chainId, assetId, currencyId.orEmpty(),
         precision.toString(), sender, recipient, if (sendMax) "MAX" else requestedRawAmount) +
-        (solanaNetwork?.let { listOf(it.registryGenesisHash, it.executionGenesisHash) } ?: emptyList())).joinToString("") { "${it.length}:$it" })
+        (solanaNetwork?.let { listOf(it.registryGenesisHash, it.executionGenesisHash) } ?: emptyList()) +
+        listOfNotNull(bitcoinDiscoveryRevision)).joinToString("") { "${it.length}:$it" })
 }

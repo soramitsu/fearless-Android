@@ -67,7 +67,7 @@ class UniversalWalletPasswordNoticeService(
         return legacySlots(wallet, root).map { legacy ->
             val slot = legacy.slot
             val protectedKey = slot.publicKey(root.mnemonic, root.passphrase)
-            val outcome = when (probe(slot, root.mnemonic, "", legacy.legacyKey).funds) {
+            val outcome = when (probe(metaId, legacy.chainId, slot, root.mnemonic, "", legacy.legacyKey).funds) {
                 UniversalWalletFundsProbe.Funds.FUNDED -> Outcome.STILL_FUNDED
                 UniversalWalletFundsProbe.Funds.UNKNOWN -> Outcome.UNKNOWN
                 UniversalWalletFundsProbe.Funds.EMPTY -> move(metaId, slot, legacy.chainId, legacy.legacyKey, protectedKey, root, root.passphrase)
@@ -95,13 +95,15 @@ class UniversalWalletPasswordNoticeService(
             val usesOld = inSlot.contentEquals(entry.oldKey)
             if (!usesOld && !inSlot.contentEquals(entry.newKey)) continue
             val (offKey, offPassphrase) = if (usesOld) entry.newKey to root.passphrase else entry.oldKey to ""
-            val off = probe(entry.slot, root.mnemonic, offPassphrase, offKey)
+            val off = probe(metaId, entry.chainId, entry.slot, root.mnemonic, offPassphrase, offKey)
             val arrival = when (off.funds) {
                 // Funds that left the other address need no row; the move back keeps its reason.
                 UniversalWalletFundsProbe.Funds.EMPTY -> entry.arrival?.takeIf { it.kind == Arrival.Kind.OLD_ADDRESS_USED_AGAIN }
                 UniversalWalletFundsProbe.Funds.UNKNOWN -> entry.arrival
                 UniversalWalletFundsProbe.Funds.FUNDED -> {
-                    val inSlotFunds = probe(entry.slot, root.mnemonic, if (usesOld) "" else root.passphrase, inSlot).funds
+                    val inSlotFunds = probe(
+                        metaId, entry.chainId, entry.slot, root.mnemonic, if (usesOld) "" else root.passphrase, inSlot
+                    ).funds
                     val moved = inSlotFunds == UniversalWalletFundsProbe.Funds.EMPTY &&
                         move(metaId, entry.slot, entry.chainId, inSlot, offKey, root, offPassphrase) == Outcome.SWITCHED
                     when {
@@ -160,12 +162,14 @@ class UniversalWalletPasswordNoticeService(
         }
 
     private suspend fun probe(
+        metaId: Long,
+        chainId: String?,
         slot: UniversalWalletSlot,
         mnemonic: String,
         passphrase: String,
         publicKey: ByteArray
     ): UniversalWalletFundsProbe.Reading = try {
-        fundsProbe.read(slot, mnemonic, passphrase, publicKey)
+        fundsProbe.readScoped(metaId, chainId, slot, mnemonic, passphrase, publicKey)
     } catch (failure: CancellationException) {
         throw failure
     } catch (_: Exception) {

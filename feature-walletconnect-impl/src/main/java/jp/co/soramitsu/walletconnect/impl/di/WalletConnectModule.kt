@@ -24,6 +24,7 @@ import jp.co.soramitsu.walletconnect.impl.data.LegacyWalletConnectSdkCleanup
 import jp.co.soramitsu.walletconnect.impl.data.OkHttpVerifyKeySource
 import jp.co.soramitsu.walletconnect.impl.presentation.ClientSessionClient
 import jp.co.soramitsu.walletconnect.impl.presentation.PoolEvmTransactionSender
+import jp.co.soramitsu.walletconnect.impl.presentation.WalletConnectBroadcastJournal
 import jp.co.soramitsu.walletconnect.impl.presentation.WalletConnectInteractorImpl
 import jp.co.soramitsu.walletconnect.impl.presentation.WalletConnectMethod
 import jp.co.soramitsu.walletconnect.impl.presentation.chainRegistryRuntimeSource
@@ -87,6 +88,7 @@ class WalletConnectModule {
         keypairProvider: KeypairProvider,
         chainRegistry: ChainRegistry,
         ethereumConnectionPool: EthereumConnectionPool,
+        broadcastJournal: WalletConnectBroadcastJournal,
         featureToggles: ProductFeatureToggleStore,
         walletConnectClient: WalletConnectClient,
         signingRuntimeSource: SigningRuntimeSource
@@ -98,6 +100,7 @@ class WalletConnectModule {
         runtimeSource = chainRegistryRuntimeSource(chainRegistry),
         signingRuntimeOf = { chain, version -> signingRuntimeSource.signingRuntime(chain, version) },
         transactionSender = PoolEvmTransactionSender(ethereumConnectionPool),
+        broadcastJournal = broadcastJournal,
         featureToggles = featureToggles,
         sessionClient = ClientSessionClient(walletConnectClient, sessionScope)
     )

@@ -10,9 +10,14 @@ import jp.co.soramitsu.common.model.UniversalWalletRegistry
 import java.lang.Math.multiplyExact
 import java.math.BigInteger
 
-class SolanaTransactionHistorySync(
-    private val client: SolanaIndexerClient
+/** Production reads finalized cluster RPC. Explicit indexer consumers retain their original contract. */
+class SolanaTransactionHistorySync private constructor(
+    private val indexer: SolanaIndexerClient?,
+    private val rpc: RetrofitSolanaRpcClient?
 ) {
+    constructor(client: SolanaIndexerClient) : this(client, null)
+    constructor(client: RetrofitSolanaRpcClient) : this(null, client)
+
     suspend fun history(
         wallet: String,
         assetId: String = UniversalWalletRegistry.solanaMainnet.nativeAsset.id,
@@ -20,8 +25,15 @@ class SolanaTransactionHistorySync(
         network: UniversalWalletRegistry.SolanaNetwork = UniversalWalletRegistry.solanaMainnet,
         baseUrl: String? = null,
         before: String? = null,
-        limit: Int = SolanaIndexerRoutes.DEFAULT_LIMIT
+        limit: Int = SolanaIndexerRoutes.DEFAULT_LIMIT,
+        decimals: Int = network.nativeAsset.decimals,
+        rpcEndpoints: () -> List<String> = { listOf(network.rpcUrl) }
     ): SolanaTransactionHistoryPage {
+        if (rpc != null) {
+            val scoped = rpc.withGenesisHash(network.genesisHash).withEndpoints(rpcEndpoints())
+            return SolanaRpcHistory(scoped, network, wallet, assetId, isNative, decimals).page(before, limit)
+        }
+        val client = requireNotNull(indexer)
         val resolvedBaseUrl = try {
             SolanaIndexerRoutes.normalizeBaseUrl(baseUrl ?: network.indexerBaseUrl)
         } catch (_: SolanaIndexerRoutes.SolanaIndexerRouteException) {
@@ -178,6 +190,9 @@ class SolanaTransactionHistorySync(
     }
 
     companion object {
+        /** RPC pages are bounded by scanned signatures and should only advance on a user request. */
+        fun isRpcCursor(cursor: String?): Boolean = cursor?.startsWith(SolanaRpcHistory.CURSOR_PREFIX) == true
+
         private val SIGNED_INTEGER = Regex("^-?(0|[1-9][0-9]*)$")
         private val UNSIGNED_INTEGER = Regex("^(0|[1-9][0-9]*)$")
         private val BASE58_SIGNATURE = Regex("^[1-9A-HJ-NP-Za-km-z]{64,128}$")

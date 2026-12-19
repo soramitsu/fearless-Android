@@ -1,9 +1,73 @@
 package jp.co.soramitsu.walletconnect.impl.presentation
 
+import co.jp.soramitsu.walletconnect.domain.WalletConnectEvmReview
+import co.jp.soramitsu.walletconnect.model.WalletConnectRequest
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.web3j.crypto.RawTransaction
+import org.web3j.crypto.transaction.type.Transaction1559
 import org.web3j.utils.Numeric
 import java.math.BigInteger
+import kotlin.time.TimeSource
+
+/** A review is tied to the original request, including topic, id, network, sender, method and calldata. */
+internal class PreparedEvmTransaction(
+    val request: WalletConnectRequest,
+    val raw: RawTransaction,
+    estimated: Boolean,
+    clock: TimeSource = TimeSource.Monotonic,
+    val recovery: WalletConnectBroadcastJournal.Recovery? = null
+) : WalletConnectEvmReview {
+    private val preparedAt = if (estimated) clock.markNow() else null
+
+    @Volatile
+    internal var signed: SignedRequest? = null
+
+    @Volatile
+    internal var submission: WalletConnectBroadcastJournal.Entry? = null
+
+    val replyHash: String?
+        get() = if (request.request.method == WalletConnectMethod.EthereumSendTransaction.method) {
+            (signed as? SignedRequest.Response)?.result ?: recovery?.takeIf { it.canReply }?.hash
+        } else null
+
+    override val remainingFeeMillis: Long?
+        get() = if (signed != null) null else preparedAt?.let {
+            (FEE_ESTIMATE_LIFETIME_MS - it.elapsedNow().inWholeMilliseconds).coerceAtLeast(0L)
+        }
+
+    override val needsTransactionLookup: Boolean
+        get() = replyHash == null && (recovery != null || (signed as? SignedRequest.Transaction)?.needsLookup == true)
+
+    fun checkFee() {
+        if (remainingFeeMillis == 0L) throw EvmFeeExpired()
+    }
+
+    private val dynamic = raw.transaction as? Transaction1559
+    override val gasLimit: BigInteger? = raw.gasLimit
+    override val gasPrice: BigInteger? = if (dynamic == null) raw.gasPrice else null
+    override val maxFeePerGas: BigInteger? = dynamic?.maxFeePerGas
+    override val maxPriorityFeePerGas: BigInteger? = dynamic?.maxPriorityFeePerGas
+
+    init {
+        if (recovery == null) {
+            require((raw.nonce == null || raw.nonce.signum() >= 0) && requireNotNull(gasLimit).signum() > 0)
+            require((gasPrice ?: requireNotNull(maxFeePerGas)).signum() >= 0)
+            if (dynamic != null) {
+                val tip = requireNotNull(maxPriorityFeePerGas)
+                require(tip.signum() >= 0 && tip <= requireNotNull(maxFeePerGas))
+            }
+        }
+    }
+}
+
+private const val FEE_ESTIMATE_LIFETIME_MS = 60_000L
+
+internal class EvmFeeExpired : IllegalStateException()
+
+internal class UnsupportedEvmFormatException(reason: String) : WalletConnectRequestRejectedException(reason)
 
 /**
  * An `eth_sendTransaction` or `eth_signTransaction` transaction, read once for both the preview and
@@ -15,22 +79,32 @@ internal class WalletConnectEvmTransaction private constructor(
     val from: String?,
     /** The `0x` hex recipient address: a contract for any call with data. */
     val to: String,
-    private val value: BigInteger?,
+    val signedValue: BigInteger,
     private val dataHex: String,
     private val nonce: BigInteger?,
     val gasPrice: BigInteger?,
-    val gasLimit: BigInteger?
+    val gasLimit: BigInteger?,
+    val maxFeePerGas: BigInteger?,
+    val maxPriorityFeePerGas: BigInteger?,
+    private val dynamicFees: Boolean
 ) {
-    /** The value as signed: RLP encodes an absent value as zero. */
-    val signedValue: BigInteger
-        get() = value?.takeIf { it.signum() > 0 } ?: BigInteger.ZERO
+    val needsFeeEstimate: Boolean
+        get() = gasLimit == null || if (dynamicFees) maxFeePerGas == null || maxPriorityFeePerGas == null else gasPrice == null
 
     /** The calldata bytes as signed. */
     val data: ByteArray
         get() = Numeric.hexStringToByteArray(dataHex)
 
-    fun rawTransaction(): RawTransaction =
-        RawTransaction.createTransaction(nonce, gasPrice, gasLimit, to, value, dataHex)
+    fun rawTransaction(sessionChainId: BigInteger? = chainId): RawTransaction {
+        if (!dynamicFees) return RawTransaction.createTransaction(nonce, gasPrice, gasLimit, to, signedValue, dataHex)
+
+        // Typed transactions include their chain id. A dApp may name the network only through its session.
+        val network = sessionChainId?.toString()?.toLongOrNull() ?: rejectRequest("The transaction has no supported chain")
+        requireRequest(network > 0 && (chainId == null || chainId == sessionChainId)) { "The transaction is for another chain" }
+        return RawTransaction.createTransaction(
+            network, nonce, gasLimit, to, signedValue, dataHex, maxPriorityFeePerGas, maxFeePerGas
+        )
+    }
 
     companion object {
         private val ADDRESS = Regex("(0x)?[0-9a-fA-F]{40}")
@@ -42,23 +116,58 @@ internal class WalletConnectEvmTransaction private constructor(
                 ?: rejectRequest("The transaction is malformed")
             val to = transaction["to"].stringValue() ?: rejectRequest("The transaction has no recipient")
             requireRequest(ADDRESS.matches(to)) { "The transaction recipient is malformed" }
-            val data = if ("data" in transaction) {
-                transaction["data"].stringValue() ?: rejectRequest("The transaction data is malformed")
-            } else {
-                ""
+            val data = transaction.aliased("data", "input") { calldata(it) }
+            val gasLimit = transaction.aliased("gas", "gasLimit") { quantity(it) }
+
+            val price = transaction.quantity("gasPrice")
+            val cap = transaction.quantity("maxFeePerGas")
+            val tip = transaction.quantity("maxPriorityFeePerGas")
+            val dynamicFees = when (val type = transaction["type"]) {
+                null -> cap != null || tip != null
+                else -> when ((type as? JsonPrimitive)?.content) {
+                    "0", "0x0" -> false
+                    "2", "0x2" -> true
+                    else -> throw UnsupportedEvmFormatException("The transaction type is unsupported")
+                }
             }
-            requireRequest(HEX_DATA.matches(data)) { "The transaction data is malformed" }
+            requireRequest(if (dynamicFees) price == null else cap == null && tip == null) {
+                "The transaction has conflicting gas fee fields"
+            }
+            requireRequest(cap == null || tip == null || tip <= cap) { "The priority fee exceeds the maximum fee" }
+            // web3j encodes an empty access list for type 2. Never discard caller-supplied entries.
+            if ("accessList" in transaction && (transaction["accessList"] as? JsonArray)?.isEmpty() != true) {
+                throw UnsupportedEvmFormatException("The transaction access list is unsupported")
+            }
 
             return WalletConnectEvmTransaction(
                 chainId = evmChainIdOf(transaction["chainId"]),
                 from = transaction["from"].stringValue(),
                 to = to,
-                value = transaction.quantity("value"),
-                dataHex = data,
+                signedValue = transaction.quantity("value") ?: BigInteger.ZERO,
+                dataHex = data ?: "",
                 nonce = transaction.quantity("nonce"),
-                gasPrice = transaction.quantity("gasPrice"),
-                gasLimit = transaction.quantity("gasLimit")
+                gasPrice = price,
+                gasLimit = gasLimit,
+                maxFeePerGas = cap,
+                maxPriorityFeePerGas = tip,
+                dynamicFees = dynamicFees
             )
+        }
+
+        // Some dApps serialize the unused spelling as JSON null. An explicit pair still needs a valid value.
+        private fun <T : Any> JsonObject.aliased(first: String, second: String, read: JsonObject.(String) -> T?): T? {
+            if (first !in this && second !in this) return null
+            val left = if (this[first] is JsonNull) null else read(first)
+            val right = if (this[second] is JsonNull) null else read(second)
+            requireRequest(left == null || right == null || left == right) { "The transaction has conflicting $first and $second" }
+            return left ?: right ?: rejectRequest("The transaction $first is malformed")
+        }
+
+        private fun JsonObject.calldata(key: String): String? {
+            if (key !in this) return null
+            val data = this[key].stringValue()?.takeIf(HEX_DATA::matches)
+                ?: rejectRequest("The transaction $key is malformed")
+            return data.removePrefix("0x").lowercase()
         }
 
         private fun JsonObject.quantity(key: String): BigInteger? {

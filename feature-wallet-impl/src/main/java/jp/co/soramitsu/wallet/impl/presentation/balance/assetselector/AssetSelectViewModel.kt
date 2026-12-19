@@ -108,7 +108,7 @@ class AssetSelectViewModel @Inject constructor(
             val isPickerNetwork = configuration.chainId == filterChainId
 
             val isPickable = if (purpose.isSpending) {
-                portfolioVisibility.isPickableToSpend(asset.sendAvailable, chain, isPickerNetwork, showTestnets)
+                !sendPausePolicy.isPaused(chain) && portfolioVisibility.isPickableToSpend(asset.sendAvailable, chain, isPickerNetwork, showTestnets)
             } else {
                 portfolioVisibility.isPickableToReceive(chain, configuration, isPickerNetwork, showTestnets)
             }

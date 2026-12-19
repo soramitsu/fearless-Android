@@ -1,6 +1,7 @@
 package jp.co.soramitsu.wallet.impl.data.network.blockchain.balance
 
 import io.mockk.coEvery
+import io.mockk.every
 import io.mockk.mockk
 import jp.co.soramitsu.account.api.domain.UniversalWalletFundsProbe.Funds
 import jp.co.soramitsu.account.api.domain.UniversalWalletSlot
@@ -15,11 +16,14 @@ import jp.co.soramitsu.common.data.network.solana.SolanaBalanceSyncResult
 import jp.co.soramitsu.common.data.network.ton.AccountStatus
 import jp.co.soramitsu.common.data.network.ton.JettonsBalances
 import jp.co.soramitsu.common.data.network.ton.TonAccountData
+import jp.co.soramitsu.common.data.storage.Preferences
+import jp.co.soramitsu.common.data.storage.pin.WalletSessionLock
 import jp.co.soramitsu.common.model.UniversalWalletEcosystem
 import jp.co.soramitsu.common.model.UniversalWalletIndexedAssetBalance
 import jp.co.soramitsu.common.model.UniversalWalletRegistry
 import jp.co.soramitsu.runtime.multiNetwork.chain.ChainsRepository
 import jp.co.soramitsu.runtime.multiNetwork.chain.remote.TonRemoteSource
+import jp.co.soramitsu.wallet.impl.data.BitcoinWrappedAccounts
 import jp.co.soramitsu.wallet.impl.data.repository.tranfser.BitcoinTransferServiceProviderTest
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -40,6 +44,58 @@ class NetworkUniversalWalletFundsProbeTest {
     private val ton = mockk<TonRemoteSource>()
     private val iroha = mockk<IrohaToriiClient>()
     private val probe = NetworkUniversalWalletFundsProbe(chains, bitcoin, solana, ton, iroha, timeoutMillis = 20_000, bitcoinTimeoutMillis = 20_000)
+
+    @Test
+    fun `a password switch checks wrapped funds only with consent for the exact primary wallet and chain`() = runBlocking {
+        val values = mutableMapOf<String, String>()
+        val preferences = mockk<Preferences>()
+        every { preferences.getString(any()) } answers { values[firstArg<String>()] }
+        every { preferences.replaceStringsDurably(any(), any()) } answers {
+            values.putAll(firstArg<Map<String, String>>())
+            true
+        }
+        val settings = BitcoinWrappedAccounts(preferences)
+        val scoped = NetworkUniversalWalletFundsProbe(chains, bitcoin, solana, ton, iroha, wrappedAccounts = settings)
+        val slot = UniversalWalletSlot.BITCOIN_MAINNET
+        val chainId = UniversalWalletRegistry.bitcoinMainnet.id
+        val key = slot.publicKey(MNEMONIC, "")
+        val primary = slot.address(key)
+        val wrapped = "37VucYSaXLCAsxYyAPfbSi9eh4iEcbShgf"
+        val seen = mutableListOf<String>()
+        var revoke = false
+        coEvery { bitcoin.address(any(), any(), any()) } answers {
+            val address = firstArg<String>()
+            seen += address
+            if (revoke && address == wrapped) settings.toggle(settings.read(1L, chainId, primary))
+            stats(address, if (address == wrapped) 125_000 else 0)
+        }
+        val wasLocked = WalletSessionLock.isLocked()
+        try {
+            WalletSessionLock.unlock()
+            settings.toggle(settings.read(1L, chainId, primary))
+            assertEquals(Funds.UNKNOWN, scoped.probe(slot, MNEMONIC, "", key))
+            assertEquals(Funds.UNKNOWN, scoped.readScoped(1L, "bitcoin-testnet", slot, MNEMONIC, "", key).funds)
+            assertEquals(Funds.UNKNOWN, scoped.readScoped(1L, chainId, slot, MNEMONIC, PASSWORD, key).funds)
+            assertEquals(emptyList<String>(), seen)
+            assertEquals(Funds.EMPTY, scoped.readScoped(2L, chainId, slot, MNEMONIC, "", key).funds)
+            val protectedKey = slot.publicKey(MNEMONIC, PASSWORD)
+            assertEquals(Funds.EMPTY, scoped.readScoped(1L, chainId, slot, MNEMONIC, PASSWORD, protectedKey).funds)
+            assertEquals(0, seen.count { it.startsWith("3") })
+            val funded = scoped.readScoped(1L, chainId, slot, MNEMONIC, "", key)
+            assertEquals(Funds.FUNDED, funded.funds)
+            assertEquals("0.00125 BTC", funded.balance)
+            seen.clear()
+            revoke = true
+            assertEquals(Funds.UNKNOWN, scoped.readScoped(1L, chainId, slot, MNEMONIC, "", key).funds)
+            assertEquals(listOf(wrapped), seen.filter { it.startsWith("3") })
+            seen.clear()
+            WalletSessionLock.lock()
+            assertEquals(Funds.UNKNOWN, scoped.readScoped(1L, chainId, slot, MNEMONIC, "", key).funds)
+            assertEquals(emptyList<String>(), seen)
+        } finally {
+            if (wasLocked) WalletSessionLock.lock() else WalletSessionLock.unlock()
+        }
+    }
 
     @Test
     fun `bitcoin is empty only when every discovered address holds nothing`() = runBlocking {
@@ -93,6 +149,19 @@ class NetworkUniversalWalletFundsProbeTest {
 
         coEvery { ton.loadAccountData(any(), any()) } returns tonAccount(7)
         assertEquals(Funds.FUNDED, probe.probe(UniversalWalletSlot.TON, MNEMONIC, "", key))
+    }
+
+    @Test
+    fun `Minamoto checks the production address on its own ledger and refuses mismatched account replies`() = runBlocking {
+        val network = UniversalWalletRegistry.nexus
+        val slot = UniversalWalletSlot.MINAMOTO
+        val key = slot.publicKey(MNEMONIC, "")
+        val address = slot.address(key)
+        coEvery { iroha.accountAssets(address, network.toriiBaseUrl, any(), null, network) } returns
+            IrohaAccountAssetListResponse(listOf(asset("1").copy(accountId = address))) andThen
+            IrohaAccountAssetListResponse(listOf(asset("0").copy(accountId = UniversalWalletSlot.TAIRA.address(key))))
+        assertEquals(Funds.FUNDED, probe.probe(slot, MNEMONIC, "", key))
+        assertEquals(Funds.UNKNOWN, probe.probe(slot, MNEMONIC, "", key))
     }
 
     @Test

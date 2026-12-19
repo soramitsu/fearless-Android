@@ -174,14 +174,25 @@ Tests: `ProductFeatureToggleStoreTest`, `FeatureContinuityTest`, `SendPauseTrans
 
 ## History
 
-The Solana history service is optional. When it answers 404, serves another cluster, is down
-or returns an unreadable page, the list keeps cached operations and says "Transaction history
-for this network is not supported yet" under the "View history in explorer" link, which opens
-`https://solscan.io/account/<address>` (as the browser extension does). Transaction links open
-`https://solscan.io/tx/<signature>`.
+The app requests finalized signatures and parsed transactions from the same cluster-checked
+RPC endpoints as balances. A SOL transfer displays the instruction amount with the fee listed
+separately for the payer. Legacy and checked token transfers must match the exact mint, program,
+precision and owners in the balance snapshots. A successful transfer also has to match the source
+debit and destination credit. For Token-2022 the recipient sees the amount after withholding.
+Historical inspection does not change which extensions can be used to send.
 
-Tests: `SolanaHistorySourceTest`, `TransactionHistoryProviderExplorerTest`,
-`NativeSendRoutingTest`.
+A token history page merges the wallet, the program-specific associated account and up to three
+other current token accounts belonging to that wallet and mint. If the owner query is unavailable,
+the associated account still works. The page scans up to eight signatures and displays up to four
+verified transfers. More advances each account independently. The cursor is bound to the network,
+wallet, mint and ordered set of accounts. A change in account inventory requires a refresh.
+
+The app can skip a pruned body without discarding other rows. It keeps cached history and the
+Solscan link when a provider cannot supply a valid page. Complex program activity, additional
+accounts and closed non-associated accounts may only be visible in the explorer.
+
+Tests include `SolanaRpcHistoryTest`, `SolanaHistorySourceTest`, `HistoryRepositoryTest` and
+`TransactionHistoryProviderExplorerTest`.
 
 ## Private-chain test
 

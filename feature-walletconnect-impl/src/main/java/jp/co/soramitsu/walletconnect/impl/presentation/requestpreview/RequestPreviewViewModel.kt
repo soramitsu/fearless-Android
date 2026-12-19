@@ -12,7 +12,6 @@ import jp.co.soramitsu.account.api.domain.interfaces.AccountRepository
 import jp.co.soramitsu.common.address.AddressIconGenerator
 import jp.co.soramitsu.common.base.BaseViewModel
 import jp.co.soramitsu.common.compose.component.GradientIconState
-import jp.co.soramitsu.common.compose.component.SigningSummaryViewState
 import jp.co.soramitsu.common.compose.component.TitleValueViewState
 import jp.co.soramitsu.common.compose.component.WalletNameItemViewState
 import jp.co.soramitsu.common.data.storage.pin.WalletSessionLock
@@ -21,6 +20,12 @@ import jp.co.soramitsu.common.utils.inBackground
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.ChainId
 import jp.co.soramitsu.walletconnect.impl.presentation.DappSigningPausedException
+import jp.co.soramitsu.walletconnect.impl.presentation.EvmBroadcastUnknown
+import jp.co.soramitsu.walletconnect.impl.presentation.EvmFeeExpired
+import jp.co.soramitsu.walletconnect.impl.presentation.PreparedEvmTransaction
+import jp.co.soramitsu.walletconnect.impl.presentation.PreviousEvmSubmission
+import jp.co.soramitsu.walletconnect.impl.presentation.ReplacedEvmSubmission
+import jp.co.soramitsu.walletconnect.impl.presentation.WalletConnectMethod
 import jp.co.soramitsu.walletconnect.impl.presentation.WalletConnectRequestRejectedException
 import jp.co.soramitsu.walletconnect.impl.presentation.address
 import jp.co.soramitsu.walletconnect.impl.presentation.caip2id
@@ -32,21 +37,24 @@ import jp.co.soramitsu.walletconnect.impl.presentation.originWarning
 import jp.co.soramitsu.walletconnect.impl.presentation.pendingRequest
 import jp.co.soramitsu.walletconnect.impl.presentation.scamNotice
 import jp.co.soramitsu.walletconnect.impl.presentation.signedRequestSuccessText
+import jp.co.soramitsu.walletconnect.impl.presentation.summary.WalletConnectApproval
 import jp.co.soramitsu.walletconnect.impl.presentation.summary.WalletConnectRequestSummaries
 import jp.co.soramitsu.walletconnect.impl.presentation.walletConnectValueOrBack
 import jp.co.soramitsu.walletconnect.impl.presentation.walletFor
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 @HiltViewModel
@@ -124,18 +132,41 @@ class RequestPreviewViewModel @Inject constructor(
         .share()
 
     // What the user signs, decoded from the request shown. Null while it is decoded: nothing can be signed yet.
-    private val summaryFlow: StateFlow<SigningSummaryViewState?> = requestChainFlow.filterNotNull().map { requestChain ->
-        recentSession?.let { requestSummaries.summary(requestChain, it) }
+    private val approvalFlow = MutableStateFlow<WalletConnectApproval?>(null)
+
+    init {
+        recentSession?.let { request ->
+            viewModelScope.launch { loadApproval(requestChainFlow.filterNotNull().first(), request) }
+        }
     }
-        .inBackground()
-        .stateIn(this, SharingStarted.Eagerly, null)
+
+    private suspend fun loadApproval(chain: Chain, request: WalletConnectRequest) {
+        val method = request.request.method
+        val transaction = method == WalletConnectMethod.EthereumSendTransaction.method ||
+            method == WalletConnectMethod.EthereumSignTransaction.method
+        val approval = withContext(Dispatchers.Default) {
+            if (transaction && !verifyContext.isFlaggedAsScam) {
+                requestSummaries.evmApproval(chain, request, walletConnectInteractor, resourceManager)
+            } else {
+                WalletConnectApproval(requestSummaries.summary(chain, request))
+            }
+        }
+        approvalFlow.value = approval
+        val review = approval.evmReview ?: return
+        val remaining = review.remainingFeeMillis ?: return
+        delay(remaining)
+        if (review.remainingFeeMillis == 0L && !isLoading.value) {
+            approvalFlow.compareAndSet(approval, requestSummaries.expiredFee(resourceManager))
+        }
+    }
 
     val state = combine(
         requestWalletItemFlow,
         requestChainFlow.filterNotNull(),
         isLoading,
-        summaryFlow
-    ) { requestWallet, requestChain, isLoading, summary ->
+        approvalFlow
+    ) { requestWallet, requestChain, isLoading, approval ->
+        val summary = approval?.summary
         val currentSession = recentSession ?: return@combine RequestPreviewViewState.default
         val icon = GradientIconState.Remote(requestChain.icon, "E6006F")
 
@@ -169,7 +200,10 @@ class RequestPreviewViewModel @Inject constructor(
                 loading = isLoading,
                 summary = summary,
                 originWarning = verifyContext.originWarning(resourceManager),
-                isBlocked = verifyContext.isFlaggedAsScam
+                isBlocked = verifyContext.isFlaggedAsScam,
+                canRefreshFee = approval?.canRefreshFee == true,
+                needsTransactionLookup = approval?.evmReview?.needsTransactionLookup == true,
+                retryResponse = (approval?.evmReview as? PreparedEvmTransaction)?.replyHash != null
             )
         } ?: RequestPreviewViewState.default
     }
@@ -184,16 +218,34 @@ class RequestPreviewViewModel @Inject constructor(
     // Nothing is signed while the wallet is locked (the request waits for the PIN), before the
     // request is decoded, nor when the wallet or Verify refuses it.
     private fun signingBlocked(): Boolean =
-        WalletSessionLock.isLocked() || isLoading.value || summaryFlow.value?.blocksSigning != false || refusesScam()
+        WalletSessionLock.isLocked() || isLoading.value || approvalFlow.value?.summary?.blocksSigning != false || refusesScam()
+
+    private fun isStillPending(displayed: WalletConnectRequest): Boolean {
+        val current = walletConnectInteractor.getPendingListOfSessionRequests(topic).pendingRequest(displayed.request.id)
+        if (current?.isSameRequestAs(displayed) == true) return true
+        showRequestClosedError()
+        return false
+    }
+
+    override fun onRefreshFeeClick() {
+        if (WalletSessionLock.isLocked() || isLoading.value || refusesScam()) return
+        val chain = requestChainFlow.value ?: return
+        val request = recentSession ?: return
+        val approval = approvalFlow.value ?: return
+        if (!approval.canRefreshFee || !isStillPending(request)) return
+        if (!approvalFlow.compareAndSet(approval, null)) return
+        // Refresh only prepares a new preview. The user must review it and tap Sign separately.
+        viewModelScope.launch { loadApproval(chain, request) }
+    }
 
     override fun onSignClick() {
         if (signingBlocked()) return
         val chain = requestChainFlow.value ?: return
         val displayedRequest = recentSession ?: return
-        val currentRequest = walletConnectInteractor.getPendingListOfSessionRequests(topic).pendingRequest(displayedRequest.request.id)
-        if (currentRequest?.isSameRequestAs(displayedRequest) != true) {
-            // Answered, expired or changed since it was shown: only what the user saw may be signed.
-            showRequestClosedError()
+        val approval = approvalFlow.value ?: return
+        if (state.value.summary !== approval.summary || !isStillPending(displayedRequest)) return
+        if (approval.evmReview?.remainingFeeMillis == 0L) {
+            approvalFlow.value = requestSummaries.expiredFee(resourceManager)
             return
         }
 
@@ -205,7 +257,8 @@ class RequestPreviewViewModel @Inject constructor(
                 recentSession = displayedRequest,
                 onSignError = ::onSignError,
                 onRequestSuccess = ::onRespondSessionRequestSuccess,
-                onRequestError = ::onRespondRequestSessionError
+                onRequestError = ::onRespondRequestSessionError,
+                evmReview = approval.evmReview
             )
         }
     }
@@ -237,8 +290,20 @@ class RequestPreviewViewModel @Inject constructor(
     }
 
     private fun onRespondRequestSessionError(error: Throwable) {
-        isLoading.value = false
         viewModelScope.launch(Dispatchers.Main) {
+            val review = approvalFlow.value?.evmReview as? PreparedEvmTransaction
+            val submitted = review?.let { requestSummaries.retainedApproval(it, resourceManager) }
+            if (submitted != null) {
+                approvalFlow.value = submitted
+                isLoading.value = false
+                showError(
+                    title = submitted.summary.headline,
+                    message = submitted.summary.warnings.single(),
+                    positiveButtonText = resourceManager.getString(R.string.common_ok)
+                )
+                return@launch
+            }
+            isLoading.value = false
             showError(
                 title = resourceManager.getString(R.string.common_error_general_title),
                 message = resourceManager.getString(R.string.common_try_again) + "\n" + error.message.orEmpty(),
@@ -249,6 +314,37 @@ class RequestPreviewViewModel @Inject constructor(
 
     private fun onSignError(e: Exception) {
         isLoading.value = false
+        if (e is EvmFeeExpired) {
+            approvalFlow.value = requestSummaries.expiredFee(resourceManager)
+            return
+        }
+        if (e is PreviousEvmSubmission || e is ReplacedEvmSubmission) {
+            val text = when (e) {
+                is ReplacedEvmSubmission -> resourceManager.getString(R.string.send_evm_replaced) + "\n" + e.hash
+                is PreviousEvmSubmission -> resourceManager.getString(R.string.signing_prior_submission_found, e.hash)
+                else -> return
+            }
+            viewModelScope.launch(Dispatchers.Main) {
+                showError(
+                    title = resourceManager.getString(R.string.signing_check_transaction),
+                    message = text,
+                    positiveButtonText = resourceManager.getString(R.string.common_close),
+                    positiveClick = walletConnectRouter::back,
+                    onBackClick = walletConnectRouter::back
+                )
+            }
+            return
+        }
+        if (e is EvmBroadcastUnknown) {
+            viewModelScope.launch(Dispatchers.Main) {
+                showError(
+                    title = resourceManager.getString(R.string.signing_check_transaction),
+                    message = resourceManager.getString(R.string.signing_transaction_unconfirmed, e.transactionHash),
+                    positiveButtonText = resourceManager.getString(R.string.common_ok)
+                )
+            }
+            return
+        }
         if (e is DappSigningPausedException) {
             // Paused while the request was shown: the dApp has been answered with an error.
             viewModelScope.launch(Dispatchers.Main) { showSigningPausedError() }

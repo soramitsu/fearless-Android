@@ -3,6 +3,7 @@ package jp.co.soramitsu.walletconnect.impl.presentation.requestpreview
 import androidx.arch.core.executor.testing.InstantTaskExecutorRule
 import androidx.lifecycle.SavedStateHandle
 import co.jp.soramitsu.feature_walletconnect_impl.R
+import co.jp.soramitsu.walletconnect.domain.WalletConnectEvmReview
 import co.jp.soramitsu.walletconnect.domain.WalletConnectInteractor
 import co.jp.soramitsu.walletconnect.domain.WalletConnectRouter
 import co.jp.soramitsu.walletconnect.model.WalletConnectValidation
@@ -22,6 +23,13 @@ import jp.co.soramitsu.common.data.storage.pin.WalletSessionLock
 import jp.co.soramitsu.common.resources.ResourceManager
 import jp.co.soramitsu.fearless_utils.extensions.fromHex
 import jp.co.soramitsu.walletconnect.impl.presentation.DappSigningPausedException
+import jp.co.soramitsu.walletconnect.impl.presentation.EvmBroadcastUnknown
+import jp.co.soramitsu.walletconnect.impl.presentation.EvmFeeExpired
+import jp.co.soramitsu.walletconnect.impl.presentation.PreparedEvmTransaction
+import jp.co.soramitsu.walletconnect.impl.presentation.PreviousEvmSubmission
+import jp.co.soramitsu.walletconnect.impl.presentation.ReplacedEvmSubmission
+import jp.co.soramitsu.walletconnect.impl.presentation.SignedRequest
+import jp.co.soramitsu.walletconnect.impl.presentation.WalletConnectBroadcastJournal
 import jp.co.soramitsu.walletconnect.impl.presentation.TEST_TOPIC
 import jp.co.soramitsu.walletconnect.impl.presentation.awaitErrorDialog
 import jp.co.soramitsu.walletconnect.impl.presentation.caip2id
@@ -40,6 +48,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
+import java.math.BigInteger
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -53,6 +62,7 @@ class RequestPreviewViewModelTest {
     @get:Rule
     val instantTasks = InstantTaskExecutorRule()
 
+    private val main = UnconfinedTestDispatcher()
     private val evmAddress = "0x8ba1f109551bd432803012645ac136ddd64dba72"
     private val shown = personalSign(id = 5, messageHex = "0x68656c6c6f")
     private val newer = personalSign(id = 9, messageHex = "0x6f74686572")
@@ -64,8 +74,11 @@ class RequestPreviewViewModelTest {
 
     @Before
     fun setUp() {
-        Dispatchers.setMain(UnconfinedTestDispatcher())
+        Dispatchers.setMain(main)
         every { resourceManager.getString(any()) } answers { "string:${firstArg<Int>()}" }
+        every { resourceManager.getString(any(), *anyVararg()) } answers {
+            "string:${firstArg<Int>()}:${secondArg<Array<Any>>().joinToString()}"
+        }
         every { interactor.getPendingListOfSessionRequests(TEST_TOPIC) } returns listOf(shown, newer)
         every { interactor.getVerifyContext(any(), any()) } returns null
         coEvery { interactor.getChains() } returns listOf(ethereumChain)
@@ -136,12 +149,26 @@ class RequestPreviewViewModelTest {
             chainId = ethereumChain.caip2id
         )
         every { interactor.getPendingListOfSessionRequests(TEST_TOPIC) } returns listOf(send)
-        coEvery { interactor.handleSignAction(any(), any(), any(), any(), any(), any()) } coAnswers {
+        val review = mockk<WalletConnectEvmReview> {
+            every { gasLimit } returns BigInteger.valueOf(21_000)
+            every { gasPrice } returns BigInteger.valueOf(3)
+            every { maxFeePerGas } returns null
+            every { maxPriorityFeePerGas } returns null
+            every { remainingFeeMillis } returns null
+            every { needsTransactionLookup } returns false
+        }
+        val preparation = CompletableDeferred<WalletConnectEvmReview>()
+        coEvery { interactor.prepareEvmTransaction(ethereumChain, send) } coAnswers { preparation.await() }
+        coEvery { interactor.handleSignAction(any(), any(), any(), any(), any(), any(), review) } coAnswers {
             arg<(String?, String?) -> Unit>(4).invoke("0xhash", ethereumChain.id)
         }
-        val summaries = mockk<WalletConnectRequestSummaries>()
-        coEvery { summaries.summary(any(), any()) } returns SigningSummaryViewState("send", emptyList(), emptyList(), false)
-        val viewModel = viewModel(requestId = send.request.id, summaries = summaries)
+        val viewModel = viewModel(requestId = send.request.id, awaitSummary = false)
+        viewModel.onSignClick()
+        coVerify(exactly = 0) { interactor.handleSignAction(any(), any(), any(), any(), any(), any(), any()) }
+        preparation.complete(review)
+        val summary = runBlocking { withTimeout(10_000) { viewModel.state.first { it.summary != null }.summary!! } }
+        val maximum = summary.sections.flatMap { it.rows }.single { it.title == "string:${R.string.signing_field_max_fee}" }
+        assertTrue(maximum.value.endsWith(":63000"))
 
         viewModel.onSignClick()
 
@@ -153,6 +180,228 @@ class RequestPreviewViewModelTest {
                 customTitle = null
             )
         }
+    }
+
+    @Test
+    fun `unsupported transaction type and access list are explained before approval`() {
+        for (fields in listOf(""""type":"0x1"""", """"type":"0x2","accessList":[{}]""")) {
+            val request = sessionRequest(
+                id = 17, method = "eth_sendTransaction",
+                params = """[{"from":"$evmAddress","to":"$evmAddress",$fields}]""",
+                chainId = ethereumChain.caip2id
+            )
+            every { interactor.getPendingListOfSessionRequests(TEST_TOPIC) } returns listOf(request)
+            val viewModel = viewModel(request.request.id)
+            val summary = requireNotNull(viewModel.state.value.summary)
+            assertTrue(summary.blocksSigning)
+            assertEquals("string:${R.string.signing_refused_evm_format}", summary.headline)
+            viewModel.onSignClick()
+        }
+        coVerify(exactly = 0) { interactor.prepareEvmTransaction(any(), any()) }
+        coVerify(exactly = 0) { interactor.handleSignAction(any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `failed fee preparation blocks approval with a local error before signing`() {
+        val request = sessionRequest(
+            id = 18, method = "eth_signTransaction",
+            params = """[{"from":"$evmAddress","to":"$evmAddress","data":"0xdeadbeef"}]""",
+            chainId = ethereumChain.caip2id
+        )
+        every { interactor.getPendingListOfSessionRequests(TEST_TOPIC) } returns listOf(request)
+        coEvery { interactor.prepareEvmTransaction(ethereumChain, request) } throws IllegalStateException("no node")
+        val viewModel = viewModel(request.request.id)
+        val summary = requireNotNull(viewModel.state.value.summary)
+        assertTrue(summary.blocksSigning)
+        assertEquals("string:${R.string.fee_calculation_error}", summary.headline)
+        viewModel.onSignClick()
+        coVerify(exactly = 0) { interactor.handleSignAction(any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    private fun estimate(price: Long) = mockk<WalletConnectEvmReview> {
+        every { gasLimit } returns BigInteger.valueOf(21_000)
+        every { gasPrice } returns BigInteger.valueOf(price)
+        every { maxFeePerGas } returns null
+        every { maxPriorityFeePerGas } returns null
+        every { remainingFeeMillis } returns 60_000L
+        every { needsTransactionLookup } returns false
+    }
+
+    private fun transfer() = sessionRequest(
+        id = 56, method = "eth_sendTransaction",
+        params = """[{"from":"$evmAddress","to":"$evmAddress","data":"0xdeadbeef"}]""",
+        chainId = ethereumChain.caip2id
+    ).also { request -> every { interactor.getPendingListOfSessionRequests(TEST_TOPIC) } returns listOf(request) }
+
+    @Test
+    fun `refresh after fee error waits for the new quote and a separate approval`() {
+        val request = transfer()
+        val refreshed = estimate(8)
+        val result = CompletableDeferred<WalletConnectEvmReview>()
+        coEvery { interactor.prepareEvmTransaction(ethereumChain, request) } throws IllegalStateException("no node")
+        val model = viewModel(request.request.id)
+        assertTrue(model.state.value.canRefreshFee)
+        coEvery { interactor.prepareEvmTransaction(ethereumChain, request) } coAnswers { result.await() }
+        model.onRefreshFeeClick()
+        model.onRefreshFeeClick()
+        model.onSignClick()
+        result.complete(refreshed)
+        val updated = runBlocking { withTimeout(10_000) { model.state.first { it.summary?.blocksSigning == false } } }
+        assertTrue(!updated.canRefreshFee)
+        assertTrue(updated.summary!!.sections.flatMap { it.rows }.any { it.value.endsWith(":168000") })
+        coVerify(exactly = 2) { interactor.prepareEvmTransaction(any(), any()) }
+        coVerify(exactly = 0) { interactor.handleSignAction(any(), any(), any(), any(), any(), any(), any()) }
+        model.onSignClick()
+        coVerify(exactly = 1) { interactor.handleSignAction(ethereumChain, TEST_TOPIC, request, any(), any(), any(), refreshed) }
+    }
+
+    @Test
+    fun `an expired estimate can only be refreshed for an unchanged pending request`() {
+        val request = transfer()
+        val review = estimate(3)
+        coEvery { interactor.prepareEvmTransaction(ethereumChain, request) } returns review
+        val model = viewModel(request.request.id)
+        every { review.remainingFeeMillis } returns 0L
+        main.scheduler.advanceTimeBy(60_001)
+        val expired = runBlocking { withTimeout(10_000) { model.state.first { it.canRefreshFee } } }
+        assertEquals("string:${R.string.signing_estimate_expired}", expired.summary?.headline)
+        model.onSignClick()
+        WalletSessionLock.lock()
+        model.onRefreshFeeClick()
+        WalletSessionLock.unlock()
+        every { interactor.getPendingListOfSessionRequests(TEST_TOPIC) } returns listOf(
+            request.copy(request = request.request.copy(params = "[]"))
+        )
+        model.onRefreshFeeClick()
+        model.awaitErrorDialog { it.message == "string:${R.string.common_undefined_error_message}" }
+        coVerify(exactly = 1) { interactor.prepareEvmTransaction(any(), any()) }
+        coVerify(exactly = 0) { interactor.handleSignAction(any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `tap after expiry before timer delivery requires a new fee review`() {
+        val request = transfer()
+        val old = estimate(2)
+        val fresh = estimate(4)
+        coEvery { interactor.prepareEvmTransaction(ethereumChain, request) } returnsMany listOf(old, fresh)
+        val model = viewModel(request.request.id)
+        every { old.remainingFeeMillis } returns 0L
+        model.onSignClick()
+        assertTrue(model.state.value.canRefreshFee)
+        model.onRefreshFeeClick()
+        runBlocking { withTimeout(10_000) { model.state.first { it.summary?.blocksSigning == false } } }
+        coVerify(exactly = 0) { interactor.handleSignAction(any(), any(), any(), any(), any(), any(), any()) }
+        model.onSignClick()
+        coVerify(exactly = 1) { interactor.handleSignAction(ethereumChain, TEST_TOPIC, request, any(), any(), any(), fresh) }
+    }
+
+    @Test
+    fun `expiry while waiting for signing exposes refresh without closing the request`() {
+        val request = transfer()
+        val review = estimate(5)
+        coEvery { interactor.prepareEvmTransaction(ethereumChain, request) } returns review
+        coEvery { interactor.handleSignAction(any(), any(), any(), any(), any(), any(), review) } coAnswers {
+            arg<(Exception) -> Unit>(3).invoke(EvmFeeExpired())
+        }
+        val model = viewModel(request.request.id)
+        model.onSignClick()
+        assertTrue(model.state.value.canRefreshFee)
+        verify(exactly = 0) { router.back() }
+    }
+
+    @Test
+    fun `a previous payment is identified without reporting success for the new request`() {
+        val request = transfer()
+        val review = estimate(4)
+        val hash = "0x" + "e".repeat(64)
+        coEvery { interactor.prepareEvmTransaction(ethereumChain, request) } returns review
+        coEvery { interactor.handleSignAction(any(), any(), any(), any(), any(), any(), review) } coAnswers {
+            arg<(Exception) -> Unit>(3).invoke(PreviousEvmSubmission(hash))
+        }
+        val model = viewModel(request.request.id)
+        model.onSignClick()
+        model.awaitErrorDialog { it.message == "string:${R.string.signing_prior_submission_found}:$hash" }.positiveClick()
+        verify { router.back() }
+        verify(exactly = 0) { router.openOperationSuccessAndPopUpToNearestRelatedScreen(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `confirmed replacement displays the original hash and closes without success`() {
+        val request = transfer()
+        val review = estimate(4)
+        val hash = "0x" + "c".repeat(64)
+        coEvery { interactor.prepareEvmTransaction(ethereumChain, request) } returns review
+        coEvery { interactor.handleSignAction(any(), any(), any(), any(), any(), any(), review) } coAnswers {
+            arg<(Exception) -> Unit>(3).invoke(ReplacedEvmSubmission(hash))
+        }
+        val model = viewModel(request.request.id)
+        model.onSignClick()
+        model.awaitErrorDialog { it.message == "string:${R.string.send_evm_replaced}\n$hash" }.positiveClick()
+        verify { router.back() }
+        verify(exactly = 0) { router.openOperationSuccessAndPopUpToNearestRelatedScreen(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `uncertain submission shows the local hash and switches the next action to checking status`() {
+        val request = transfer()
+        val review = estimate(4)
+        val hash = "0x" + "f".repeat(64)
+        coEvery { interactor.prepareEvmTransaction(ethereumChain, request) } returns review
+        coEvery { interactor.handleSignAction(any(), any(), any(), any(), any(), any(), review) } coAnswers {
+            every { review.remainingFeeMillis } returns null
+            every { review.needsTransactionLookup } returns true
+            arg<(Exception) -> Unit>(3).invoke(EvmBroadcastUnknown(hash))
+        }
+        val model = viewModel(request.request.id)
+        model.onSignClick()
+        model.awaitErrorDialog { it.message == "string:${R.string.signing_transaction_unconfirmed}:$hash" }
+        assertTrue(model.state.value.needsTransactionLookup)
+        assertTrue(!model.state.value.canRefreshFee)
+        model.onRefreshFeeClick()
+        coVerify(exactly = 1) { interactor.prepareEvmTransaction(any(), any()) }
+        verify(exactly = 0) { router.openOperationSuccessAndPopUpToNearestRelatedScreen(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun aFailedResponseShowsTheAcceptedHashAndAReplyOnlyAction() {
+        val request = transfer()
+        val hash = "0x" + "f".repeat(64)
+        val raw = org.web3j.crypto.RawTransaction.createTransaction(BigInteger.ONE, BigInteger.ONE,
+            BigInteger.valueOf(21_000), evmAddress, BigInteger.ZERO, "deadbeef")
+        val review = PreparedEvmTransaction(request, raw, estimated = false)
+        coEvery { interactor.prepareEvmTransaction(ethereumChain, request) } returns review
+        coEvery { interactor.handleSignAction(any(), any(), any(), any(), any(), any(), review) } coAnswers {
+            review.signed = SignedRequest.Response(hash)
+            arg<(Throwable) -> Unit>(5).invoke(java.io.IOException("relay disconnected"))
+        }
+        val model = viewModel(request.request.id)
+        model.onSignClick()
+        val message = "string:${R.string.signing_response_pending}:$hash"
+        model.awaitErrorDialog { it.message == message }
+        assertTrue(model.state.value.retryResponse)
+        assertTrue(!model.state.value.needsTransactionLookup)
+        assertEquals(listOf(message), model.state.value.summary?.warnings)
+        model.onRefreshFeeClick()
+        coVerify(exactly = 1) { interactor.prepareEvmTransaction(any(), any()) }
+        verify(exactly = 0) { router.openOperationSuccessAndPopUpToNearestRelatedScreen(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun aRestoredPaymentOffersOnlyLookupOrTheOriginalResponseWithoutNewFees() {
+        val request = transfer()
+        val hash = "0x" + "a".repeat(64)
+        val raw = org.web3j.crypto.RawTransaction.createTransaction(null, null, null, evmAddress, BigInteger.ZERO, "deadbeef")
+        for (accepted in listOf(false, true)) {
+            val review = PreparedEvmTransaction(request, raw, estimated = false,
+                recovery = WalletConnectBroadcastJournal.Recovery(hash, accepted))
+            coEvery { interactor.prepareEvmTransaction(ethereumChain, request) } returns review
+            val model = viewModel(request.request.id)
+            assertEquals(accepted, model.state.value.retryResponse)
+            assertEquals(!accepted, model.state.value.needsTransactionLookup)
+            assertTrue(!model.state.value.canRefreshFee)
+            assertTrue(model.state.value.summary?.warnings?.single()?.endsWith(hash) == true)
+        }
+        coVerify(exactly = 0) { interactor.handleSignAction(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test

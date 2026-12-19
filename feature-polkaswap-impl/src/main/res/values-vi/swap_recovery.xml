@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="swap_status_unknown">Yêu cầu hoán đổi có thể đã được gửi. Kiểm tra trạng thái trước khi hoán đổi lần nữa.</string>
+    <string name="swap_status_submitted">Nút đã tiếp nhận yêu cầu hoán đổi. Đang chờ xác nhận trong khối đã hoàn tất.</string>
+    <string name="swap_status_included">Giao dịch đã được ghi vào khối hoàn tất. Kiểm tra số dư hoặc lịch sử để biết hoán đổi có thành công không.</string>
+    <string name="swap_status_succeeded">SORA đã xác nhận hoán đổi thành công.</string>
+    <string name="swap_status_failed">Hoán đổi trên SORA không thành công. Phí mạng có thể vẫn đã được tính.</string>
+    <string name="swap_status_expired">Yêu cầu hoán đổi đã hết hạn mà không được ghi vào khối hoàn tất. Bạn có thể xem xét giao dịch mới.</string>
+    <string name="swap_status_unavailable">Không thể kiểm tra hoán đổi. Kiểm tra tài khoản SORA đã chọn và kết nối rồi thử lại.</string>
+    <string name="swap_status_pending">Chưa có kết quả cuối cùng. Kiểm tra lại để tiếp tục tìm kiếm.</string>
+</resources>

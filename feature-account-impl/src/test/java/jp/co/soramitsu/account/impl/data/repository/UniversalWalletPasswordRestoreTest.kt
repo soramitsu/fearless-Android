@@ -162,6 +162,7 @@ class UniversalWalletPasswordRestoreTest {
             UniversalWalletSlot.BITCOIN_TESTNET to Funds.UNKNOWN,
             UniversalWalletSlot.SOLANA to Funds.EMPTY,
             UniversalWalletSlot.TAIRA to Funds.EMPTY,
+            UniversalWalletSlot.MINAMOTO to Funds.FUNDED,
             UniversalWalletSlot.TON to Funds.EMPTY
         )
         val probed = linkedMapOf<UniversalWalletSlot, ByteArray>()
@@ -174,6 +175,7 @@ class UniversalWalletPasswordRestoreTest {
         assertEquals(Outcome.UNKNOWN, rows.getValue(UniversalWalletSlot.BITCOIN_TESTNET).outcome)
         assertEquals(Outcome.SWITCHED, rows.getValue(UniversalWalletSlot.SOLANA).outcome)
         assertEquals(Outcome.SWITCHED, rows.getValue(UniversalWalletSlot.TAIRA).outcome)
+        assertEquals(Outcome.STILL_FUNDED, rows.getValue(UniversalWalletSlot.MINAMOTO).outcome)
         assertEquals(Outcome.SWITCHED, rows.getValue(UniversalWalletSlot.TON).outcome)
         // Only the no-password accounts were probed.
         for ((slot, key) in probed) assertArrayEquals(slot.name, slot.publicKey(MNEMONIC, ""), key)
@@ -183,7 +185,7 @@ class UniversalWalletPasswordRestoreTest {
                 eq(META_ID), eq(chainIdOf(slot)), eq(slot.publicKey(MNEMONIC, "")), eq(slot.publicKey(MNEMONIC, PASSWORD)), any()
             )
         }
-        for (slot in listOf(UniversalWalletSlot.BITCOIN_MAINNET, UniversalWalletSlot.BITCOIN_TESTNET)) {
+        for (slot in listOf(UniversalWalletSlot.BITCOIN_MAINNET, UniversalWalletSlot.BITCOIN_TESTNET, UniversalWalletSlot.MINAMOTO)) {
             verify(dao, never()).replaceDerivedChainAccount(eq(META_ID), eq(chainIdOf(slot)), any(), any(), any())
         }
         val after = argumentCaptor<MetaAccountLocal>()
@@ -268,6 +270,27 @@ class UniversalWalletPasswordRestoreTest {
         assertArrayEquals(protectedTon.publicKey, secrets?.get(TonSecrets.PublicKey))
         assertTrue(!preferences.hasKey(WalletSecretQuarantine.keyFor("$META_ID:TON_SECRETS")))
         assertEquals(RecoveryAssessment.Verified, repository().recoveryAssessment(META_ID, WalletEcosystem.Ton))
+    }
+
+    @Test
+    fun bitcoinPasswordSwitchAndArrivalChecksCarryTheWalletChainAndExactSlotKey() = runTest {
+        storeOlderPasswordWallet()
+        val slot = UniversalWalletSlot.BITCOIN_MAINNET
+        val ledger = Ledger()
+        val notice = trackedNotice(ledger)
+        val oldKey = slot.publicKey(MNEMONIC, "")
+        val newKey = slot.publicKey(MNEMONIC, PASSWORD)
+        ledger.fund(slot, legacy = true, balance = "0.00125 BTC")
+        assertEquals(Outcome.STILL_FUNDED, notice.switch(META_ID).single { it.slot == slot }.outcome)
+        assertArrayEquals(oldKey, current.chainAccounts.getValue(chainIdOf(slot)).publicKey)
+        assertEquals(listOf(slot.address(oldKey)), ledger.bitcoinReads)
+        ledger.empty(slot, legacy = true)
+        assertEquals(Outcome.SWITCHED, notice.switch(META_ID).single { it.slot == slot }.outcome)
+        ledger.bitcoinReads.clear()
+        ledger.fund(slot, legacy = true, balance = "0.00125 BTC")
+        notice.refresh(META_ID)
+        assertEquals(listOf(slot.address(oldKey), slot.address(newKey)), ledger.bitcoinReads)
+        assertArrayEquals(oldKey, current.chainAccounts.getValue(chainIdOf(slot)).publicKey)
     }
 
     @Test
@@ -520,6 +543,23 @@ class UniversalWalletPasswordRestoreTest {
     /** Funds per slot account; a read must name the passphrase that derives the account. */
     private class Ledger : UniversalWalletFundsProbe {
         private val readings = linkedMapOf<String, UniversalWalletFundsProbe.Reading>()
+        val bitcoinReads = mutableListOf<String>()
+
+        override suspend fun readScoped(
+            metaId: Long,
+            chainId: String?,
+            slot: UniversalWalletSlot,
+            mnemonic: String,
+            passphrase: String,
+            publicKey: ByteArray
+        ): UniversalWalletFundsProbe.Reading {
+            if (slot == UniversalWalletSlot.BITCOIN_MAINNET) {
+                assertEquals(META_ID, metaId)
+                assertEquals(chainIdOf(slot), chainId)
+                bitcoinReads += slot.address(publicKey)
+            }
+            return read(slot, mnemonic, passphrase, publicKey)
+        }
 
         fun fund(slot: UniversalWalletSlot, legacy: Boolean, balance: String?) = set(slot, legacy, Funds.FUNDED, balance)
         fun unknown(slot: UniversalWalletSlot, legacy: Boolean) = set(slot, legacy, Funds.UNKNOWN, null)
@@ -611,6 +651,7 @@ class UniversalWalletPasswordRestoreTest {
         UniversalWalletSlot.BITCOIN_TESTNET -> expected.getAsJsonObject("bitcoin").getAsJsonObject("testnet")["firstReceiveAddress"].asString
         UniversalWalletSlot.SOLANA -> expected.getAsJsonObject("solana")["address"].asString
         UniversalWalletSlot.TAIRA -> expected.getAsJsonObject("iroha").getAsJsonObject("taira")["i105"].asString
+        UniversalWalletSlot.MINAMOTO -> expected.getAsJsonObject("iroha").getAsJsonObject("nexus")["i105"].asString
         UniversalWalletSlot.TON -> expected.getAsJsonObject("ton")["addressNonBounceable"].asString
     }
 
@@ -637,7 +678,8 @@ class UniversalWalletPasswordRestoreTest {
             UniversalWalletRegistry.bitcoinMainnet.id,
             UniversalWalletRegistry.bitcoinTestnet.id,
             UniversalWalletRegistry.solanaMainnet.id,
-            UniversalWalletRegistry.taira.id
+            UniversalWalletRegistry.taira.id,
+            UniversalWalletRegistry.nexus.id
         )
 
         fun chainIdOf(slot: UniversalWalletSlot): String = when (slot) {
@@ -645,6 +687,7 @@ class UniversalWalletPasswordRestoreTest {
             UniversalWalletSlot.BITCOIN_TESTNET -> UniversalWalletRegistry.bitcoinTestnet.id
             UniversalWalletSlot.SOLANA -> UniversalWalletRegistry.solanaMainnet.id
             UniversalWalletSlot.TAIRA -> UniversalWalletRegistry.taira.id
+            UniversalWalletSlot.MINAMOTO -> UniversalWalletRegistry.nexus.id
             UniversalWalletSlot.TON -> error("TON is a root, not a chain row")
         }
     }

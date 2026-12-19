@@ -22,4 +22,5 @@
     <string name="cross_chain_route_inventory_minimum_select_route">Minimum: belirli bir kaynak ağ, varlık ve hedef ağ seçin</string>
     <string name="cross_chain_route_inventory_minimum_not_supplied">Minimum: bu katalog tarafından belirtilmemiş</string>
     <string name="cross_chain_route_inventory_minimum_no_reviewed_value">Minimum: incelenmiş bir değer mevcut değil</string>
+    <string name="send_evm_replaced">Ağ, aynı nonce değerine sahip bir iptali veya başarısız işlemi kesinleştirdi. İlk ödeme artık gerçekleşemez.</string>
 </resources>

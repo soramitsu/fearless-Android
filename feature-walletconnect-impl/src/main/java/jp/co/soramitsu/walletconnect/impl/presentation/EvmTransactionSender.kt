@@ -1,29 +1,71 @@
 package jp.co.soramitsu.walletconnect.impl.presentation
 
 import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumConnectionPool
-import jp.co.soramitsu.wallet.impl.data.network.blockchain.resultOrThrow
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.EthereumRequestError
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.awaitTransactionNode
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.broadcastEvmTransaction
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import org.web3j.crypto.Hash
 
-/** Broadcasts an already signed EVM transaction, so a retry repeats these bytes instead of signing anew. */
+/** The node may have accepted these exact signed bytes. Only check their hash on a retry. */
+internal typealias EvmBroadcastUnknown = jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmBroadcastUnknown
+
 internal interface EvmTransactionSender {
-    /** [beforeSend] runs once the node is reached, right before the transaction is sent; it may refuse by throwing. */
-    suspend fun send(
-        chainId: String,
-        signedTransaction: String,
-        beforeSend: () -> Unit = {}
-    ): String
+    /** [beforeSend] runs after connecting. A pause can still veto a submission. */
+    suspend fun send(transaction: SignedRequest.Transaction, beforeSend: () -> Unit = {}): String
 }
 
 internal class PoolEvmTransactionSender(private val connectionPool: EthereumConnectionPool) : EvmTransactionSender {
-    override suspend fun send(
-        chainId: String,
-        signedTransaction: String,
-        beforeSend: () -> Unit
-    ): String = withContext(Dispatchers.IO) {
-        val web3 = connectionPool.await(chainId).web3j
-            ?: error("There is no connection established for chain with id = $chainId")
+    override suspend fun send(transaction: SignedRequest.Transaction, beforeSend: () -> Unit): String = withContext(Dispatchers.IO) {
+        val chainId = transaction.chainId
+        if (transaction.needsLookup && transaction.journalEntry != null) {
+            // Follow the same read-only path whether the signed request survived in memory or
+            // the preview was restored after a restart. A stale preview can never sign again.
+            beforeSend()
+            val hash = Hash.sha3(transaction.signedTransaction)
+            val found = transaction.journalEntry.recover(hash) ?: throw EvmBroadcastUnknown(hash)
+            beforeSend()
+            return@withContext found
+        }
+        val node = queryNode { connectionPool.awaitTransactionNode(chainId) }
+        if (node == null && transaction.needsLookup) throw EvmBroadcastUnknown(Hash.sha3(transaction.signedTransaction))
+        val (web3, _) = checkNotNull(node) { "There is no connection established for chain with id = $chainId" }
         beforeSend()
-        web3.ethSendRawTransaction(signedTransaction).send().resultOrThrow()
+        val lookupOnly = transaction.needsLookup
+        val hash = Hash.sha3(transaction.signedTransaction)
+        if (!lookupOnly && transaction.journalEntry != null) {
+            transaction.journalEntry.reserve(hash, transaction.signedNonce)
+            try {
+                // The durable write may have blocked while the user paused the wallet.
+                ensureActive()
+                beforeSend()
+            } catch (veto: Exception) {
+                transaction.journalEntry.complete(hash, accepted = false)
+                throw veto
+            }
+        }
+        // Even cancellation in flight leaves a retry in lookup mode.
+        transaction.needsLookup = true
+        val result = try {
+            web3.broadcastEvmTransaction(chainId, transaction.signedTransaction, lookupOnly)
+        } catch (refused: EthereumRequestError) {
+            transaction.journalEntry?.complete(hash, accepted = false)
+            transaction.needsLookup = false
+            throw refused
+        }
+        // A failed cleanup leaves the durable pending marker and must never invite a fresh send.
+        runCatching { transaction.journalEntry?.complete(hash, accepted = true) }
+        result
+    }
+
+    private inline fun <T> queryNode(query: () -> T): T? = try {
+        query()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (unavailable: Exception) {
+        null
     }
 }

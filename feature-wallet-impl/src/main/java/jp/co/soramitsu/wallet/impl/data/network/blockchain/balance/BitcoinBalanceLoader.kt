@@ -12,12 +12,10 @@ import jp.co.soramitsu.common.data.network.bitcoin.BitcoinBalanceSync
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinEsploraAddress
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinEsploraStats
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinIndexerClient
-import jp.co.soramitsu.common.data.secrets.v2.ChainAccountSecrets
 import jp.co.soramitsu.common.data.storage.envelope.WalletSecretLockedException
 import jp.co.soramitsu.common.data.storage.pin.WalletSessionLock
 import jp.co.soramitsu.common.data.storage.pin.WalletViewOnlyAccess
 import jp.co.soramitsu.common.model.AssetDiscoveryCoverage
-import jp.co.soramitsu.common.utils.BitcoinKeyDerivation
 import jp.co.soramitsu.core.models.Asset
 import jp.co.soramitsu.coredb.model.AssetBalanceUpdateItem
 import jp.co.soramitsu.runtime.ext.normalizedBitcoinAddress
@@ -38,7 +36,6 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.CancellationException
 import java.math.BigInteger
-import jp.co.soramitsu.fearless_utils.encrypt.mnemonic.MnemonicCreator
 
 @SuppressLint("LogNotTimber")
 class BitcoinBalanceLoader(
@@ -46,7 +43,8 @@ class BitcoinBalanceLoader(
     private val bitcoinIndexerClient: BitcoinIndexerClient,
     private val bitcoinBalanceSync: BitcoinBalanceSync? = null,
     private val accountRepository: AccountRepository? = null,
-    private val scanStateStore: NetworkScanStateStore? = null
+    private val scanStateStore: NetworkScanStateStore? = null,
+    private val wrappedAccounts: jp.co.soramitsu.wallet.impl.data.BitcoinWrappedAccounts? = null
 ) : BalanceLoader(chain) {
 
     private val trigger = BalanceUpdateTrigger.observe()
@@ -93,50 +91,51 @@ class BitcoinBalanceLoader(
         // Wallet secrets are sealed under the PIN (4.3.2): read the root only in an unlocked session.
         // A view-only session never reads it, so it keeps the address-only balance.
         val canReadSecrets = accountRepository != null && awaitSecretAccess()
-        val entropy = try {
-            if (canReadSecrets) {
-                accountRepository?.getChainAccountSecrets(metaAccount.id, chain.id)
-                    ?.get(ChainAccountSecrets.Entropy)
-            } else {
-                null
-            }
+        val scan = if (canReadSecrets) {
+            runCatching { BitcoinWalletScan(chain) }.getOrNull() ?: return null
+        } else null
+        val selection = wrappedAccounts?.read(metaAccount.id, chain.id, address)
+        fun checkScan() {
+            scan?.requireCurrent()
+            selection?.let { wrappedAccounts?.requireCurrent(it) }
+        }
+        val root = try {
+            scan?.root(requireNotNull(accountRepository), metaAccount.id, address)
         } catch (error: CancellationException) {
             throw error
-        } catch (error: WalletSecretLockedException) {
-            // Locked again meanwhile: skip this round instead of recording a limited scan.
+        } catch (_: WalletSecretLockedException) {
             return null
-        } catch (error: Exception) {
-            runCatching { Log.d(tag, "bitcoin root secret unavailable") }
-            null
+        } catch (_: Exception) {
+            // A failed root read cannot turn a previously complete balance into an address-only zero.
+            scanStateStore?.scanFailed(metaAccount.id, chain.id, AssetDiscoveryCoverage.Limited, "Bitcoin root unavailable")
+            return null
         }
-        val hasGapDiscovery = entropy != null
-        val coverage = if (hasGapDiscovery) AssetDiscoveryCoverage.Complete else AssetDiscoveryCoverage.Limited
+        val coverage = if (root != null) AssetDiscoveryCoverage.Complete else AssetDiscoveryCoverage.Limited
         scanStateStore?.scanStarted(metaAccount.id, chain.id, coverage)
 
         val balance = try {
-            if (hasGapDiscovery) {
-                val mnemonic = MnemonicCreator.fromEntropy(requireNotNull(entropy)).words
-                val derivationNetwork = if (chain.isTestNet) {
-                    BitcoinKeyDerivation.Network.Testnet
-                } else {
-                    BitcoinKeyDerivation.Network.Mainnet
-                }
+            if (root != null && scan != null) {
                 val account = jp.co.soramitsu.common.data.network.bitcoin.BitcoinSpendableAccountScanner(bitcoinIndexerClient).scan(
-                    mnemonic, address, derivationNetwork, baseUrl)
+                    root.mnemonic, address, scan.network, baseUrl, passphrase = root.passphrase,
+                    includeWrapped = selection?.enabled == true, requireCurrent = ::checkScan
+                )
                 BigInteger.valueOf(account.totalSats) to BigInteger.valueOf(account.spendableSats)
             } else {
+                checkScan()
                 val total = bitcoinIndexerClient.address(address, network, baseUrl).validatedTotalSats(expectedAddress = address)
+                checkScan()
                 val coins = jp.co.soramitsu.common.data.network.bitcoin.BitcoinUtxoSelector().spendableUtxos(
                     jp.co.soramitsu.common.data.network.bitcoin.BitcoinUtxoSource(address),
                     bitcoinIndexerClient.utxos(address, network, baseUrl), network, includeUnconfirmed = false)
                 val spendable = coins.fold(BigInteger.ZERO) { sum, coin -> sum + BigInteger.valueOf(coin.valueSats) }
                 require(spendable <= total) { INVALID_BALANCE_PAYLOAD }
+                checkScan()
                 total to spendable
             }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            runCatching { Log.d(tag, "bitcoin balance scan failed: $error") }
+            runCatching { Log.d(tag, "bitcoin balance scan failed") }
             scanStateStore?.scanFailed(
                 metaAccount.id,
                 chain.id,
@@ -146,6 +145,13 @@ class BitcoinBalanceLoader(
             null
         } ?: return null
 
+        try {
+            checkScan()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return null
+        }
         scanStateStore?.scanSucceeded(metaAccount.id, chain.id, coverage)
 
         return AssetBalanceUpdateItem(

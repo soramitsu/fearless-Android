@@ -1,5 +1,6 @@
 package jp.co.soramitsu.wallet.impl.presentation.send.confirm
 
+import java.math.BigDecimal
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -52,12 +53,15 @@ data class ConfirmSendViewState(
     val accountCreationInfoItem: TitleValueViewState? = null,
     val feeRateInfoItem: TitleValueViewState? = null,
     val buttonState: ButtonViewState,
+    val reviewedEvmFee: BigDecimal? = null,
+    val pendingEvmHash: String? = null,
     val isLoading: Boolean = false,
     val nativeReview: Boolean = false,
     @DrawableRes val iconOverrideResId: Int? = null
 ) {
     companion object {
         const val CODE_WARNING_CLICK = 3
+        const val CODE_CHECK_TRANSACTION = 4
 
         val default = ConfirmSendViewState(
             "",
@@ -80,6 +84,7 @@ data class ConfirmSendViewState(
 interface ConfirmSendScreenInterface {
     fun copyRecipientAddressClicked()
     fun onNextClick()
+    fun confirmFee(reviewedFee: BigDecimal?) = onNextClick()
     fun onNavigationClick()
     fun onItemClick(code: Int)
 }
@@ -150,7 +155,7 @@ fun ConfirmSendContent(
                     MarginVertical(margin = 24.dp)
                     val largeText = androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.3f
                     val network = state.networkInfoItem
-                    if (state.nativeReview) {
+                    if (state.nativeReview || state.reviewedEvmFee != null) {
                         ExactSendReviewTable(state.tableItems, callback::onItemClick)
                     } else if (largeText && network != null) {
                         jp.co.soramitsu.common.compose.component.BackgroundCornered(Modifier.fillMaxWidth()) {
@@ -164,6 +169,17 @@ fun ConfirmSendContent(
                     } else InfoTable(items = state.tableItems, onItemClick = callback::onItemClick)
                     MarginVertical(margin = 12.dp)
 
+                    state.pendingEvmHash?.let { hash ->
+                        androidx.compose.foundation.text.selection.SelectionContainer {
+                            jp.co.soramitsu.common.compose.component.B2(text = hash)
+                        }
+                        androidx.compose.material.TextButton(
+                            enabled = !state.isLoading,
+                            onClick = { callback.onItemClick(ConfirmSendViewState.CODE_CHECK_TRANSACTION) }
+                        ) {
+                            jp.co.soramitsu.common.compose.component.B2(text = stringResource(R.string.signing_check_transaction))
+                        }
+                    }
                     val isInitialLoading = state.feeInfoItem == null
                     val identityReady = !state.nativeReview || listOf(state.networkInfoItem, state.fromInfoItem, state.toInfoItem, state.amountInfoItem)
                         .all { !it?.value.isNullOrBlank() }
@@ -176,7 +192,7 @@ fun ConfirmSendContent(
                         loading = isInitialLoading,
                         onClick = {
                             keyboardController?.hide()
-                            callback.onNextClick()
+                            if (state.reviewedEvmFee != null) callback.confirmFee(state.reviewedEvmFee) else callback.onNextClick()
                         }
                     )
 

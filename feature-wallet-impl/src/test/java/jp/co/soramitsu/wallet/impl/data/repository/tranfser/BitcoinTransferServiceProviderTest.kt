@@ -113,6 +113,50 @@ import java.util.Base64
 
 class BitcoinTransferServiceProviderTest {
     @Test
+    fun `wrapped recovery only scans approved accounts and cannot reuse an old review`() = runBlocking {
+        val chain = bitcoinChain()
+        val meta = bitcoinMetaAccount(chain)
+        val preferences = testPreferences()
+        val settings = jp.co.soramitsu.wallet.impl.data.BitcoinWrappedAccounts(preferences)
+        fun selection() = settings.read(meta.id, chain.id, MAINNET_ADDRESS)
+        val wrapped = "37VucYSaXLCAsxYyAPfbSi9eh4iEcbShgf"
+        val client = FakeBitcoinIndexerClient(funded = mapOf(wrapped to 100_000))
+        val service = provider(accountRepository(meta, MNEMONIC), bitcoinIndexerClient = client, wrappedAccounts = settings).provide(chain)
+        fun intent() = Transfer(MAINNET_ADDRESS, MAINNET_RECIPIENT, BigDecimal("0.0005"), chain.assets.single(), quoteId = UUID.randomUUID().toString())
+        assertTrue(runCatching { service.getTransferFee(intent()) }.isFailure)
+        assertEquals(0, client.wrappedReads)
+        val original = selection()
+        settings.toggle(original)
+        assertTrue(runCatching { settings.toggle(original) }.isFailure)
+        assertTrue(jp.co.soramitsu.wallet.impl.data.BitcoinWrappedAccounts(preferences).read(meta.id, chain.id, MAINNET_ADDRESS).enabled)
+        assertTrue(!settings.read(meta.id + 1, chain.id, MAINNET_ADDRESS).enabled)
+        assertTrue(!settings.read(meta.id, "testnet", MAINNET_ADDRESS).enabled)
+        assertTrue(!settings.read(meta.id, chain.id, MAINNET_RECIPIENT).enabled)
+        val lock = jp.co.soramitsu.common.data.storage.pin.WalletSessionLock
+        val locked = lock.isLocked()
+        try {
+            lock.lock()
+            assertTrue(runCatching { service.getTransferFee(intent()) }.isFailure)
+            assertEquals(0, client.wrappedReads)
+            lock.unlock()
+            val payment = intent()
+            val fee = service.getTransferFee(payment)
+            assertTrue(client.wrappedReads > 0)
+            assertEquals(0, BigDecimal("0.00000328").compareTo(fee))
+            settings.toggle(selection())
+            settings.toggle(selection())
+            assertTrue(runCatching { service.transfer(payment.copy(estimateFee = fee)) }.isFailure)
+            assertEquals(0, client.broadcastCalls)
+            val fresh = intent()
+            service.transfer(fresh.copy(estimateFee = service.getTransferFee(fresh)))
+            assertEquals(1, client.broadcastCalls)
+            assertTrue(requireNotNull(client.lastBroadcastTxHex).contains("17160014"))
+        } finally {
+            if (locked) lock.lock() else lock.unlock()
+        }
+    }
+
+    @Test
     fun `bitcoin max and dust absorbed sends do not require a nonexistent change output`() = runBlocking {
         for (max in listOf(true, false)) {
             val chain = bitcoinChain(); val client = FakeBitcoinIndexerClient()
@@ -160,6 +204,25 @@ class BitcoinTransferServiceProviderTest {
         assertEquals(payload, client.lastBroadcastTxHex)
         assertEquals(1, client.feeEstimateCalls)
         assertEquals(BitcoinIndexerRoutes.Network.Mainnet, client.lastBroadcastNetwork)
+    }
+
+    @Test
+    fun `bitcoin payment review and explorer use the selected output type and preserve Base58 case`() = runBlocking {
+        val chain = bitcoinChain()
+        val client = FakeBitcoinIndexerClient()
+        val service = provider(accountRepository(bitcoinMetaAccount(chain), MNEMONIC), bitcoinIndexerClient = client).provide(chain)
+        for ((recipient, sats) in listOf(
+            "112D2adLM3UKy4Z4giRbReR6gjWuvHUqB" to 288,
+            "31h38a54tFMrR8kzBnP2241MFD2EUHtGha" to 284,
+            "bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3" to 306,
+            "bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0" to 306
+        )) {
+            val intent = Transfer(MAINNET_ADDRESS, recipient, BigDecimal("0.0005"), chain.assets.single())
+            assertEquals(sats, service.getTransferFee(intent).movePointRight(8).intValueExact())
+            val explorer = jp.co.soramitsu.wallet.impl.presentation.send.NativeSendExplorer.url(chain, recipient, false)
+            assertEquals("https://mempool.space/address/$recipient", explorer)
+        }
+        assertEquals(0, client.broadcastCalls)
     }
 
     @Test
@@ -234,12 +297,36 @@ class BitcoinTransferServiceProviderTest {
     }
 
     @Test
-    fun `solana token2022 wrong recipient and expired quote fail before submission`() = runBlocking {
+    fun `solana plain Token-2022 uses reviewed rent and signed simulation with a program change veto`() = runBlocking {
+        val asset = solanaTokenAsset(UniversalWalletRegistry.solanaMainnet.id)
+        val chain = solanaChain(assets = listOf(solanaAsset(asset.chainId), asset))
+        for (programChanged in listOf(true, false)) {
+            val rpc = FakeSolanaRpcClient().apply { tokenProgram = SolanaTransferTransactionBuilder.TOKEN_2022_PROGRAM_ADDRESS }
+            val service = provider(accountRepository(solanaMetaAccount(chain), MNEMONIC), solanaRpcClient = rpc).provide(chain)
+            val intent = Transfer(SOLANA_ADDRESS, SOLANA_RECIPIENT, BigDecimal("1.25"), asset, quoteId = UUID.randomUUID().toString())
+            val fee = service.getTransferFee(intent)
+            assertEquals(0, BigDecimal("0.00207908").compareTo(fee))
+            if (programChanged) {
+                rpc.tokenProgram = SPL_TOKEN_PROGRAM_ID
+                assertTrue(runCatching { service.transfer(intent.copy(estimateFee = fee)) }.isFailure)
+                assertEquals(null, rpc.simulated)
+                assertEquals(null, rpc.broadcasted)
+            } else {
+                val result = service.transfer(intent.copy(estimateFee = fee))
+                assertEquals(rpc.lastExpectedSignature, result)
+                assertEquals(true, rpc.lastSimulationOptions?.sigVerify)
+                assertEquals(rpc.simulated, rpc.broadcasted)
+            }
+        }
+    }
+
+    @Test
+    fun `solana lookalike token program wrong recipient and expired quote fail before submission`() = runBlocking {
         val asset = solanaTokenAsset(UniversalWalletRegistry.solanaMainnet.id)
         val chain = solanaChain(assets = listOf(solanaAsset(asset.chainId), asset)); val rpc = FakeSolanaRpcClient()
         val service = provider(accountRepository(solanaMetaAccount(chain), MNEMONIC), solanaRpcClient = rpc).provide(chain)
         val token = Transfer(SOLANA_ADDRESS, SOLANA_RECIPIENT, BigDecimal("1.25"), asset)
-        rpc.tokenProgram = TOKEN_2022_PROGRAM_ID
+        rpc.tokenProgram = LOOKALIKE_TOKEN_PROGRAM_ID
         assertTrue(runCatching { service.getTransferFee(token) }.isFailure)
         rpc.tokenProgram = SPL_TOKEN_PROGRAM_ID
         assertTrue(runCatching { service.getTransferFee(token.copy(recipient = SPL_TOKEN_MINT)) }.isFailure)
@@ -1162,7 +1249,8 @@ class BitcoinTransferServiceProviderTest {
         tonRemoteSource: TonRemoteSource = mock(TonRemoteSource::class.java),
         currentChain: (suspend (String) -> Chain)? = null,
         quoteStore: NativeSendQuoteStore = NativeSendQuoteStore(),
-        journal: WalletSendJournal = testJournal()
+        journal: WalletSendJournal = testJournal(),
+        wrappedAccounts: jp.co.soramitsu.wallet.impl.data.BitcoinWrappedAccounts? = null
     ): TransferServiceProvider {
         return TransferServiceProvider(
             substrateSource = mock(SubstrateRemoteSource::class.java),
@@ -1178,6 +1266,7 @@ class BitcoinTransferServiceProviderTest {
             irohaTransferSigner = irohaTransferSigner,
             sendJournal = journal,
             currentChain = currentChain,
+            wrappedAccounts = wrappedAccounts,
             quoteStore = quoteStore
         )
     }
@@ -1263,6 +1352,7 @@ class BitcoinTransferServiceProviderTest {
         /** Confirmed sats per address; each funded address holds one output of [TXID]. */
         private val funded: Map<String, Long> = mapOf(MAINNET_ADDRESS to 100_000)
     ) : BitcoinIndexerClient {
+        var wrappedReads = 0
         var lastBroadcastTxHex: String? = null
             private set
         var lastBroadcastNetwork: BitcoinIndexerRoutes.Network? = null
@@ -1281,6 +1371,7 @@ class BitcoinTransferServiceProviderTest {
             network: BitcoinIndexerRoutes.Network,
             baseUrl: String?
         ): BitcoinEsploraAddress {
+            if (address.startsWith("3")) wrappedReads++
             return BitcoinEsploraAddress(
                 address = address,
                 chainStats = funded[address]?.let { BitcoinEsploraStats(1, it, 0, 0, 1) } ?: BitcoinEsploraStats(0, 0, 0, 0, 0),
@@ -1418,7 +1509,7 @@ class BitcoinTransferServiceProviderTest {
             rpcUrl: String?
         ): Long {
             urls += rpcUrl
-            return 2_039_280L
+            return if (dataLength == 170) 2_074_080L else 2_039_280L
         }
 
         override suspend fun accountExists(
@@ -1661,7 +1752,7 @@ class BitcoinTransferServiceProviderTest {
         const val SPL_TOKEN_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
         const val SPL_TOKEN_SOURCE_ACCOUNT = "9xQeWvG816bUx9EPfFny7R5AySPGaWWSLS9eSg9wAYjr"
         const val SPL_TOKEN_PROGRAM_ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
-        const val TOKEN_2022_PROGRAM_ID = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBMeiDFFbmqS"
+        const val LOOKALIKE_TOKEN_PROGRAM_ID = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBMeiDFFbmqS"
         const val IROHA_ADDRESS = "test-i105-address"
         val TXID = "11".repeat(32)
         val SIGNED_TRANSACTION_BYTES = byteArrayOf(1, 2, 3, 4)

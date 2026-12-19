@@ -1,6 +1,8 @@
 package jp.co.soramitsu.wallet.impl.data.repository
 
 import jp.co.soramitsu.common.data.model.CursorPage
+import jp.co.soramitsu.common.data.network.bitcoin.BitcoinTransactionHistorySync
+import jp.co.soramitsu.common.data.network.solana.SolanaTransactionHistorySync
 import jp.co.soramitsu.common.utils.mapList
 import jp.co.soramitsu.core.models.Asset
 import jp.co.soramitsu.coredb.dao.OperationDao
@@ -117,7 +119,9 @@ class HistoryRepository(
             // leaving the cached operations and cursor untouched.
             page = getOperations(pageSize, cursor = nextCursor, filters, accountId, chain, chainAsset, resolvedAccountAddress)
             nextCursor = page.nextCursor
-            hasNextPage = nextCursor != null && page.items.isNotEmpty()
+            // Solana and multi-address Bitcoin scan a bounded window per user action.
+            hasNextPage = nextCursor != null && page.items.isNotEmpty() &&
+                !SolanaTransactionHistorySync.isRpcCursor(nextCursor) && !BitcoinTransactionHistorySync.isAccountCursor(nextCursor)
             elements.addAll(page.map {
                 mapOperationToOperationLocalDb(
                     it,
@@ -125,7 +129,11 @@ class HistoryRepository(
                 )
             })
         }
-        operationDao.insertFromSubquery(resolvedAccountAddress, chain.id, chainAsset.id, elements)
+        if (chain.isUniversalWalletBitcoin()) {
+            operationDao.replaceBitcoinHistory(resolvedAccountAddress, chain.id, chainAsset.id, elements)
+        } else {
+            operationDao.insertFromSubquery(resolvedAccountAddress, chain.id, chainAsset.id, elements)
+        }
 
         cursorStorage.saveCursor(chain.id, chainAsset.id, accountId, page.nextCursor)
         return page

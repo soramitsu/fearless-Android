@@ -893,6 +893,14 @@
   <string name="signing_field_forward_amount">転送されるTON</string>
   <string name="signing_field_gas_limit">ガス上限</string>
   <string name="signing_field_gas_price">単位あたりのガス価格</string>
+  <string name="signing_refresh_fee">手数料を更新</string>
+  <string name="signing_estimate_expired">ネットワーク手数料の見積もりの有効期限が切れました。手数料を更新して取引内容をもう一度確認してください。</string>
+  <string name="signing_check_transaction">取引状況を確認</string>
+  <string name="signing_transaction_unconfirmed">ネットワークがこの取引を受け付けたかどうかは不明です。二重払いを防ぐため、再送信する前に取引状況を確認してください。\n\n%1$s</string>
+  <string name="signing_prior_submission_found">以前のトランザクションがネットワーク上で見つかりました。新しいトランザクションは送信されていません。\n\n%1$s</string>
+  <string name="signing_refused_evm_format">このウォレットはアクセスリストのないレガシー取引と EIP-1559 取引に対応しています。対応する形式で dApp に取引を再作成してもらってください。</string>
+  <string name="signing_field_max_gas_price">ガス単位あたりの上限価格</string>
+  <string name="signing_field_max_priority_fee">ガス単位あたりの優先手数料上限</string>
   <string name="signing_field_jetton_wallet">ジェトンウォレット</string>
   <string name="signing_field_max_fee">最大ネットワーク手数料</string>
   <string name="signing_field_function">関数</string>
@@ -1549,10 +1557,10 @@
     <string name="send_existing_pending">以前の送金の状態を確認する必要があります。残高画面の「最近の送金」で元の金額を確認し、同じ送金を再送できます。この新しい見積もりは送信されません。</string>
     <string name="send_review_changed">ウォレット、手数料、残高、または見積もりが変わりました。金額画面に戻り、送金内容を再確認してください。</string>
     <string name="send_pending_network_unavailable">この保存済みの送金の元のネットワークを確認できません。送金の記録はこの端末に保持されます。状態の確認や再送はできません。</string>
-    <string name="send_unsupported_account">このアカウントまたはトークンはこのウォレットから送金できません。標準SPLトークンに対応しています。Token-2022の送金には対応していません。</string>
-    <string name="send_solana_token2022_unsupported">このトークンはまだ送金できません。このバージョンで送金できるのはSOLと標準SPLトークンで、このトークンはToken-2022を使用しています。トークンはウォレットに残り、引き続き受け取ることができます。</string>
+    <string name="send_unsupported_account">このアカウントまたはトークンはこのウォレットから送金できません。</string>
+    <string name="send_solana_token2022_unsupported">この Token-2022 拡張機能を使用するトークンの送金には対応していません。受け取りは可能です。</string>
     <string name="send_storage_unavailable">保持された送金を検証できません。二重送金を防ぐため、送金は停止されています。アプリのデータを保持して、もう一度お試しください。</string>
-    <string name="send_bitcoin_address_help">Bitcoinの送金はネイティブSegWitアドレスのみ対応しています。Bitcoinではbc1q、Bitcoin Testnetではtb1qで始まるアドレスを使用してください。他の種類のアドレスへは送金できません。</string>
+    <string name="send_bitcoin_address_help">このネットワークの Bitcoin アドレスを入力してください。レガシー、P2SH、ネイティブ SegWit、Taproot に対応しています。</string>
     <string name="send_insufficient_spendable">利用可能残高が送金額とネットワーク手数料に足りません。保留中のBitcoinは先に承認される必要があります。</string>
     <string name="send_bitcoin_dust">このBitcoinの金額は最小出力額を下回っています。金額を増やしてください。</string>
     <string name="send_solana_rent">アカウントの最低残高、ネットワーク手数料、トークンアカウント作成に必要なSOLを残してください。金額を減らすか、SOLを追加してください。</string>
@@ -1783,7 +1791,7 @@
   <string name="iroha_connect_permissions">要求された権限</string>
   <string name="iroha_connect_resources">リソース</string>
   <string name="iroha_connect_choose_account">接続するアカウントを選択</string>
-  <string name="iroha_connect_no_accounts">Taira アカウントを持つウォレットがありません。</string>
+  <string name="iroha_connect_no_accounts">このネットワークのアカウントを持つウォレットがありません。</string>
   <string name="iroha_connect_connected_account">接続中のアカウント</string>
   <string name="iroha_connect_waiting_requests">接続しました。dApp からのリクエストはここに表示されます。</string>
   <string name="iroha_connect_review_transfer">送金リクエスト</string>
@@ -1806,7 +1814,7 @@
   <string name="iroha_connect_error_invalid_link">この IrohaConnect リンクは無効です。</string>
   <string name="iroha_connect_error_retired_link">この dApp は廃止された IrohaConnect を使用しています。更新を依頼してください。</string>
   <string name="iroha_connect_error_unknown_network">このリンクは Fearless が対応していないネットワーク用です。</string>
-  <string name="iroha_connect_error_network_unavailable">SORA Nexus はまだ IrohaConnect に対応していません。</string>
+  <string name="iroha_connect_error_network_unavailable">SORA Minamoto はまだ IrohaConnect に対応していません。</string>
   <string name="iroha_connect_error_wrong_node">このリンクのリレーはネットワーク自身のノードではありません。</string>
   <string name="iroha_connect_error_connection_lost">dApp との接続が切れました。</string>
   <string name="iroha_connect_error_open_timeout">dApp が時間内にセッションを開きませんでした。</string>

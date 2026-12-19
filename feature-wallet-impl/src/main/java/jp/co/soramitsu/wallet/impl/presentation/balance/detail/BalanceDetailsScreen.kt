@@ -89,7 +89,9 @@ data class BalanceDetailsState(
     val transactionHistory: TransactionHistoryUi.State,
     val filtersEnabled: Boolean,
     val nativePaymentAvailable: Boolean = false,
-    val nativeHistoryExplorer: Boolean = false
+    val nativeHistoryExplorer: Boolean = false,
+    val pendingEvmHashes: List<String> = emptyList(),
+    val checkingEvmPayment: Boolean = false
 )
 
 interface BalanceDetailsScreenInterface {
@@ -102,6 +104,7 @@ interface BalanceDetailsScreenInterface {
     fun tableItemClicked(itemId: Int)
     fun onRefresh()
     fun onNativePaymentClick() {}
+    fun checkEvmPayment(hash: String) {}
     fun onNativeHistoryClick() {}
 }
 
@@ -183,6 +186,17 @@ fun BalanceDetailsScreen(
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp)
                         )
+                        state.pendingEvmHashes.forEach { hash ->
+                            androidx.compose.material.TextButton(
+                                enabled = !state.checkingEvmPayment,
+                                onClick = { callback.checkEvmPayment(hash) },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                jp.co.soramitsu.common.compose.component.B2(
+                                    text = stringResource(R.string.signing_check_transaction) + "\n" + hash
+                                )
+                            }
+                        }
                         if (state.nativePaymentAvailable) {
                             androidx.compose.material.TextButton(onClick = callback::onNativePaymentClick, modifier = Modifier.fillMaxWidth()) {
                                 jp.co.soramitsu.common.compose.component.B2(text = stringResource(R.string.send_recent_payment))
@@ -246,6 +260,11 @@ fun BalanceDetailsScreen(
                             textAlign = TextAlign.Start,
                             modifier = Modifier.weight(1f)
                         )
+                        (state.transactionHistory as? TransactionHistoryUi.State.Data)?.loadMore?.let { loadMore ->
+                            androidx.compose.material.TextButton(onClick = loadMore) {
+                                jp.co.soramitsu.common.compose.component.B2(text = stringResource(R.string.common_more))
+                            }
+                        }
                         if (state.filtersEnabled) {
                             Image(
                                 res = R.drawable.ic_filter_list_24,

@@ -17,7 +17,8 @@ interface TransactionHistoryUi {
 
         object Refreshing : State()
 
-        class Data(val items: List<Any>) : State()
+        /** A bounded RPC scan may have more history even when this page has no matching rows. */
+        class Data(val items: List<Any>, val loadMore: (() -> Unit)? = null) : State()
     }
 
     sealed class SideEffect {

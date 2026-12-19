@@ -2,6 +2,8 @@ package jp.co.soramitsu.polkaswap.api.presentation.models
 
 import android.os.Parcel
 import android.os.Parcelable
+import java.math.BigInteger
+import jp.co.soramitsu.polkaswap.api.domain.SwapScope
 import jp.co.soramitsu.polkaswap.api.models.Market
 import jp.co.soramitsu.polkaswap.api.models.WithDesired
 import org.junit.Assert.assertEquals
@@ -9,7 +11,6 @@ import org.junit.Assert.assertNotSame
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import java.math.BigInteger
 
 @RunWith(RobolectricTestRunner::class)
 class PolkaswapParcelsTest {
@@ -41,7 +42,7 @@ class PolkaswapParcelsTest {
     }
 
     @Test fun exactAmountsAndSettingsSurviveTheTrip() {
-        val details = SwapDetailsParcelModel(BigInteger("1000000000000000000"), Market.TBC, WithDesired.OUTPUT, 1, BigInteger("990"), fee)
+        val details = SwapDetailsParcelModel(BigInteger("1000000000000000000"), Market.TBC, WithDesired.OUTPUT, 1, BigInteger("990"), fee, SwapScope(7L, "network", "07".repeat(32)))
         val noLimit = details.copy(minMax = null, selectedMarket = Market.SMART, desired = WithDesired.INPUT)
         val settings = TransactionSettingsModel(Market.XYK, 0.5)
 

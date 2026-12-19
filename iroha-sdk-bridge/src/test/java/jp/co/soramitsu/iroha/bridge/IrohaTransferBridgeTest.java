@@ -470,6 +470,22 @@ public final class IrohaTransferBridgeTest {
     }
 
     @Test
+    public void clearsCallerSeedBeforeClockAndSignsOnlyTheValidatedSnapshot() throws Exception {
+        byte[] seed = seed();
+        AtomicBoolean observed = new AtomicBoolean();
+        IrohaTransferBridge bridge = new IrohaTransferBridge(() -> {
+            assertAllZero(seed);
+            observed.set(true);
+            Arrays.fill(seed, (byte) 1);
+            return CREATION_TIME_MILLIS;
+        });
+        IrohaSignedTransfer signed = bridge.buildAndSignTransfer(validRequest("1.25", DESTINATION), seed);
+        assertTrue(observed.get());
+        assertAllZero(seed);
+        assertEquals(GOLDEN_BASE64, Base64.getEncoder().encodeToString(signed.getSignedTransaction()));
+    }
+
+    @Test
     public void clearsSeedWhenClockOrValidationFailsAndRejectsControlCharacters() {
         byte[] seed = seed();
         LongSupplier failingClock = () -> {

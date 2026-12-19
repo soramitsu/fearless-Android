@@ -40,6 +40,7 @@ class WalletConnectRequiredNamespacesTest {
         accountRepository = accountRepository,
         keypairProvider = mockk(),
         runtimeSource = { null },
+        broadcastJournal = mockk(),
         transactionSender = mockk(),
         featureToggles = featureToggleStore(),
         sessionClient = sessionClient,

@@ -43,8 +43,23 @@ class SolanaRpcPreflightTest {
         assertTrue(status.isConfirmed)
         assertEquals(null, status.errorJson)
         assertTrue(calls.last()["params"].asJsonArray[1].asJsonObject["searchTransactionHistory"].asBoolean)
-        assertEquals(165, calls[1]["params"].asJsonArray[1].asJsonObject["dataSlice"].asJsonObject["length"].asInt)
+        assertEquals(171, calls[1]["params"].asJsonArray[1].asJsonObject["dataSlice"].asJsonObject["length"].asInt)
         assertEquals(listOf(1L,3L,5L,7L,9L,11L), calls.map { it["id"].asLong })
+    }
+
+    @Test
+    fun `account slice distinguishes a Token-2022 immutable owner from truncated extra extensions`() {
+        fun parse(size: Int, space: Int): SolanaRpcAccountInfo? {
+            val data = java.util.Base64.getEncoder().encodeToString(ByteArray(size))
+            val program = SolanaTransferTransactionBuilder.TOKEN_2022_PROGRAM_ADDRESS
+            val row = """{"owner":"$program","lamports":10,"executable":false,"data":["$data","base64"],"space":$space}"""
+            return SolanaRpcAccountParser.account(JsonParser.parseString(row))
+        }
+        assertTrue(parse(170, 170) != null)
+        assertTrue(parse(171, 500) != null)
+        for ((size, space) in listOf(165 to 170, 170 to 174, 172 to 172, 82 to 83)) {
+            org.junit.Assert.assertThrows(IllegalArgumentException::class.java) { parse(size, space) }
+        }
     }
 
     @Test

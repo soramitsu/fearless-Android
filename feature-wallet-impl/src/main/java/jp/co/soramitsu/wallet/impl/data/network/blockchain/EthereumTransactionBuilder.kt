@@ -165,12 +165,6 @@ class EthereumTransactionBuilder(ethereumWebSocketConnection: EthereumChainConne
         }
             .getOrElse { return Result.failure("Error ethEstimateGas for chain ${chainAsset.chainName}, ${chainAsset.chainId}, error: $it") }
 
-        val gasPrice = runCatching {
-            val response = web3j.ethGasPrice().send()
-            response.gasPrice
-        }.getOrNull()
-            ?: throw GasServiceException("Failed to get ethGasPrice on chain ${chainAsset.chainName}. Response is null")
-
         return if (baseFeePerGas != null && maxPriorityFeePerGas != null) {
             // eip1559: tip the node's priority fee and cap the price at the base fee plus that tip,
             // the per-gas price the fee was shown with. The sender then pays the base fee of the
@@ -183,12 +177,15 @@ class EthereumTransactionBuilder(ethereumWebSocketConnection: EthereumChainConne
                     nonce = nonce,
                     gasLimit = gasLimit,
                     maxPriorityFeePerGas = maxPriorityFeePerGas,
-                    maxFeePerGas = maxFeePerGas,
-                    gasPrice = gasPrice
+                    maxFeePerGas = maxFeePerGas
                 )
             )
         } else {
-            // legacy
+            val gasPrice = runCatching {
+                val response = web3j.ethGasPrice().send()
+                response.gasPrice
+            }.getOrNull()
+                ?: throw GasServiceException("Failed to get ethGasPrice on chain ${chainAsset.chainName}. Response is null")
 
             legacyRawTransactionCallBuildersByAssetType[chainAsset.type]?.invoke(
                 EvmTransfer.createFromTransfer(

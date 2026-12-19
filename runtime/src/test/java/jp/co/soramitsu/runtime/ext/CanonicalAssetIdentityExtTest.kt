@@ -41,6 +41,24 @@ class CanonicalAssetIdentityExtTest {
         assertEquals("substrate:asset-hub:1984", chain.assetKey(asset).serialized)
     }
 
+    @Test
+    fun reservedIrohaIdentitiesMustMatchAnExactCatalogOrProtocolKey() {
+        for (network in listOf(UniversalWalletRegistry.taira, UniversalWalletRegistry.nexus)) {
+            for (id in network.chainIds) {
+                val exact = chain(id, Ecosystem.Substrate)
+                assertEquals(false, exact.hasNonCanonicalUniversalWalletIrohaIdentity())
+                assertEquals(network, exact.universalWalletIrohaNetwork())
+                for (variant in listOf(" $id", id.uppercase())) {
+                    val invalid = chain(variant, Ecosystem.Substrate)
+                    assertEquals(true, invalid.hasNonCanonicalUniversalWalletIrohaIdentity())
+                    assertEquals(true, invalid.isUniversalWalletIroha())
+                    assertEquals(null, invalid.universalWalletIrohaNetwork())
+                }
+            }
+        }
+        assertEquals(false, chain("other", Ecosystem.Substrate).hasNonCanonicalUniversalWalletIrohaIdentity())
+    }
+
     private fun chain(id: String, ecosystem: Ecosystem): Chain = mock(Chain::class.java).also { chain ->
         `when`(chain.id).thenReturn(id)
         `when`(chain.ecosystem).thenReturn(ecosystem)

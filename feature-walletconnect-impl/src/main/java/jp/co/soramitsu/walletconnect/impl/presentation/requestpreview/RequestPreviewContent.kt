@@ -19,6 +19,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import co.jp.soramitsu.feature_walletconnect_impl.R as WalletConnectR
 import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.compose.component.AccentButton
 import jp.co.soramitsu.common.compose.component.AttentionMessage
@@ -49,7 +50,10 @@ data class RequestPreviewViewState(
     /** One short warning when the dApp's site is unverified or differs from what it claims. */
     val originWarning: String? = null,
     /** Verify lists the dApp as a scam: nothing can be signed. */
-    val isBlocked: Boolean = false
+    val isBlocked: Boolean = false,
+    val canRefreshFee: Boolean = false,
+    val needsTransactionLookup: Boolean = false,
+    val retryResponse: Boolean = false
 ) {
     companion object {
         val default = RequestPreviewViewState(
@@ -70,6 +74,7 @@ data class RequestPreviewViewState(
 interface RequestPreviewScreenInterface {
     fun onClose()
     fun onSignClick()
+    fun onRefreshFeeClick()
     fun onTableItemClick(id: Int)
     fun onTableRowClick(id: Int)
 }
@@ -148,10 +153,18 @@ fun RequestPreviewContent(state: RequestPreviewViewState, callback: RequestPrevi
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp),
-                    text = stringResource(id = R.string.common_sign),
-                    enabled = state.summary != null && !state.summary.blocksSigning && !state.isBlocked,
+                    text = stringResource(
+                        when {
+                            state.retryResponse -> WalletConnectR.string.signing_retry_response
+                            state.canRefreshFee -> R.string.signing_refresh_fee
+                            state.needsTransactionLookup -> R.string.signing_check_transaction
+                            else -> R.string.common_sign
+                        }
+                    ),
+                    enabled = state.summary != null && (state.canRefreshFee || !state.summary.blocksSigning) &&
+                        !state.isBlocked && !state.loading,
                     loading = state.loading || state.summary == null,
-                    onClick = callback::onSignClick
+                    onClick = if (state.canRefreshFee) callback::onRefreshFeeClick else callback::onSignClick
                 )
 
                 MarginVertical(margin = 16.dp)
@@ -199,6 +212,7 @@ private fun RequestPreviewPreview() {
     val emptyCallback = object : RequestPreviewScreenInterface {
         override fun onClose() {}
         override fun onSignClick() {}
+        override fun onRefreshFeeClick() {}
         override fun onTableItemClick(id: Int) {}
         override fun onTableRowClick(id: Int) {}
     }

@@ -11,7 +11,7 @@ import org.bouncycastle.crypto.digests.SHA256Digest
 import org.bouncycastle.crypto.generators.HKDFBytesGenerator
 import org.bouncycastle.crypto.modes.ChaCha20Poly1305
 import org.bouncycastle.crypto.params.AEADParameters
-import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters
+import org.bouncycastle.math.ec.rfc8032.Ed25519
 import org.bouncycastle.crypto.params.Ed25519PublicKeyParameters
 import org.bouncycastle.crypto.params.HKDFParameters
 import org.bouncycastle.crypto.params.KeyParameter
@@ -131,18 +131,15 @@ internal object IrohaConnectCrypto {
 
     fun ed25519PublicKey(privateKeySeed: ByteArray): ByteArray {
         require(privateKeySeed.size == KEY_BYTES) { "Ed25519 private key seed must be 32 bytes" }
-        return Ed25519PrivateKeyParameters(privateKeySeed, 0).generatePublicKey().encoded
+        return ByteArray(KEY_BYTES).also { Ed25519.generatePublicKey(privateKeySeed, 0, it, 0) }
     }
 
     /** Signs and self-verifies, so a faulty signer can never hand a dApp an invalid signature. */
     fun ed25519Sign(privateKeySeed: ByteArray, message: ByteArray): ByteArray {
         require(privateKeySeed.size == KEY_BYTES) { "Ed25519 private key seed must be 32 bytes" }
-        val privateKey = Ed25519PrivateKeyParameters(privateKeySeed, 0)
-        val signer = Ed25519Signer()
-        signer.init(true, privateKey)
-        signer.update(message, 0, message.size)
-        val signature = signer.generateSignature()
-        check(ed25519Verify(privateKey.generatePublicKey().encoded, message, signature)) { "Ed25519 self-verification failed" }
+        val signature = ByteArray(SIGNATURE_BYTES)
+        Ed25519.sign(privateKeySeed, 0, message, 0, message.size, signature, 0)
+        check(ed25519Verify(ed25519PublicKey(privateKeySeed), message, signature)) { "Ed25519 self-verification failed" }
         return signature
     }
 

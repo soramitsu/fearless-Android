@@ -22,4 +22,5 @@
     <string name="cross_chain_route_inventory_minimum_select_route">Минимум: выберите конкретную исходную сеть, актив и сеть назначения</string>
     <string name="cross_chain_route_inventory_minimum_not_supplied">Минимум: не указан в этом каталоге</string>
     <string name="cross_chain_route_inventory_minimum_no_reviewed_value">Минимум: проверенное значение недоступно</string>
+    <string name="send_evm_replaced">Сеть окончательно подтвердила отмену или неудачную транзакцию с тем же значением nonce. Исходный платёж уже не может пройти.</string>
 </resources>

@@ -22,4 +22,5 @@
     <string name="cross_chain_route_inventory_minimum_select_route">Tối thiểu: chọn mạng nguồn, tài sản và mạng đích cụ thể</string>
     <string name="cross_chain_route_inventory_minimum_not_supplied">Tối thiểu: danh mục này không cung cấp</string>
     <string name="cross_chain_route_inventory_minimum_no_reviewed_value">Tối thiểu: không có giá trị đã được xem xét</string>
+    <string name="send_evm_replaced">Mạng đã xác nhận cuối cùng một giao dịch hủy hoặc một giao dịch thất bại có cùng nonce. Khoản thanh toán ban đầu không thể thực hiện được nữa.</string>
 </resources>
