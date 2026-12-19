@@ -19,6 +19,7 @@ import jp.co.soramitsu.account.impl.presentation.AccountRouter
 import jp.co.soramitsu.backup.domain.models.BackupAccountMeta
 import jp.co.soramitsu.backup.domain.models.BackupAccountType
 import jp.co.soramitsu.common.base.models.ErrorDialogState
+import jp.co.soramitsu.common.data.backup.WalletFileBackupAvailability
 import jp.co.soramitsu.common.model.UniversalWalletRegistry
 import jp.co.soramitsu.common.resources.ResourceManager
 import jp.co.soramitsu.common.utils.Event
@@ -210,9 +211,18 @@ class BackupWalletViewModelTest {
 
     @Test
     fun `encrypted file export checks PIN for the displayed wallet`() = runTest(dispatcher) {
-        val vm = checkedViewModel()
+        val vm = checkedViewModel(walletFileBackup = true)
+        assertTrue(vm.state.value.isFileBackupAvailable)
         vm.onEncryptedFileClick()
         verify { router.openWalletFileExport(WALLET_ID, onboarding = false, createPin = false) }
+    }
+
+    @Test
+    fun `encrypted file export is hidden and inert while the release switch is off`() = runTest(dispatcher) {
+        val vm = checkedViewModel()
+        assertFalse(vm.state.value.isFileBackupAvailable)
+        vm.onEncryptedFileClick()
+        verify(exactly = 0) { router.openWalletFileExport(any(), any(), any()) }
     }
 
     @Test
@@ -261,18 +271,19 @@ class BackupWalletViewModelTest {
             holdings(shown, shownCount), holdings(hidden, hiddenCount), holdings(shown + hidden, shownCount + hiddenCount))
     }
 
-    private fun newViewModel() = BackupWalletViewModel(
+    private fun newViewModel(walletFileBackup: Boolean = false) = BackupWalletViewModel(
         accountRouter = router,
         savedStateHandle = SavedStateHandle(mapOf(BackupWalletDialog.ACCOUNT_ID_KEY to WALLET_ID)),
         accountInteractor = interactor,
         accountDetailsInteractor = detailsInteractor,
         addressIconGenerator = mockk(relaxed = true),
         totalBalanceUseCase = totalBalanceUseCase,
-        resourceManager = resourceManager
+        resourceManager = resourceManager,
+        walletFileBackup = WalletFileBackupAvailability(walletFileBackup)
     ).also { viewModels += it }
 
-    private fun TestScope.checkedViewModel(): BackupWalletViewModel {
-        val vm = newViewModel()
+    private fun TestScope.checkedViewModel(walletFileBackup: Boolean = false): BackupWalletViewModel {
+        val vm = newViewModel(walletFileBackup)
         runCurrent()
         vm.onGoogleSignInSuccess()
         runCurrent()

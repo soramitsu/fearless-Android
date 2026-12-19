@@ -34,7 +34,9 @@ data class BackupWalletState(
     val isGoogleBackupAllowed: Boolean,
     val isMnemonicBackupSupported: Boolean,
     val isSeedBackupSupported: Boolean,
-    val isJsonBackupSupported: Boolean
+    val isJsonBackupSupported: Boolean,
+    // Encrypted file backups stay hidden while WalletFileBackupReleaseConfig is off.
+    val isFileBackupAvailable: Boolean = false
 ) {
     companion object {
         val Empty = BackupWalletState(
@@ -108,12 +110,14 @@ internal fun BackupWalletContent(
         Column(
             modifier = Modifier.verticalScroll(rememberScrollState())
         ) {
-            SettingsItem(
-                icon = painterResource(R.drawable.ic_key_24),
-                text = stringResource(R.string.wallet_file_create_action),
-                onClick = callback::onEncryptedFileClick
-            )
-            SettingsDivider()
+            if (state.isFileBackupAvailable) {
+                SettingsItem(
+                    icon = painterResource(R.drawable.ic_key_24),
+                    text = stringResource(R.string.wallet_file_create_action),
+                    onClick = callback::onEncryptedFileClick
+                )
+                SettingsDivider()
+            }
             if (state.isMnemonicBackupSupported) {
                 SettingsItem(
                     icon = painterResource(R.drawable.ic_pass_phrase_24),

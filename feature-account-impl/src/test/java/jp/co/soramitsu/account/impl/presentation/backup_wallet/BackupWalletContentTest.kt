@@ -47,7 +47,8 @@ class BackupWalletContentTest {
             BackupWalletState.Empty.copy(
                 walletItem = BackupWalletState.Empty.walletItem.copy(title = "Main"),
                 isSeedBackupSupported = true,
-                isGoogleBackupAllowed = true
+                isGoogleBackupAllowed = true,
+                isFileBackupAvailable = true
             ),
             googleAvailable = true
         )
@@ -97,6 +98,14 @@ class BackupWalletContentTest {
         compose.onNodeWithText(string(R.string.backup_wallet_show_raw_seed)).assertDoesNotExist()
         compose.onNodeWithText(string(R.string.backup_wallet_export_json)).assertDoesNotExist()
         compose.onNodeWithText(string(R.string.backup_wallet_backup_to_google)).assertDoesNotExist()
+    }
+
+    @Test
+    fun encryptedFileBackupIsHiddenWhileTheReleaseSwitchIsOff() {
+        render(BackupWalletState.Empty.copy(isSeedBackupSupported = true), googleAvailable = true)
+
+        compose.onNodeWithText(string(R.string.backup_wallet_show_mnemonic_phrase)).assertIsDisplayed()
+        compose.onNodeWithText(string(R.string.wallet_file_create_action)).assertDoesNotExist()
     }
 
     @Test

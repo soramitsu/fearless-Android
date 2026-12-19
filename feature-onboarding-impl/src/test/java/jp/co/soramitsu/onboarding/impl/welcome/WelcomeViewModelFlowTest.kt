@@ -17,6 +17,7 @@ import jp.co.soramitsu.account.api.domain.model.AccountType
 import jp.co.soramitsu.account.api.domain.model.AddAccountPayload
 import jp.co.soramitsu.account.api.domain.model.ImportMode
 import jp.co.soramitsu.backup.BackupService
+import jp.co.soramitsu.common.data.backup.WalletFileBackupAvailability
 import jp.co.soramitsu.common.data.network.AppLinksProvider
 import jp.co.soramitsu.common.model.WalletEcosystem
 import jp.co.soramitsu.fearless_utils.encrypt.mnemonic.Mnemonic
@@ -88,7 +89,7 @@ class WelcomeViewModelFlowTest {
     @After
     fun teardown() = Dispatchers.resetMain()
 
-    private fun viewModel() = WelcomeViewModel(
+    private fun viewModel(walletFileBackup: Boolean = false) = WelcomeViewModel(
         router,
         appLinks,
         SavedStateHandle(mapOf(WelcomeFragment.KEY_PAYLOAD to payload)),
@@ -98,10 +99,12 @@ class WelcomeViewModelFlowTest {
         repository,
         interactor,
         mockk(relaxed = true),
-        mockk(relaxed = true)
+        mockk(relaxed = true),
+        WalletFileBackupAvailability(walletFileBackup)
     )
 
-    private fun TestScope.started(): WelcomeViewModel = viewModel().also { runCurrent() }
+    private fun TestScope.started(walletFileBackup: Boolean = false): WelcomeViewModel =
+        viewModel(walletFileBackup).also { runCurrent() }
 
     @Test
     fun anExistingWalletSeesNewSlidesOnceAndThenUnlocks() = runTest(dispatcher) {
@@ -237,7 +240,8 @@ class WelcomeViewModelFlowTest {
 
     @Test
     fun encryptedRestoreUsesTheExistingPinWhenAvailable() = runTest(dispatcher) {
-        val vm = started()
+        val vm = started(walletFileBackup = true)
+        assertTrue(vm.state.value.allowWalletFileRestore)
         coEvery { interactor.isCodeSet() } returns false
         vm.encryptedFileRestoreClicked()
         runCurrent()
@@ -249,12 +253,61 @@ class WelcomeViewModelFlowTest {
     }
 
     @Test
-    fun tonCreationOffersEncryptedBackupOfTheNewUnbackedWalletAfterCheckingThePin() = runTest(dispatcher) {
+    fun encryptedRestoreIsHiddenAndInertWhileTheReleaseSwitchIsOff() = runTest(dispatcher) {
+        val vm = started()
+        assertFalse(vm.state.value.allowWalletFileRestore)
+        vm.encryptedFileRestoreClicked()
+        runCurrent()
+        verify(exactly = 0) { router.openWalletFileRestore(any(), any()) }
+    }
+
+    @Test
+    fun tonCreationMakesAnUnbackedTwentyFourWordWalletAndOpensMain() = runTest(dispatcher) {
         payload = WelcomeFragmentPayload(displayBack = false, createChainAccount = null, route = "WelcomeScreen")
         coEvery { interactor.generateMnemonic(Mnemonic.Length.TWENTY_FOUR) } returns listOf("alpha", "beta", "gamma")
         coEvery { interactor.createAccount(any()) } returns Result.success(7L)
         coEvery { interactor.isCodeSet() } returns true
         val vm = started()
+
+        vm.createAccountClicked(AccountType.Ton)
+        assertTrue(vm.showLoading.value)
+        runCurrent()
+
+        coVerifyOrder {
+            interactor.generateMnemonic(Mnemonic.Length.TWENTY_FOUR)
+            interactor.createAccount(AddAccountPayload.Ton(accountName = "Wallet", mnemonic = "alpha beta gamma", isBackedUp = false))
+        }
+        verify(exactly = 1) { router.openMain() }
+        verify(exactly = 0) { router.openCreatePincode() }
+        verify(exactly = 0) { router.openWalletFileExport(any(), any(), any()) }
+    }
+
+    @Test
+    fun tonCreationWithoutAPinCodeAsksForOneAndReusesTheWalletOnReturn() = runTest(dispatcher) {
+        payload = WelcomeFragmentPayload(displayBack = false, createChainAccount = null, route = "WelcomeScreen")
+        coEvery { interactor.generateMnemonic(any()) } returns listOf("alpha")
+        coEvery { interactor.createAccount(any()) } returns Result.success(7L)
+        coEvery { interactor.isCodeSet() } returns false
+        val vm = started()
+
+        vm.createAccountClicked(AccountType.Ton)
+        runCurrent()
+        vm.createAccountClicked(AccountType.Ton)
+        runCurrent()
+
+        verify(exactly = 2) { router.openCreatePincode() }
+        coVerify(exactly = 1) { interactor.createAccount(any()) }
+        verify(exactly = 0) { router.openMain() }
+        verify(exactly = 0) { router.openWalletFileExport(any(), any(), any()) }
+    }
+
+    @Test
+    fun tonCreationOffersEncryptedBackupOfTheNewUnbackedWalletAfterCheckingThePin() = runTest(dispatcher) {
+        payload = WelcomeFragmentPayload(displayBack = false, createChainAccount = null, route = "WelcomeScreen")
+        coEvery { interactor.generateMnemonic(Mnemonic.Length.TWENTY_FOUR) } returns listOf("alpha", "beta", "gamma")
+        coEvery { interactor.createAccount(any()) } returns Result.success(7L)
+        coEvery { interactor.isCodeSet() } returns true
+        val vm = started(walletFileBackup = true)
 
         vm.createAccountClicked(AccountType.Ton)
         assertTrue(vm.showLoading.value)
@@ -274,7 +327,7 @@ class WelcomeViewModelFlowTest {
         coEvery { interactor.generateMnemonic(any()) } returns listOf("alpha")
         coEvery { interactor.createAccount(any()) } returns Result.success(7L)
         coEvery { interactor.isCodeSet() } returns false
-        val vm = started()
+        val vm = started(walletFileBackup = true)
 
         vm.createAccountClicked(AccountType.Ton)
         runCurrent()

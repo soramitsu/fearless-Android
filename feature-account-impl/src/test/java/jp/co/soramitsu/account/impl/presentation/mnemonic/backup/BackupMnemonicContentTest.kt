@@ -107,6 +107,17 @@ class BackupMnemonicContentTest {
     }
 
     @Test
+    fun newWalletOffersNoEncryptedFileWhileTheReleaseSwitchIsOff() {
+        compose.setContent {
+            FearlessAppTheme { BackupMnemonicContent(state(false).copy(showFileBackup = false), true, callback) }
+        }
+
+        compose.onNodeWithText("alpha").assertIsDisplayed()
+        compose.onNodeWithText(string(R.string.btn_backup_with_google)).assertIsDisplayed()
+        compose.onNodeWithText(string(R.string.wallet_file_create_action)).assertDoesNotExist()
+    }
+
+    @Test
     fun advancedSectionEditsDerivationPathsAndOpensTheEncryptionChooser() {
         render(fromGoogle = false, googleAvailable = false)
 

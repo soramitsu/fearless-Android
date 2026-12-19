@@ -68,7 +68,7 @@ After code-owner review and publication of the signed catalog, verify the token 
 
 ## Encrypted wallet backup qualification
 
-On a test phone, enroll one new and one previously configured NFC YubiKey, cancel a scan, and try a duplicate key. Save an off-device copy, add a spare to a saved Android file, then restore the same signing addresses independently with each key on a replacement Android phone. Use a disposable wallet and test keys for PIN setup.
+On a test phone, enroll one new and one previously configured NFC YubiKey, cancel a scan, and try a duplicate key. Save an off-device copy, add a spare to a saved Android file, then restore the same signing addresses independently with each key on a replacement Android phone. Use a disposable wallet and test keys for PIN setup. Then set `WalletFileBackupReleaseConfig.WALLET_FILE_BACKUP_ENABLED` to `true` and restore the NFC permission and feature in the app manifest and the release permission allowlist; `WalletFileBackupManifestContractTest` checks that they agree.
 
 ## Android 4.3.10 (242)
 

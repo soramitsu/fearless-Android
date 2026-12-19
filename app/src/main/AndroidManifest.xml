@@ -2,8 +2,13 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <uses-feature android:name="android.hardware.nfc" android:required="false" />
-    <uses-permission android:name="android.permission.NFC" />
+    <!--
+        Encrypted wallet file backups with NFC YubiKeys are compiled off
+        (WalletFileBackupReleaseConfig.WALLET_FILE_BACKUP_ENABLED). Turning them on also needs
+        <uses-feature android:name="android.hardware.nfc" android:required="false" /> and
+        <uses-permission android:name="android.permission.NFC" /> here and in the release
+        permission allowlist (scripts/verify-android-aab-identity.sh).
+    -->
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.screen.portrait" android:required="false" />

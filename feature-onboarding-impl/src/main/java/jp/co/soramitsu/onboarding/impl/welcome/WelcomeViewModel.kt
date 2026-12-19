@@ -43,6 +43,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import jp.co.soramitsu.common.data.backup.WalletFileBackupAvailability
 
 @HiltViewModel
 class WelcomeViewModel @Inject constructor(
@@ -55,11 +56,15 @@ class WelcomeViewModel @Inject constructor(
     private val accountRepository: AccountRepository,
     private val interactor: AccountInteractor,
     private val resourceManager: ResourceManager,
-    private val updateSecurityNotice: UpdateSecurityNoticeTracker
+    private val updateSecurityNotice: UpdateSecurityNoticeTracker,
+    walletFileBackup: WalletFileBackupAvailability = WalletFileBackupAvailability()
 ) : BaseViewModel(), Browserable, WelcomeScreenInterface, OnboardingScreenCallback,
     OnboardingSplashScreenClickListener, SelectEcosystemScreenCallbacks {
 
     private val payload = savedStateHandle.get<WelcomeFragmentPayload>(KEY_PAYLOAD)!!
+
+    // Encrypted file backups stay hidden while WalletFileBackupReleaseConfig is off.
+    private val offersWalletFile = walletFileBackup.isEnabled && payload.createChainAccount == null
 
     private val _onboardingBackgroundState = MutableStateFlow<String?>(null)
     val onboardingBackground = _onboardingBackgroundState
@@ -74,13 +79,13 @@ class WelcomeViewModel @Inject constructor(
         WelcomeState(
             isLoading = it,
             isBackVisible = payload.displayBack,
-            allowWalletFileRestore = payload.createChainAccount == null,
+            allowWalletFileRestore = offersWalletFile,
             preinstalledFeatureEnabled = pendulumPreInstalledAccountsScenario.isFeatureEnabled()
         )
     }.stateIn(this, SharingStarted.Eagerly, WelcomeState(
         isLoading = false,
         isBackVisible = payload.displayBack,
-        allowWalletFileRestore = payload.createChainAccount == null,
+        allowWalletFileRestore = offersWalletFile,
         preinstalledFeatureEnabled = pendulumPreInstalledAccountsScenario.isFeatureEnabled()
     ))
 
@@ -135,7 +140,7 @@ class WelcomeViewModel @Inject constructor(
     }
 
     override fun encryptedFileRestoreClicked() {
-        if (payload.createChainAccount != null) return
+        if (!offersWalletFile) return
         viewModelScope.launch {
             router.openWalletFileRestore(onboarding = !payload.displayBack, hasPin = interactor.isCodeSet())
         }
@@ -334,7 +339,7 @@ class WelcomeViewModel @Inject constructor(
                     interactor.createAccount(AddAccountPayload.Ton("Wallet", mnemonic, false)).getOrThrow()
                         .also { savedStateHandle["created_ton_wallet_id"] = it }
                 }
-                if (payload.createChainAccount == null) {
+                if (offersWalletFile) {
                     router.openWalletFileExport(id, onboarding = true, createPin = !interactor.isCodeSet())
                 } else {
                     continueBasedOnCodeStatus()

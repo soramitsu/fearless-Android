@@ -20,6 +20,7 @@ import jp.co.soramitsu.account.impl.presentation.common.mixin.api.CryptoTypeChoo
 import jp.co.soramitsu.account.impl.presentation.mnemonic.confirm.ConfirmMnemonicPayload
 import jp.co.soramitsu.account.impl.presentation.view.advanced.encryption.model.CryptoTypeModel
 import jp.co.soramitsu.backup.BackupService
+import jp.co.soramitsu.common.data.backup.WalletFileBackupAvailability
 import jp.co.soramitsu.common.model.WalletEcosystem
 import jp.co.soramitsu.core.models.CryptoType
 import jp.co.soramitsu.feature_account_impl.R
@@ -72,12 +73,12 @@ class BackupMnemonicFlowTest {
         Dispatchers.resetMain()
     }
 
-    private suspend fun shown(types: List<WalletEcosystem>, walletId: Long? = null) = BackupMnemonicViewModel(
+    private suspend fun shown(types: List<WalletEcosystem>, walletId: Long? = null, walletFileBackup: Boolean = false) = BackupMnemonicViewModel(
         interactor, router, cryptoTypeChooser,
         SavedStateHandle(
             mapOf(BackupMnemonicScreenKeys.PAYLOAD_KEY to BackupMnemonicPayload(false, "Fresh", walletId, types))
         ),
-        backupService, VmTestFixtures.resourceManager()
+        backupService, VmTestFixtures.resourceManager(), WalletFileBackupAvailability(walletFileBackup)
     ).also { viewModels += it }.also { it.mnemonic.first { words -> words.isNotEmpty() } }
 
     @Test
@@ -126,7 +127,7 @@ class BackupMnemonicFlowTest {
     fun `file backup commits one unbacked wallet and retries the same ID after PIN cancellation`() = runTest(dispatcher) {
         coEvery { interactor.createAccount(any()) } returns Result.success(55L)
         coEvery { interactor.isCodeSet() } returns false
-        val vm = shown(listOf(WalletEcosystem.Substrate, WalletEcosystem.Ethereum))
+        val vm = shown(listOf(WalletEcosystem.Substrate, WalletEcosystem.Ethereum), walletFileBackup = true)
         vm.createEncryptedBackup("//hard", "")
         vm.createEncryptedBackup("//other", "")
         runCurrent()
@@ -149,8 +150,10 @@ class BackupMnemonicFlowTest {
             BackupMnemonicScreenKeys.PAYLOAD_KEY to BackupMnemonicPayload(false, "Fresh", null, listOf(WalletEcosystem.Substrate)),
             "encrypted_backup_wallet_id" to 55L
         ))
-        val vm = BackupMnemonicViewModel(interactor, router, cryptoTypeChooser, saved, backupService, VmTestFixtures.resourceManager())
-            .also { viewModels += it }
+        val vm = BackupMnemonicViewModel(
+            interactor, router, cryptoTypeChooser, saved, backupService, VmTestFixtures.resourceManager(),
+            WalletFileBackupAvailability(true)
+        ).also { viewModels += it }
         coEvery { interactor.isCodeSet() } returns false
         runCurrent()
         assertTrue(vm.state.value.fileWalletCommitted)
@@ -167,8 +170,22 @@ class BackupMnemonicFlowTest {
     }
 
     @Test
+    fun `file backup is not offered and creates nothing while the release switch is off`() = runTest(dispatcher) {
+        val vm = shown(listOf(WalletEcosystem.Substrate, WalletEcosystem.Ethereum))
+        runCurrent()
+        assertFalse(vm.isFileBackupAvailable)
+        assertFalse(vm.state.value.showFileBackup)
+        vm.createEncryptedBackup("//hard", "")
+        vm.onEncryptedFileClick()
+        runCurrent()
+        coVerify(exactly = 0) { interactor.createAccount(any()) }
+        verify(exactly = 0) { router.openWalletFileExport(any(), any(), any()) }
+        assertNull(vm.committedFileWallet.value)
+    }
+
+    @Test
     fun `file backup does not create a wallet when adding a chain account`() = runTest(dispatcher) {
-        val vm = shown(listOf(WalletEcosystem.Ethereum), walletId = 8L)
+        val vm = shown(listOf(WalletEcosystem.Ethereum), walletId = 8L, walletFileBackup = true)
         vm.onEncryptedFileClick()
         runCurrent()
         coVerify(exactly = 0) { interactor.createAccount(any()) }

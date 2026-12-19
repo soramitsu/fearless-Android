@@ -54,6 +54,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import jp.co.soramitsu.common.data.backup.WalletFileBackupAvailability
 import jp.co.soramitsu.account.api.presentation.create_backup_password.SaveBackupPayload
 
 @HiltViewModel
@@ -64,7 +65,8 @@ class BackupWalletViewModel @Inject constructor(
     private val accountDetailsInteractor: AccountDetailsInteractor,
     private val addressIconGenerator: AddressIconGenerator,
     private val totalBalanceUseCase: TotalBalanceUseCase,
-    private val resourceManager: ResourceManager
+    private val resourceManager: ResourceManager,
+    private val walletFileBackup: WalletFileBackupAvailability = WalletFileBackupAvailability()
 ) : BaseViewModel(), BackupWalletCallback {
 
     private val walletId = savedStateHandle.get<Long>(BackupWalletDialog.ACCOUNT_ID_KEY)!!
@@ -124,7 +126,8 @@ class BackupWalletViewModel @Inject constructor(
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    val state: MutableStateFlow<BackupWalletState> = MutableStateFlow(BackupWalletState.Empty)
+    val state: MutableStateFlow<BackupWalletState> =
+        MutableStateFlow(BackupWalletState.Empty.copy(isFileBackupAvailable = walletFileBackup.isEnabled))
 
     init {
         viewModelScope.launch {
@@ -234,6 +237,7 @@ class BackupWalletViewModel @Inject constructor(
     }
 
     override fun onEncryptedFileClick() {
+        if (!walletFileBackup.isEnabled) return
         accountRouter.openWalletFileExport(walletId, onboarding = false, createPin = false)
     }
 

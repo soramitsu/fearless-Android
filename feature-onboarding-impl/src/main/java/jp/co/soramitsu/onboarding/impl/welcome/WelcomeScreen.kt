@@ -70,7 +70,7 @@ import kotlinx.coroutines.flow.StateFlow
 data class WelcomeState(
     val isLoading: Boolean = false,
     val isBackVisible: Boolean = false,
-    val allowWalletFileRestore: Boolean = true,
+    val allowWalletFileRestore: Boolean = false,
     val preinstalledFeatureEnabled: Boolean = false
 )
 

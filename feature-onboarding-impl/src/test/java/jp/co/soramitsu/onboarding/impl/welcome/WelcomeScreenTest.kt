@@ -101,7 +101,7 @@ class WelcomeScreenTest {
 
     @Test
     fun withoutAnAccountTypeEveryEntryReportsItsOwnAction() {
-        show(WelcomeState())
+        show(WelcomeState(allowWalletFileRestore = true))
 
         tap(text(R.string.username_setup_title_2_0))
         tap(text(R.string.onboarding_restore_wallet))
@@ -115,6 +115,14 @@ class WelcomeScreenTest {
         absent(text(R.string.onboarding_preinstalled_wallet_button_text))
         compose.onAllNodesWithContentDescription(text(R.string.ux_back)).assertCountEquals(0)
         compose.activity.window.decorView.drawOnce()
+    }
+
+    @Test
+    fun encryptedFileRestoreIsHiddenWhileTheReleaseSwitchIsOff() {
+        show(WelcomeState())
+
+        compose.onNodeWithText(text(R.string.onboarding_restore_wallet)).performScrollTo().assertIsDisplayed()
+        absent(text(R.string.wallet_file_restore_action))
     }
 
     @Test

@@ -90,6 +90,8 @@ The Ethereum mainnet catalogs and bundled fallback identify XOR by the ERC-20 co
 
 Wallet creation and wallet settings offer an encrypted file backup. Each enrolled NFC YubiKey or the optional backup passphrase can independently recover the wallet. Android Keystore protects an optional local copy of the passphrase. To clear the backup reminder, reopen a matching copy outside phone storage. Any requested passphrase save must succeed and the wallet must still match the file. Importing an additional Ethereum signer prompts a fresh backup. Spare enrollment accepts verified Android wallets and offers first-time FIDO2 PIN setup on a compatible key. Recovery retains signing keys for unavailable networks and includes them in future file backups.
 
+Android 4.3.11 compiles this feature off until it is qualified with physical NFC keys. `WalletFileBackupReleaseConfig.WALLET_FILE_BACKUP_ENABLED` is `false`, so the settings action, the offer during wallet creation, the welcome screen's restore button and the file screen route are hidden or inert, and the app requests no NFC permission. The code and its unit tests stay in the build. Importing an additional Ethereum signer still clears the wallet's backed-up mark.
+
 ## Android 4.3.10 (242) crash fix
 
 A view 1768 px wide, such as an unfolded Galaxy Z Fold3, closed the app at every launch while the launch clip played

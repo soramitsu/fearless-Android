@@ -28,6 +28,7 @@ import jp.co.soramitsu.backup.GoogleSignInResult
 import jp.co.soramitsu.common.base.BaseViewModel
 import jp.co.soramitsu.common.compose.component.MnemonicWordModel
 import jp.co.soramitsu.common.compose.component.mapMnemonicToMnemonicWords
+import jp.co.soramitsu.common.data.backup.WalletFileBackupAvailability
 import jp.co.soramitsu.common.data.storage.pin.WalletSessionLock
 import jp.co.soramitsu.common.model.WalletEcosystem
 import jp.co.soramitsu.common.resources.ResourceManager
@@ -56,7 +57,8 @@ class BackupMnemonicViewModel @Inject constructor(
     private val cryptoTypeChooserMixin: CryptoTypeChooserMixin,
     private val savedStateHandle: SavedStateHandle,
     private val backupService: BackupService,
-    private val resourceManager: ResourceManager
+    private val resourceManager: ResourceManager,
+    walletFileBackup: WalletFileBackupAvailability = WalletFileBackupAvailability()
 ) : BaseViewModel(),
     BackupMnemonicCallback,
     CryptoTypeChooserMixin by cryptoTypeChooserMixin {
@@ -64,7 +66,7 @@ class BackupMnemonicViewModel @Inject constructor(
     private val payload =
         savedStateHandle.get<BackupMnemonicPayload>(BackupMnemonicScreenKeys.PAYLOAD_KEY)!!
     val walletId = payload.walletId
-    val isFileBackupAvailable = walletId == null && !payload.isFromGoogleBackup
+    val isFileBackupAvailable = walletFileBackup.isEnabled && walletId == null && !payload.isFromGoogleBackup
     private var creatingForFile = false
     val committedFileWallet = savedStateHandle.getStateFlow<Long?>("encrypted_backup_wallet_id", null)
     private val committedFileWalletId get() = committedFileWallet.value
