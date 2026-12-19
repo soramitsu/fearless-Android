@@ -246,8 +246,8 @@
     "name": "Kusama AssetHub",
     "externalApi": {
       "history": {
-        "type": "giantsquid",
-        "url": "https://squid-statemine-api.squid.tachi.soramitsu.co.jp/graphql"
+        "type": "subquery",
+        "url": "https://subquery-history-kusama-ah-prod.novasama-tech.org"
       },
       "explorers": [
         {
@@ -516,10 +516,6 @@
     "name": "Acala",
     "paraId": "2000",
     "externalApi": {
-      "history": {
-        "type": "giantsquid",
-        "url": "https://squid-acala-api.squid.tachi.soramitsu.co.jp/graphql"
-      },
       "explorers": [
         {
           "type": "subscan",
@@ -739,10 +735,6 @@
     "name": "Karura",
     "paraId": "2000",
     "externalApi": {
-      "history": {
-        "type": "giantsquid",
-        "url": "https://squid-karura-api.squid.tachi.soramitsu.co.jp/graphql"
-      },
       "explorers": [
         {
           "type": "subscan",
@@ -1187,10 +1179,6 @@
         "type": "subsquid",
         "url": "https://squid.subsquid.io/fearless-moonriver-1/v/v2/graphql"
       },
-      "history": {
-        "type": "giantsquid",
-        "url": "https://squid-moonriver-api.squid.tachi.soramitsu.co.jp/graphql"
-      },
       "explorers": [
         {
           "type": "subscan",
@@ -1336,10 +1324,6 @@
     "paraId": "2007",
     "name": "Shiden",
     "externalApi": {
-      "history": {
-        "type": "giantsquid",
-        "url": "https://squid-shiden-api.squid.tachi.soramitsu.co.jp/graphql"
-      },
       "explorers": [
         {
           "type": "subscan",
@@ -1634,10 +1618,6 @@
     "paraId": "2004",
     "name": "Khala",
     "externalApi": {
-      "history": {
-        "type": "giantsquid",
-        "url": "https://squid-khala-api.squid.tachi.soramitsu.co.jp/graphql"
-      },
       "explorers": [
         {
           "type": "subscan",
@@ -1694,10 +1674,6 @@
     "paraId": "2086",
     "name": "KILT Spiritnet",
     "externalApi": {
-      "history": {
-        "type": "giantsquid",
-        "url": "https://squid-kilt-api.squid.tachi.soramitsu.co.jp/graphql"
-      },
       "explorers": [
         {
           "type": "subscan",
@@ -1743,10 +1719,6 @@
     "paraId": "2084",
     "name": "Calamari",
     "externalApi": {
-      "history": {
-        "type": "giantsquid",
-        "url": "https://squid-calamari-api.squid.tachi.soramitsu.co.jp/graphql"
-      },
       "explorers": [
         {
           "type": "subscan",
@@ -1993,10 +1965,6 @@
     "paraId": "2087",
     "name": "Picasso",
     "externalApi": {
-      "history": {
-        "type": "giantsquid",
-        "url": "https://squid-picasso-api.squid.tachi.soramitsu.co.jp/graphql"
-      },
       "explorers": [
         {
           "type": "subscan",
@@ -2045,10 +2013,6 @@
     "paraId": "2088",
     "name": "Altair",
     "externalApi": {
-      "history": {
-        "type": "giantsquid",
-        "url": "https://squid-altair-api.squid.tachi.soramitsu.co.jp/graphql"
-      },
       "explorers": [
         {
           "type": "subscan",
@@ -2175,8 +2139,8 @@
     "name": "Astar",
     "externalApi": {
       "history": {
-        "type": "giantsquid",
-        "url": "https://squid-astar-api.squid.tachi.soramitsu.co.jp/graphql"
+        "type": "subquery",
+        "url": "https://subquery-history-astar-prod.novasama-tech.org"
       },
       "explorers": [
         {
@@ -2298,10 +2262,6 @@
     "paraId": "2012",
     "name": "Parallel",
     "externalApi": {
-      "history": {
-        "type": "giantsquid",
-        "url": "https://squid-parallel-api.squid.tachi.soramitsu.co.jp/graphql"
-      },
       "explorers": [
         {
           "type": "subscan",
@@ -2470,12 +2430,7 @@
     "parentId": "b0a8d493285c2df73290dfb7e61f870f17b41801197a149ca93654499ea3dafe",
     "paraId": "2090",
     "name": "Basilisk",
-    "externalApi": {
-      "history": {
-        "type": "giantsquid",
-        "url": "https://squid-basilisk-api.squid.tachi.soramitsu.co.jp/graphql"
-      }
-    },
+    "externalApi": {},
     "assets": [
       {
         "id": "7dae28e2-9f5e-49ff-9140-aa750a9579ea",
@@ -2538,10 +2493,6 @@
       "staking": {
         "type": "subsquid",
         "url": "https://squid.subsquid.io/fearless-x-moonbeam/v/v2/graphql"
-      },
-      "history": {
-        "type": "giantsquid",
-        "url": "https://squid-moonbeam-api.squid.tachi.soramitsu.co.jp/graphql"
       },
       "explorers": [
         {
@@ -2858,11 +2809,7 @@
           ],
           "url": "https://robonomics.subscan.io/{type}/{value}"
         }
-      ],
-      "history": {
-        "type": "giantsquid",
-        "url": "https://squid-robonomics-api.squid.tachi.soramitsu.co.jp/graphql"
-      }
+      ]
     },
     "assets": [
       {
@@ -2912,12 +2859,7 @@
     "parentId": "91b171bb158e2d3848fa23a9f1c25182fb8e20313b2c1eb49219da7a70ce90c3",
     "paraId": "2101",
     "name": "Subsocial",
-    "externalApi": {
-      "history": {
-        "type": "giantsquid",
-        "url": "https://squid-subsocial-api.squid.tachi.soramitsu.co.jp/graphql"
-      }
-    },
+    "externalApi": {},
     "assets": [
       {
         "id": "07f9e907-d099-4893-a67b-96cb2fe63049",
@@ -2946,12 +2888,7 @@
     "parentId": "91b171bb158e2d3848fa23a9f1c25182fb8e20313b2c1eb49219da7a70ce90c3",
     "paraId": "2092",
     "name": "Zeitgeist",
-    "externalApi": {
-      "history": {
-        "type": "giantsquid",
-        "url": "https://squid-zeitgeist-api.squid.tachi.soramitsu.co.jp/graphql"
-      }
-    },
+    "externalApi": {},
     "assets": [
       {
         "id": "2246fe14-4ec4-460c-8d92-e15bd337f8af",
@@ -2983,8 +2920,8 @@
     "name": "Hydration",
     "externalApi": {
       "history": {
-        "type": "giantsquid",
-        "url": "https://squid-hydradx-api.squid.tachi.soramitsu.co.jp/graphql"
+        "type": "subquery",
+        "url": "https://subquery-history-hydra-prod.novasama-tech.org"
       },
       "explorers": [
         {
@@ -3091,10 +3028,6 @@
     "paraId": "2031",
     "name": "Centrifuge",
     "externalApi": {
-      "history": {
-        "type": "giantsquid",
-        "url": "https://squid-centrifuge-api.squid.tachi.soramitsu.co.jp/graphql"
-      },
       "explorers": [
         {
           "type": "subscan",
@@ -3230,12 +3163,7 @@
     "parentId": "b0a8d493285c2df73290dfb7e61f870f17b41801197a149ca93654499ea3dafe",
     "paraId": "2106",
     "name": "Litmus",
-    "externalApi": {
-      "history": {
-        "type": "giantsquid",
-        "url": "https://squid-litmus-api.squid.tachi.soramitsu.co.jp/graphql"
-      }
-    },
+    "externalApi": {},
     "assets": [
       {
         "id": "15076759-6a5b-4cd6-b84c-e64842f094e5",
@@ -3263,12 +3191,7 @@
     "disabled": false,
     "chainId": "3920bcb4960a1eef5580cd5367ff3f430eef052774f78468852f7b9cb39f8a3c",
     "name": "Polkadex Main Network",
-    "externalApi": {
-      "history": {
-        "type": "giantsquid",
-        "url": "https://squid-polkadex-api.squid.tachi.soramitsu.co.jp/graphql"
-      }
-    },
+    "externalApi": {},
     "assets": [
       {
         "id": "5502c9cb-14f7-4de8-a35d-71263dc3f78f",
@@ -3341,12 +3264,7 @@
     "parentId": "91b171bb158e2d3848fa23a9f1c25182fb8e20313b2c1eb49219da7a70ce90c3",
     "paraId": "2043",
     "name": "OriginTrail Parachain",
-    "externalApi": {
-      "history": {
-        "type": "giantsquid",
-        "url": "https://squid-origintrail-api.squid.tachi.soramitsu.co.jp/graphql"
-      }
-    },
+    "externalApi": {},
     "assets": [
       {
         "id": "af5bf9f0-0009-4cf8-98ed-b988268c94f1",
@@ -3428,8 +3346,8 @@
     "name": "Bifrost Polkadot",
     "externalApi": {
       "history": {
-        "type": "giantsquid",
-        "url": "https://squid-bifrostpolkadot-api.squid.tachi.soramitsu.co.jp/graphql"
+        "type": "subquery",
+        "url": "https://subquery-history-bifrost-polkadot-prod.novasama-tech.org"
       },
       "explorers": [
         {
@@ -3508,12 +3426,7 @@
     "parentId": "91b171bb158e2d3848fa23a9f1c25182fb8e20313b2c1eb49219da7a70ce90c3",
     "paraId": "2013",
     "name": "Litentry",
-    "externalApi": {
-      "history": {
-        "type": "giantsquid",
-        "url": "https://squid-litentry-api.squid.tachi.soramitsu.co.jp/graphql"
-      }
-    },
+    "externalApi": {},
     "assets": [
       {
         "id": "10de552c-20cb-4a86-9bf8-cf5827ca2f71",
@@ -3547,12 +3460,7 @@
     "parentId": "91b171bb158e2d3848fa23a9f1c25182fb8e20313b2c1eb49219da7a70ce90c3",
     "paraId": "2035",
     "name": "Phala",
-    "externalApi": {
-      "history": {
-        "type": "giantsquid",
-        "url": "https://squid-phala-api.squid.tachi.soramitsu.co.jp/graphql"
-      }
-    },
+    "externalApi": {},
     "assets": [
       {
         "id": "50add3d2-baa6-4bf3-9995-e6532ad51726",
@@ -3587,10 +3495,6 @@
     "paraId": "2019",
     "name": "Composable Finance",
     "externalApi": {
-      "history": {
-        "type": "giantsquid",
-        "url": "https://squid-composable-api.squid.tachi.soramitsu.co.jp/graphql"
-      },
       "explorers": [
         {
           "type": "subscan",
@@ -3635,12 +3539,7 @@
     "parentId": "b0a8d493285c2df73290dfb7e61f870f17b41801197a149ca93654499ea3dafe",
     "paraId": "2119",
     "name": "Bajun Kusama",
-    "externalApi": {
-      "history": {
-        "type": "giantsquid",
-        "url": "https://squid-bajun-api.squid.tachi.soramitsu.co.jp/graphql"
-      }
-    },
+    "externalApi": {},
     "assets": [
       {
         "id": "cbf84703-ba1d-4a39-ab5e-424756c91422",
@@ -3673,12 +3572,7 @@
     "parentId": "b0a8d493285c2df73290dfb7e61f870f17b41801197a149ca93654499ea3dafe",
     "paraId": "2113",
     "name": "Kabocha",
-    "externalApi": {
-      "history": {
-        "type": "giantsquid",
-        "url": "https://squid-kabocha-api.squid.tachi.soramitsu.co.jp/graphql"
-      }
-    },
+    "externalApi": {},
     "assets": [
       {
         "id": "898eb0a1-ede6-437a-97b7-e92407db985f",
@@ -4323,12 +4217,7 @@
     "parentId": "b0a8d493285c2df73290dfb7e61f870f17b41801197a149ca93654499ea3dafe",
     "paraId": "2124",
     "name": "Amplitude",
-    "externalApi": {
-      "history": {
-        "type": "giantsquid",
-        "url": "https://squid-amplitude-api.squid.tachi.soramitsu.co.jp/graphql"
-      }
-    },
+    "externalApi": {},
     "assets": [
       {
         "id": "b2e6c029-ae73-46f9-9660-51d7034ddc53",
@@ -4395,10 +4284,6 @@
     "paraId": "2046",
     "name": "Darwinia2",
     "externalApi": {
-      "history": {
-        "type": "giantsquid",
-        "url": "https://squid-darwinia-api.squid.tachi.soramitsu.co.jp/graphql"
-      },
       "explorers": [
         {
           "type": "subscan",
@@ -6074,12 +5959,7 @@
     "rank": 10,
     "paraId": "2094",
     "name": "Pendulum",
-    "externalApi": {
-      "history": {
-        "type": "giantsquid",
-        "url": "https://squid-pendulum-api.squid.tachi.soramitsu.co.jp/graphql"
-      }
-    },
+    "externalApi": {},
     "assets": [
       {
         "id": "ebf2822f-2dd4-4f59-aeb3-ae7defa53932",
@@ -9223,7 +9103,7 @@
     ],
     "icon": "https://raw.githubusercontent.com/soramitsu/fearless-Android/master/remote-config/assets/icons/tokens/coloured/TON.svg",
     "addressPrefix": 0,
-    "tonBridgeUrl": "https://fearless-ton-bridge.tachi.soramitsu.co.jp/bridge",
+    "tonBridgeUrl": "https://connect.ton.org/bridge",
     "options": [
       "remoteAssets"
     ]
@@ -9271,7 +9151,7 @@
     ],
     "icon": "https://raw.githubusercontent.com/soramitsu/fearless-Android/master/remote-config/assets/icons/tokens/coloured/TON.svg",
     "addressPrefix": 0,
-    "tonBridgeUrl": "https://fearless-ton-bridge.tachi.soramitsu.co.jp/bridge",
+    "tonBridgeUrl": "https://connect.ton.org/bridge",
     "options": [
       "remoteAssets",
       "testnet"

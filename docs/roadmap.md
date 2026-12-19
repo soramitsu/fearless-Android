@@ -2,6 +2,14 @@
 
 # Roadmap & Technical Debt
 
+## Wallet service endpoints — 19 December 2026
+
+Keep optional history absent on the 27 affected chains without a confirmed
+replacement. Restore each provider only after checking network identity,
+freshness, wallet query compatibility, pagination and representative response
+times. Verify TON Connect pairing and reconnection on a device after the
+production catalog refresh.
+
 ## Local app instrumentation profiles — 26 October 2026
 
 The full local runner now distinguishes ordinary portable tests, mandatory

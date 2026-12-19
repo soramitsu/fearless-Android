@@ -2,6 +2,20 @@
 
 # Status Summary
 
+## Wallet service endpoints — 19 December 2026
+
+The three Android v13 catalogs retire 31 Tachi transaction history URLs each.
+Kusama AssetHub, Astar, Hydration and Bifrost Polkadot use SubQuery.
+The other affected chains omit the unavailable history service. Chain enablement,
+RPC nodes, staking providers, assets and explorer links are unchanged.
+TON mainnet and testnet use the public TON Connect bridge. Users may need
+to reconnect dApps after the next successful catalog refresh.
+
+These changes reach clients using the Android-owned catalog after publication
+on master. The XCM route snapshot remains pinned and supplies no history
+or TON Connect service. A release using a signed catalog needs its own
+verified manifest before publication.
+
 ## Local app instrumentation profiles — 26 October 2026
 
 The full local runner now distinguishes ordinary portable tests, mandatory
