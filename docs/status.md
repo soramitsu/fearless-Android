@@ -2,6 +2,12 @@
 
 # Status Summary
 
+## Unbond confirmation test — 20 December 2026
+
+The stale-review test now waits for both the rejection dialog and the first
+fee status. It still requires a fee error, no transaction construction and
+no submission. The wallet's confirmation logic is unchanged.
+
 ## Wallet service endpoints — 19 December 2026
 
 The three Android v13 catalogs retire 31 Tachi transaction history URLs each.

@@ -2,6 +2,12 @@
 
 # Roadmap & Technical Debt
 
+## Unbond confirmation test — 20 December 2026
+
+Keep the immediate click after the bonded balance becomes unavailable.
+Check that the stale review is rejected even when the background fee
+update arrives after the dialog.
+
 ## Wallet service endpoints — 19 December 2026
 
 Keep optional history absent on the 27 affected chains without a confirmed
