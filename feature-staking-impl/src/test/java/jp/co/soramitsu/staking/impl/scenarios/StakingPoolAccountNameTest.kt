@@ -28,6 +28,8 @@ class StakingPoolAccountNameTest {
     private val accountId = ByteArray(32) { 4 }
     private val address = accountId.toAddress(0)
     private val chain = mock<Chain> {
+        // A real chain always has an ID; address helpers read it to tell native-key chains apart.
+        on { id } doReturn "polkadot-pool-test"
         on { ecosystem } doReturn Ecosystem.Substrate
         on { isEthereumBased } doReturn false
     }

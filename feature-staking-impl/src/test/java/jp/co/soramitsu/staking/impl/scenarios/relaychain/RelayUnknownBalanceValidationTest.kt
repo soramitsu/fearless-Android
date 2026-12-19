@@ -32,6 +32,8 @@ class RelayUnknownBalanceValidationTest {
     private val scenario = mock<StakingRelayChainScenarioInteractor>(defaultAnswer = Answers.CALLS_REAL_METHODS)
     private val asset = mock<Asset>()
     private val stateChain = mock<Chain> {
+        // A real chain always has an ID; address helpers read it to tell native-key chains apart.
+        on { id } doReturn "westend-relay-test"
         on { ecosystem } doReturn Ecosystem.Substrate
         on { addressPrefix } doReturn 42
     }
