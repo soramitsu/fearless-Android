@@ -8,6 +8,17 @@ All notable changes to this project will be documented in this file.
 - Testnet balances and history stay separate from mainnet. Test tokens do not contribute to your wallet value.
 - Choose Testnet when connecting to a TON app. Existing connections stay on mainnet.
 - Mainnet transfers now reject testnet-only addresses.
+- Bitcoin can pay legacy (P2PKH), P2SH, native SegWit (P2WPKH, P2WSH) and Taproot addresses, with fees, dust checks
+  and Send Max worked out for the recipient. Receive can share a BIP21 payment request for an amount.
+- Bitcoin balances and history cover every used receive and change address, and wrapped SegWit (BIP49) accounts can be
+  recovered.
+- Solana sends Token-2022 tokens without extensions and checks the mint and token accounts before quoting and signing.
+  Solana history reads finalized transactions.
+- SORA Taira Testnet and SORA Minamoto Mainnet show balances, Receive and history. Native SORA sends stay paused.
+- Ethereum, WalletConnect and Polkaswap transactions that were interrupted can be checked after a restart without
+  sending them again.
+- Pendulum transactions are signed with the network's metadata hash.
+- Refreshed and verified network node lists.
 
 ## 4.3.10 (242)
 

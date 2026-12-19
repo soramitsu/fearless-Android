@@ -1,3 +1,7 @@
+## Android 4.3.11 (243) integration — 19 December 2026
+
+`release/android-4.3.11` combines the TON Mainnet and Testnet candidate with the 6-14 December payment work (Bitcoin recipients of every script type, BIP21 requests, BIP49 recovery, Solana Token-2022, SORA Taira and Minamoto reads, Nexus v2 fee receipts, Minamoto pairing checks and restart-safe EVM, WalletConnect and Polkaswap recovery), Pendulum metadata-hash signing (#1282), the verified catalog tests of #1288 and the wallet file backup code of #1290, compiled off. Native SORA sends, production XCM and bridge transfers stay off. Room schema 84 and version 4.3.11 (243) are unchanged. See [the release notes](releases/4.3.11.md).
+
 ## Android TON Mainnet and Testnet — 14 December 2026
 
 Android supplies TON Mainnet (`-239`) and TON Testnet (`-3`) even when the signed catalog omits a network or a refresh fails. A TON-only wallet opens on mainnet by default and remembers a testnet selection. Select the network in the wallet header, or enable Show testnets in Manage assets. Both networks keep the existing V4R2 wallet and the historical native asset ID. Chain IDs separate balances, Jettons and history. Testnet assets have no fiat price and stay out of the portfolio total.
