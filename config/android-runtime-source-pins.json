@@ -227,7 +227,7 @@
       "src/main/java/jp/co/soramitsu/fearless_utils/scale/utils/Ext.kt": "6f549436e82ff540d0ec1d04af3c79788b020f74843a82b05d06ca1852a6d4df",
       "src/main/java/jp/co/soramitsu/fearless_utils/ss58/SS58Encoder.kt": "f98ecb31af0c99cd509de98cafd44aa5b380bf9f6ae31ca6c8408bcc356a09b0",
       "src/main/java/jp/co/soramitsu/fearless_utils/wsrpc/CoroutineAdapter.kt": "700f021cab784cb223a9034c3b51fb9c9b54b4afef8299d4c6cdc1fea39c5565",
-      "src/main/java/jp/co/soramitsu/fearless_utils/wsrpc/SocketService.kt": "63176a8044c7138023b3ade53734cc8371e78943c08d3d6f6ee9f3b285a7b81d",
+      "src/main/java/jp/co/soramitsu/fearless_utils/wsrpc/SocketService.kt": "13205bdc05088bb22c803031390d06919cb5c8f205decfbc3ad583a69d648ca3",
       "src/main/java/jp/co/soramitsu/fearless_utils/wsrpc/exception/ConnectionClosedException.kt": "91a770c941b80bb37906cd1f18d1a62eacb9a393a1cbe38c07c9f236e39044bc",
       "src/main/java/jp/co/soramitsu/fearless_utils/wsrpc/exception/RpcException.kt": "e187cbdef302a074371e4f846a7220a9e40c14155fc82f213121e7f402ab8ed6",
       "src/main/java/jp/co/soramitsu/fearless_utils/wsrpc/logging/Logger.kt": "bcf9d18b83e64a952a2fe4db644c6fe28fc3d3fb7aa88879848edf3c815d3ad0",

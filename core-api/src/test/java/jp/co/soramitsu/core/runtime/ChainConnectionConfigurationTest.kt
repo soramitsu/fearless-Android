@@ -25,8 +25,10 @@ import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
 
 class ChainConnectionConfigurationTest {
     private val a = ChainNode("wss://a.invalid/", "A", true, true)
@@ -38,6 +40,8 @@ class ChainConnectionConfigurationTest {
         var permission = ExternalRequirement.ALLOWED
         var current = true
         var mappings = 0
+        // Runs when the service starts a socket, under the service lock, as connectAsynchronously does.
+        var onConnectAsync: (Peer) -> Unit = {}
         val service: SocketService
         val connection: ChainConnection
         init {
@@ -48,7 +52,10 @@ class ChainConnectionConfigurationTest {
                     peer.listener = it.getArgument(0)
                     peer.socket
                 }
-                `when`(peer.socket.connectAsynchronously()).thenReturn(peer.socket)
+                `when`(peer.socket.connectAsynchronously()).thenAnswer {
+                    onConnectAsync(peer)
+                    peer.socket
+                }
                 peer.socket
             }
             val logger = object : Logger { override fun log(message: String?) {}
@@ -63,7 +70,8 @@ class ChainConnectionConfigurationTest {
             `when`(it.id).thenReturn(id)
             `when`(it.nodes).thenReturn(nodes)
         }
-        fun reconcile(nodes: List<ChainNode>) = connection.reconcile(chain(nodes), permission) { current }
+        fun reconcile(nodes: List<ChainNode>, isCurrent: () -> Boolean = { current }) =
+            connection.reconcile(chain(nodes), permission, isCurrent)
         fun connected(peer: Peer = peers.last()) = peer.listener.onConnected(peer.socket, mutableMapOf())
         fun disconnected(peer: Peer = peers.last()) = peer.listener.onStateChanged(peer.socket, WebSocketState.CLOSED)
     }
@@ -82,6 +90,36 @@ class ChainConnectionConfigurationTest {
         assertTrue(status.isCurrentFor(b))
         assertFalse(status.toString().contains("public-test-credential"))
         assertFalse(status.toString().contains(b.url))
+    }
+
+    // A socket can connect as soon as configure starts it. Its CONNECTED publication must not be overwritten by the
+    // connecting state that configure saw, or the chain stays pending with an open connection.
+    @Test fun aSocketThatConnectsBeforeReconcilePublishesStaysConnected() {
+        val h = Harness(listOf(a))
+        val reconciling = Thread.currentThread()
+        val replyHeld = CountDownLatch(1)
+        val socketReported = CountDownLatch(1)
+        var socketThread: Thread? = null
+        h.onConnectAsync = { peer ->
+            socketThread = Thread {
+                // The socket reports once reconcile holds its reply outside the service lock, or after a bound.
+                replyHeld.await(300, TimeUnit.MILLISECONDS)
+                h.connected(peer)
+                socketReported.countDown()
+            }.apply { start() }
+        }
+        h.reconcile(listOf(a)) {
+            // Reconcile is about to publish outside the service lock: let the socket's report land first.
+            if (Thread.currentThread() === reconciling && h.peers.isNotEmpty() && !Thread.holdsLock(h.service)) {
+                replyHeld.countDown()
+                socketReported.await(300, TimeUnit.MILLISECONDS)
+            }
+            true
+        }
+        checkNotNull(socketThread).join(5000)
+        val status = h.connection.runtime.value
+        assertEquals(EndpointRuntimeStatus.Phase.CONNECTED, status.phase)
+        assertTrue(status.isCurrentFor(a))
     }
 
     @Test fun missingSelectionStopsAnExistingConnectionWithoutFallback() {

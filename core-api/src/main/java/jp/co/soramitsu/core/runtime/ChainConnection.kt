@@ -99,7 +99,9 @@ class ChainConnection(
         binding = next
         runtimeFlow.value = status(EndpointRuntimeStatus.Phase.PENDING, next)
         val applied = socketService.configure(configuration, mapped, externalRequirement == ExternalRequirement.ALLOWED)
-        if (applied != null) publish(applied)
+        // The socket can connect as soon as configure starts it, and the observer publishes that under the service
+        // lock. The reply configure returned may predate it, so publish a snapshot read under the same lock instead.
+        if (applied != null) socketService.withConfigurationSnapshot { publish(it) }
     }
 
     /** Consumes the global requirement without recursively writing to that flow. */

@@ -23,6 +23,8 @@ import jp.co.soramitsu.tonconnect.impl.presentation.pauseTonSigning
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -93,6 +95,11 @@ class TonConnectionProofPauseTest {
 
     @Test
     fun testnetChoiceIsSharedByProofAndConnectReply() = runTest(dispatcher) {
+        // The wallet list is built on a background thread and can arrive late, as it does on a busy device.
+        every { accountInteractor.lightMetaAccountsFlow() } returns flow {
+            Thread.sleep(LATE_WALLET_LIST_MS)
+            emit(emptyList())
+        }
         coEvery { interactor.getChain(true) } returns mockk(relaxed = true)
         coEvery { interactor.requestProof(7L, app, "payload", true) } returns mockk()
         every { JsonBuilder.connectEventSuccess(any(), any(), any(), true) } returns mockk<JSONObject> {
@@ -101,7 +108,8 @@ class TonConnectionProofPauseTest {
         val vm = create(proofPayload = "payload")
         runCurrent()
         vm.onTestnetChanged(true)
-        runCurrent()
+        // Approve ignores a tap until the screen shows the chosen network, so tap only once it does.
+        vm.state.first { it.testnet }
         vm.onApproveClick()
         runCurrent()
         coVerify(exactly = 1) { interactor.requestProof(7L, app, "payload", true) }
@@ -158,4 +166,8 @@ class TonConnectionProofPauseTest {
             )
         )
     ).also(viewModels::add)
+
+    private companion object {
+        const val LATE_WALLET_LIST_MS = 300L
+    }
 }
