@@ -1,3 +1,7 @@
+## EVM refused re-send check — 21 December 2026
+
+On a device with two nodes for one EVM network, lose the reply to a payment's broadcast on the first, then make the second refuse the same payment sent again (for example with a base fee above its cap). Check that another payment is still refused until the first settles. Repeat for an NFT transfer and a WalletConnect request.
+
 ## EVM send cancel checks — 21 December 2026
 
 On a device, make an ETH payment's first broadcast fail to reach any node, then check that the next send is refused with "Cancel earlier payment". Cancel it, check that the confirmation shows the fee, and that once the cancel lands the next send says the earlier payment was cancelled and then goes through. Repeat on Arbitrum and for an NFT transfer and a WalletConnect request.

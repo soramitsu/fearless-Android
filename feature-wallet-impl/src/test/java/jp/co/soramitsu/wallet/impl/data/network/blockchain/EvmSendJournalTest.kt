@@ -480,6 +480,65 @@ class EvmSendJournalTest {
         assertNull(journal.pending(transfer))
     }
 
+    // The payment signed again with its recorded nonce and the same fees is the same bytes. A node's definite refusal of
+    // them says nothing of the first broadcast, which may still be in another pool. Before the fix the refusal dropped
+    // the gate and status records, and another payment was signed with the next nonce: both could land.
+    @Test fun aRefusalOfTheSameBytesSentAgainKeepsBothRecords() = runBlocking {
+        unknown()
+        latestNonce("0x9")
+        assertEquals(SendGateDecision(SendGateDecision.Action.RESEND_SAME, nonce = nonce), journal.admit("1", sender, journal.intentOf(transfer)))
+        every { web3.ethSendRawTransaction(signed) } returns request(EthSendTransaction().apply {
+            error = Response.Error(-32_000, "max fee per gas less than block base fee")
+        })
+
+        assertThrows(EthereumRequestError::class.java) { journal.submit(transfer, web3, nonce) { signed } }
+
+        assertEquals(hash, journal.pending(transfer))
+        assertEquals(listOf(hash), journal.hashes("1", sender, "ETH"))
+        val other = transfer.copy(amount = BigDecimal("1.5"))
+        assertEquals(SendGateDecision.REFUSE, journal.admit("1", sender, journal.intentOf(other)))
+        assertThrows(PriorSendUnresolved::class.java) { journal.submit(other, web3, nonce + BigInteger.ONE) { error("must not sign") } }
+        // A restart keeps them too.
+        assertEquals(SendGateDecision.REFUSE, EvmSendJournal(store, pool, operations).admit("1", sender, journal.intentOf(other)))
+    }
+
+    // A copy with new fees is new bytes, which no node had: its refusal drops it, and only it.
+    @Test fun aRefusedCopyWithNewFeesIsTheOnlyHashDropped() = runBlocking {
+        unknown()
+        latestNonce("0x9")
+        val copy = "0xabcdef"
+        every { web3.ethSendRawTransaction(copy) } returns request(EthSendTransaction().apply {
+            error = Response.Error(-32_000, "insufficient funds for gas * price + value")
+        })
+
+        assertThrows(EthereumRequestError::class.java) { journal.submit(transfer, web3, nonce) { copy } }
+
+        assertEquals(hash, journal.pending(transfer))
+        val other = transfer.copy(amount = BigDecimal("1.5"))
+        assertEquals(SendGateDecision.REFUSE, journal.admit("1", sender, journal.intentOf(other)))
+        // Only the first copy is still asked about.
+        verify(exactly = 0) { web3.ethGetTransactionReceipt(Hash.sha3(copy)) }
+        assertEquals(SendGateDecision(SendGateDecision.Action.RESEND_SAME, nonce = nonce), journal.admit("1", sender, journal.intentOf(transfer)))
+    }
+
+    // The same for a gated (NFT or dApp) send: a refusal of bytes recorded before keeps them, a new copy is dropped.
+    @Test fun aGatedSendKeepsACopyRecordedBeforeWhenTheSameBytesAreRefused() = runBlocking {
+        val nft = EvmSendJournal.intentOf("nft", "1", "contract", "7")
+        every { web3.ethSendRawTransaction(signed) } throws java.io.IOException("no reply")
+        assertThrows(EvmBroadcastUnknown::class.java) { journal.submitGated("1", sender, nft, nonce, web3) { signed } }
+        latestNonce("0x9")
+        every { web3.ethSendRawTransaction(any()) } returns request(EthSendTransaction().apply {
+            error = Response.Error(-32_000, "insufficient funds for gas * price + value")
+        })
+
+        assertThrows(EthereumRequestError::class.java) { journal.submitGated("1", sender, nft, nonce, web3) { signed } }
+        assertThrows(EthereumRequestError::class.java) { journal.submitGated("1", sender, nft, nonce, web3) { "0xabcdef" } }
+
+        assertEquals(SendGateDecision.REFUSE, journal.admit("1", sender, journal.intentOf(transfer)))
+        verify(exactly = 0) { web3.ethGetTransactionReceipt(Hash.sha3("0xabcdef")) }
+        assertEquals(SendGateDecision(SendGateDecision.Action.RESEND_SAME, nonce = nonce), journal.admit("1", sender, nft))
+    }
+
     @Test fun aSettledStatusCheckAlsoReleasesTheGate() = runBlocking {
         unknown()
         receipt(hash, "0x1")

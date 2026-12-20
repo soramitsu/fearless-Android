@@ -258,14 +258,20 @@ class EvmSendJournal @Inject constructor(
     /**
      * Records the copy [hash] of a non-wallet send ([intent], see [intentOf]) signed with [nonce], before any node
      * sees it. Fails with [PriorSendUnresolved] while another send of the sender is unresolved.
+     *
+     * Returns false when [hash] was already recorded: the same bytes went out before and may be in a node's pool, so a
+     * refusal of them now must not drop the copy ([settle] only what this call recorded).
      */
     @Synchronized
-    fun record(chainId: String, sender: String, intent: String, nonce: BigInteger, hash: String) {
+    fun record(chainId: String, sender: String, intent: String, nonce: BigInteger, hash: String): Boolean {
         require(nonce.signum() >= 0 && nonce < EXHAUSTED_NONCE && EVM_HASH.matches(hash))
         val key = gateKey(chainId, sender)
         val record = readGate(key)
-        requireAdmissible(record, intent, nonce, null, hash.lowercase())
-        write(mapOf(key to encodeGate(gateCopy(record, intent, nonce, hash.lowercase(), null))))
+        val copy = hash.lowercase()
+        requireAdmissible(record, intent, nonce, null, copy)
+        if (record != null && copy in record.copies) return false
+        write(mapOf(key to encodeGate(gateCopy(record, intent, nonce, copy, null))))
+        return true
     }
 
     /**
@@ -308,18 +314,20 @@ class EvmSendJournal @Inject constructor(
     }
 
     /**
-     * Signs, records and sends a non-wallet send. A definite refusal drops the copy, an acceptance resolves the
-     * record, and anything else keeps it: the next send of the sender is decided by [admit].
+     * Signs, records and sends a non-wallet send. A definite refusal drops the copy unless it was recorded before (the
+     * same bytes signed again), an acceptance resolves the record, and anything else keeps it: the next send of the
+     * sender is decided by [admit].
      */
     fun submitGated(chainId: String, sender: String, intent: String, nonce: BigInteger, node: Web3j, sign: () -> String): String {
         synchronized(this) { requireAdmissible(readGate(gateKey(chainId, sender)), intent, nonce, null, null) }
         val signed = sign()
         val hash = Hash.sha3(signed)
-        record(chainId, sender, intent, nonce, hash)
+        val added = record(chainId, sender, intent, nonce, hash)
         val result = try {
             node.broadcastEvmTransaction(chainId, signed)
         } catch (refusal: EthereumRequestError) {
-            settle(chainId, sender, hash, accepted = false)
+            // One node's refusal says nothing of bytes that went out before: they may be in another node's pool.
+            if (added) settle(chainId, sender, hash, accepted = false)
             throw refusal
         }
         // A cleanup failure cannot turn a known acceptance into an invitation to send again.
@@ -345,7 +353,7 @@ class EvmSendJournal @Inject constructor(
         val gateIntent = intentOf(transfer)
         val chainId = transfer.chainAsset.chainId
         val gate = gateKey(chainId, transfer.sender)
-        val (signed, hash) = synchronized(this) {
+        val (signed, hash, known) = synchronized(this) {
             val prior = read(key)
             val record = readGate(gate)
             // Only the recorded payment, signed again with its nonce, may follow an uncertain submission.
@@ -362,6 +370,8 @@ class EvmSendJournal @Inject constructor(
             }
             val bytes = sign()
             val hash = Hash.sha3(bytes)
+            // The recorded payment signed again with the same fees gives the same bytes: they went out before.
+            val known = record?.copies?.contains(hash) == true || hash in prior.values
             val fields = mutableMapOf<String, String?>(
                 gate to encodeGate(gateCopy(record, gateIntent, nonce, hash, transfer.chainAsset.id))
             )
@@ -372,12 +382,14 @@ class EvmSendJournal @Inject constructor(
                 fields[nonceKey] = nonceValue(nonceKey, nonce)
             }
             write(fields)
-            bytes to hash
+            Triple(bytes, hash, known)
         }
         val result = try {
             node.broadcastEvmTransaction(chainId, signed)
         } catch (refusal: EthereumRequestError) {
-            release(key, gate, hash, accepted = false)
+            // One node's refusal says nothing of bytes that went out before: they may be in another node's pool. Only a
+            // copy that this broadcast added is dropped; a known one stays in the gate and status records.
+            if (!known) release(key, gate, hash, accepted = false)
             throw refusal
         }
         // A cleanup failure cannot turn a known acceptance into an invitation to send again.

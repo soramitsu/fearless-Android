@@ -913,6 +913,72 @@ class WalletConnectInteractorImplTest {
         assertTrue(sessionClient.responses.filterIsInstance<WalletConnectResponse.Error>().none { it.message.contains("0x") })
     }
 
+    // The same call signed again with its recorded nonce keeps the dApp's fees, so it is the same bytes. A node's
+    // definite refusal of them says nothing of the first broadcast, which may still be in another pool. Before the fix
+    // the refusal dropped the record, and a different call was signed with the next nonce: both could land.
+    @Test
+    fun shouldKeepTheRecord_whenTheSameBytesSentAgainAreRefused() {
+        val address = approveEvmAccount()
+        val (web3, pool) = lostReplyNode()
+        coEvery { ethereumSource.signRawTransaction("1", any(), any()) } returns Result.success("0xdeadbeef")
+        val gates = mutableMapOf<String, String>()
+        fun restarted() = retryTestInteractor(
+            chainsRepository, ethereumSource, accountRepository, keypairProvider, featureToggles, sessionClient, pool,
+            broadcastStorage(), broadcastStorage(gates)
+        )
+        assertTrue(signReviewedTransaction(ethTransaction(620L, address), restarted()).signError is EvmBroadcastUnknown)
+        refuseBroadcasts(web3)
+
+        val again = signReviewedTransaction(ethTransaction(621L, address, """"gas":"0x5208","gasPrice":"0x2","""), restarted())
+
+        assertTrue(again.signError != null && !again.succeeded)
+        verify(exactly = 2) { web3.ethSendRawTransaction("0xdeadbeef") }
+        assertTrue(gates.values.any { org.web3j.crypto.Hash.sha3("0xdeadbeef") in it })
+        coEvery { ethereumSource.signRawTransaction("1", any(), any()) } returns Result.success("0xcafefeed")
+        val other = signReviewedTransaction(
+            ethTransaction(622L, address, """"nonce":"0x5","gas":"0x5208","gasPrice":"0x2","data":"0xbb","""), restarted()
+        )
+        assertTrue(other.signError is EvmSendRefused)
+        verify(exactly = 0) { web3.ethSendRawTransaction("0xcafefeed") }
+    }
+
+    // A copy with new fees is new bytes, which no node had: its refusal drops it, and only it.
+    @Test
+    fun shouldDropOnlyTheNewCopy_whenACopyWithNewFeesIsRefused() {
+        val address = approveEvmAccount()
+        val (web3, pool) = lostReplyNode()
+        coEvery { ethereumSource.signRawTransaction("1", any(), any()) } returns Result.success("0xdeadbeef") andThen
+            Result.success("0xcafefeed") andThen Result.success("0xfeedface")
+        val gates = mutableMapOf<String, String>()
+        fun restarted() = retryTestInteractor(
+            chainsRepository, ethereumSource, accountRepository, keypairProvider, featureToggles, sessionClient, pool,
+            broadcastStorage(), broadcastStorage(gates)
+        )
+        assertTrue(signReviewedTransaction(ethTransaction(630L, address), restarted()).signError is EvmBroadcastUnknown)
+        refuseBroadcasts(web3)
+
+        val newFees = signReviewedTransaction(ethTransaction(631L, address, """"gas":"0x5208","gasPrice":"0x3","""), restarted())
+
+        assertTrue(newFees.signError != null && !newFees.succeeded)
+        verify(exactly = 1) { web3.ethSendRawTransaction("0xcafefeed") }
+        assertTrue(gates.values.any { org.web3j.crypto.Hash.sha3("0xdeadbeef") in it })
+        assertTrue(gates.values.none { org.web3j.crypto.Hash.sha3("0xcafefeed") in it })
+        val other = signReviewedTransaction(
+            ethTransaction(632L, address, """"nonce":"0x5","gas":"0x5208","gasPrice":"0x2","data":"0xbb","""), restarted()
+        )
+        assertTrue(other.signError is EvmSendRefused)
+        verify(exactly = 0) { web3.ethSendRawTransaction("0xfeedface") }
+    }
+
+    // From now on every node definitely refuses each broadcast.
+    private fun refuseBroadcasts(web3: Web3j) {
+        every { web3.ethSendRawTransaction(any()) } returns mockk {
+            every { send() } returns org.web3j.protocol.core.methods.response.EthSendTransaction().apply {
+                error = org.web3j.protocol.core.Response.Error(-32_000, "insufficient funds for gas * price + value")
+            }
+        }
+    }
+
     // A node that pools every broadcast, never answers one, and knows no receipt; the sender's nonce stays at 4.
     private fun lostReplyNode(): Pair<Web3j, EthereumConnectionPool> {
         val web3 = mockk<Web3j>()

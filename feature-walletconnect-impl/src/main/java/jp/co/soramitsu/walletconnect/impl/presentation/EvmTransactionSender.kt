@@ -55,14 +55,15 @@ internal class PoolEvmTransactionSender(
                     throw veto
                 }
             }
-            if (!lookupOnly) recordGate(transaction, hash)
+            val recorded = !lookupOnly && recordGate(transaction, hash)
             // Even cancellation in flight leaves a retry in lookup mode.
             transaction.needsLookup = true
             val result = try {
                 web3.broadcastEvmTransaction(chainId, transaction.signedTransaction, lookupOnly)
             } catch (refused: EthereumRequestError) {
                 transaction.journalEntry?.complete(hash, accepted = false)
-                settleGate(transaction, hash, accepted = false)
+                // One node's refusal says nothing of bytes that went out before: they may be in another node's pool.
+                if (recorded) settleGate(transaction, hash, accepted = false)
                 transaction.needsLookup = false
                 throw refused
             }
@@ -72,11 +73,12 @@ internal class PoolEvmTransactionSender(
             result
         }
 
-    // Another send of the sender recorded meanwhile refuses this one before any byte leaves.
-    private fun recordGate(transaction: SignedRequest.Transaction, hash: String) {
-        val ticket = transaction.gate ?: return
-        val journal = gate ?: return
-        try {
+    // Another send of the sender recorded meanwhile refuses this one before any byte leaves. False when nothing new was
+    // recorded: no gate, or the same bytes recorded by an earlier broadcast.
+    private fun recordGate(transaction: SignedRequest.Transaction, hash: String): Boolean {
+        val ticket = transaction.gate ?: return false
+        val journal = gate ?: return false
+        return try {
             journal.record(transaction.chainId, ticket.sender, ticket.intent, requireNotNull(transaction.signedNonce), hash)
         } catch (refused: PriorSendUnresolved) {
             transaction.journalEntry?.complete(hash, accepted = false)

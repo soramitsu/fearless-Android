@@ -1,3 +1,7 @@
+## Android EVM refused re-send fix — 21 December 2026
+
+When a node definitely refuses a re-sent EVM payment that is the same signed bytes as an earlier broadcast, the account's record now stays. Wallet sends, NFT transfers and WalletConnect forget only a copy that the refused broadcast added, because the first broadcast may still be in another node's pool. No other send is signed with the next nonce until the network settles it.
+
 ## Android EVM send cancel — 21 December 2026
 
 An EVM send whose first broadcast never reached a pool no longer holds the account on that network for good. Where a send, NFT transfer or WalletConnect request is refused because of the earlier payment, the refusal offers "Cancel earlier payment". After the user confirms the network fee, the wallet signs a 0-value transfer to the account itself with the recorded nonce. Its fees are at least 10% above any recorded transaction the node still has, and its gas follows the node's estimate, so rollups accept it. The cancel joins the account's record. A cancel that lands is reported once and the account can send again; a payment that lands instead is reported as gone through. A refusal of a cancel signed again unchanged keeps it recorded. Records written by earlier versions load unchanged.

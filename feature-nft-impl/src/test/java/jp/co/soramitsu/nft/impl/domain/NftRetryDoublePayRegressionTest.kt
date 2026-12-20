@@ -1,5 +1,6 @@
 package jp.co.soramitsu.nft.impl.domain
 
+import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import io.mockk.coEvery
 import io.mockk.every
@@ -16,6 +17,7 @@ import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumChainConnection
 import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumConnectionPool
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmSendJournal
 import kotlinx.coroutines.runBlocking
+import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -26,6 +28,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.web3j.crypto.Hash
 import org.web3j.crypto.TransactionDecoder
 import org.web3j.protocol.Web3j
 import org.web3j.protocol.http.HttpService
@@ -40,11 +43,24 @@ import jp.co.soramitsu.core.models.Asset as ChainAsset
  */
 class NftRetryDoublePayRegressionTest {
     private val broadcasts = mutableListOf<String>()
+
+    // Broadcasts a node definitely refused while refusal was set; they never reached a pool.
+    private val refused = mutableListOf<String>()
+
+    @Volatile private var refusal: String? = null
+
+    @Volatile private var tip = "0x77359400"
+    private val gates = mutableMapOf<String, String>()
     private val client = OkHttpClient.Builder().addInterceptor { chain ->
         val buffer = Buffer()
         chain.request().body!!.writeTo(buffer)
         val request = JsonParser.parseString(buffer.readUtf8()).asJsonObject
         val params = request.getAsJsonArray("params")
+        val refusalMessage = refusal
+        if (request.get("method").asString == "eth_sendRawTransaction" && refusalMessage != null) {
+            synchronized(broadcasts) { refused += params[0].asString }
+            return@addInterceptor reply(chain, request, "\"error\":{\"code\":-32000,\"message\":\"$refusalMessage\"}")
+        }
         val result = when (request.get("method").asString) {
             "eth_getTransactionCount" -> {
                 // Every broadcast reached the pool: only the pending count moves.
@@ -53,7 +69,7 @@ class NftRetryDoublePayRegressionTest {
             }
             "eth_estimateGas" -> "\"0x5208\""
             "eth_getBlockByNumber" -> "{\"baseFeePerGas\":\"0x3b9aca00\"}"
-            "eth_maxPriorityFeePerGas" -> "\"0x77359400\""
+            "eth_maxPriorityFeePerGas" -> "\"$tip\""
             "eth_chainId" -> "\"0x1\""
             "eth_getTransactionByHash", "eth_getTransactionReceipt" -> "null"
             "eth_sendRawTransaction" -> {
@@ -62,9 +78,7 @@ class NftRetryDoublePayRegressionTest {
             }
             else -> error("Unexpected RPC method: ${request.get("method")}")
         }
-        Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
-            .body("{\"jsonrpc\":\"2.0\",\"id\":${request.get("id")},\"result\":$result}".toResponseBody("application/json".toMediaType()))
-            .build()
+        reply(chain, request, "\"result\":$result")
     }.build()
     private val service = HttpService("https://rpc.invalid", client, false)
     private val web3 = Web3j.build(service)
@@ -100,7 +114,7 @@ class NftRetryDoublePayRegressionTest {
         every { getOrNull("1") } returns connection
         coEvery { await("1") } returns connection
     }
-    private val interactor = retryTestInteractor(accounts, chains, pool, EvmSendJournal(nftJournalStorage(), pool, mockk(relaxed = true)))
+    private val interactor = retryTestInteractor(accounts, chains, pool, EvmSendJournal(nftJournalStorage(gates), pool, mockk(relaxed = true)))
 
     @After
     fun closeRpcClient() {
@@ -127,6 +141,52 @@ class NftRetryDoublePayRegressionTest {
         assertTrue(other.isFailure)
         assertEquals(1, broadcasts.size)
     }
+
+    // A re-send of the same token is signed with the recorded nonce and the same fees, so it is the same bytes. A node's
+    // definite refusal of them says nothing of the first broadcast, which may still be in another pool. Before the fix
+    // the refusal dropped the record, and another send was signed with the next nonce: both could land.
+    @Test
+    fun shouldKeepTheRecord_whenTheSameBytesSentAgainAreRefused(): Unit = runBlocking {
+        val token = token("ERC721", BigInteger.ONE)
+        assertTrue(interactor.send(token, RECEIVER, true).isFailure)
+        refusal = "max fee per gas less than block base fee"
+
+        assertTrue(interactor.send(token, RECEIVER, true).isFailure)
+
+        assertEquals(broadcasts, refused)
+        assertTrue(gates.values.any { Hash.sha3(broadcasts.single()) in it })
+        refusal = null
+        assertTrue(interactor.send(token("ERC721", BigInteger.TWO), OTHER_RECEIVER, true).isFailure)
+        assertEquals(1, broadcasts.size)
+    }
+
+    // A copy with new fees is new bytes, which no node had: its refusal drops it, and only it.
+    @Test
+    fun shouldDropOnlyTheNewCopy_whenACopyWithNewFeesIsRefused(): Unit = runBlocking {
+        val token = token("ERC721", BigInteger.ONE)
+        assertTrue(interactor.send(token, RECEIVER, true).isFailure)
+        refusal = "insufficient funds for gas * price + value"
+        tip = "0x77359401"
+
+        assertTrue(interactor.send(token, RECEIVER, true).isFailure)
+
+        val first = Hash.sha3(broadcasts.single())
+        val second = Hash.sha3(refused.single())
+        assertTrue(first != second)
+        assertTrue(gates.values.any { first in it })
+        assertTrue(gates.values.none { second in it })
+        refusal = null
+        assertTrue(interactor.send(token("ERC721", BigInteger.TWO), OTHER_RECEIVER, true).isFailure)
+        assertEquals(1, broadcasts.size)
+    }
+
+    private fun reply(
+        chain: Interceptor.Chain,
+        request: JsonObject,
+        field: String
+    ): Response = Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+        .body("{\"jsonrpc\":\"2.0\",\"id\":${request.get("id")},$field}".toResponseBody("application/json".toMediaType()))
+        .build()
 
     private fun signedNonces() =
         synchronized(broadcasts) { broadcasts.map { TransactionDecoder.decode(it).nonce }.toSet() }
