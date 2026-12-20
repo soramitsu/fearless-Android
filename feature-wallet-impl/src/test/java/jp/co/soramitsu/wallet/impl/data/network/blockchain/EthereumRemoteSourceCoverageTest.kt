@@ -49,6 +49,7 @@ import org.web3j.protocol.core.methods.response.EthGetTransactionCount
 import org.web3j.protocol.core.methods.response.EthSendTransaction
 import org.web3j.protocol.http.HttpService
 import org.web3j.protocol.websocket.WebSocketService
+import org.web3j.utils.Numeric
 
 /** Balance, price feed, signing and submission against a scripted EVM node; nothing leaves the test. */
 class EthereumRemoteSourceCoverageTest {
@@ -299,10 +300,10 @@ class EthereumRemoteSourceCoverageTest {
         every { web3j.ethEstimateGas(any()) } returns request(EthEstimateGas().apply { result = "0x5208" })
         val transfer = Transfer(credentials.address, RECIPIENT, BigDecimal("12.34"), tokenAsset, BigDecimal("0.0000252"))
         val oneWeiLess = transfer.copy(estimateFee = BigDecimal("0.0000251999"))
-        assertTrue(source.performTransfer(chain, oneWeiLess, PRIVATE_KEY).exceptionOrNull() is EvmFeeChanged)
-        assertTrue(source.performTransfer(chain, transfer.copy(estimateFee = null), PRIVATE_KEY).exceptionOrNull() is EvmFeeChanged)
+        assertTrue(source.performTransfer(chain, oneWeiLess, privateKeyBytes()).exceptionOrNull() is EvmFeeChanged)
+        assertTrue(source.performTransfer(chain, transfer.copy(estimateFee = null), privateKeyBytes()).exceptionOrNull() is EvmFeeChanged)
         every { web3j.ethEstimateGas(any()) } returns request(EthEstimateGas().apply { result = "0x5209" })
-        assertTrue(source.performTransfer(chain, transfer, PRIVATE_KEY).exceptionOrNull() is EvmFeeChanged)
+        assertTrue(source.performTransfer(chain, transfer, privateKeyBytes()).exceptionOrNull() is EvmFeeChanged)
         verify(exactly = 0) { web3j.ethGasPrice() }
         verify(exactly = 0) { web3j.ethSendRawTransaction(any()) }
         assertEquals(null, journal.pending(transfer))
@@ -315,7 +316,7 @@ class EthereumRemoteSourceCoverageTest {
         every { web3j.ethEstimateGas(any()) } returns request(EthEstimateGas().apply { result = "0x5208" })
         every { web3j.ethGasPrice() } returns request(EthGasPrice().apply { result = "0xd" })
         val transfer = Transfer(credentials.address, RECIPIENT, BigDecimal("12.34"), nativeAsset, BigDecimal("0.0000252"))
-        assertTrue(source.performTransfer(chain, transfer, PRIVATE_KEY).exceptionOrNull() is EvmFeeChanged)
+        assertTrue(source.performTransfer(chain, transfer, privateKeyBytes()).exceptionOrNull() is EvmFeeChanged)
         verify(exactly = 0) { web3j.ethSendRawTransaction(any()) }
     }
 
@@ -327,7 +328,7 @@ class EthereumRemoteSourceCoverageTest {
         every { web3j.ethSendRawTransaction(capture(sent)) } answers { request(EthSendTransaction().apply { result = Hash.sha3(sent.captured) }) }
         val transfer = Transfer(credentials.address, RECIPIENT, BigDecimal("12.34"), nativeAsset, BigDecimal("0.0000252"))
 
-        val hash = source.performTransfer(chain, transfer, PRIVATE_KEY).getOrThrow()
+        val hash = source.performTransfer(chain, transfer, privateKeyBytes()).getOrThrow()
 
         assertEquals(Hash.sha3(sent.captured), hash)
         verify(exactly = 0) { web3j.ethGasPrice() }
@@ -354,7 +355,7 @@ class EthereumRemoteSourceCoverageTest {
             })
         }
         val transfer = Transfer(credentials.address, RECIPIENT, BigDecimal("12.34"), nativeAsset, BigDecimal("0.0000252"))
-        val hash = source.performTransfer(chain, transfer, PRIVATE_KEY).getOrThrow()
+        val hash = source.performTransfer(chain, transfer, privateKeyBytes()).getOrThrow()
         assertEquals(Hash.sha3(sent.captured), hash)
         verify(exactly = 1) { web3j.ethGetTransactionByHash(hash) }
         verify(exactly = 1) { web3j.ethSendRawTransaction(any()) }
@@ -369,12 +370,12 @@ class EthereumRemoteSourceCoverageTest {
         every { web3j.ethSendRawTransaction(capture(sent)) } returns request(EthSendTransaction().apply { result = "0xforeign" })
         every { web3j.ethChainId() } returns request(EthChainId().apply { result = "0x38" })
         val transfer = Transfer(credentials.address, RECIPIENT, BigDecimal("12.34"), nativeAsset, BigDecimal("0.0000252"))
-        val error = source.performTransfer(chain, transfer, PRIVATE_KEY).exceptionOrNull() as EvmBroadcastUnknown
+        val error = source.performTransfer(chain, transfer, privateKeyBytes()).exceptionOrNull() as EvmBroadcastUnknown
         assertEquals(Hash.sha3(sent.captured), error.transactionHash)
         val metadataKey = preferences.keysWithPrefixes(setOf("evm.pending."), 8, 512, 4096, true)
             .single { it.endsWith(".nonce." + error.transactionHash) }
         assertEquals(decode(sent.captured).nonce.toString(), preferences.getString(metadataKey)?.substringBefore(' '))
-        val second = source.performTransfer(chain, transfer.copy(estimateFee = BigDecimal.ONE), PRIVATE_KEY).exceptionOrNull()
+        val second = source.performTransfer(chain, transfer.copy(estimateFee = BigDecimal.ONE), privateKeyBytes()).exceptionOrNull()
         assertEquals(error.transactionHash, (second as EvmBroadcastUnknown).transactionHash)
         verify(exactly = 1) { web3j.ethGetTransactionCount(any(), any()) }
         verify(exactly = 1) { web3j.ethSendRawTransaction(any()) }
@@ -388,8 +389,8 @@ class EthereumRemoteSourceCoverageTest {
     fun `the payment identity must match the network and signing address`(): Unit = runBlocking {
         val transfer = Transfer(credentials.address, RECIPIENT, BigDecimal.ONE, nativeAsset, BigDecimal.ONE)
         val wrongChain = WalletTestModels.chain(id = "56", name = "Other", ecosystem = Ecosystem.Ethereum)
-        assertTrue(source.performTransfer(wrongChain, transfer, PRIVATE_KEY).isFailure)
-        assertTrue(source.performTransfer(chain, transfer.copy(sender = SENDER), PRIVATE_KEY).isFailure)
+        assertTrue(source.performTransfer(wrongChain, transfer, privateKeyBytes()).isFailure)
+        assertTrue(source.performTransfer(chain, transfer.copy(sender = SENDER), privateKeyBytes()).isFailure)
         verify(exactly = 0) { web3j.ethGetTransactionCount(any(), any()) }
         verify(exactly = 0) { web3j.ethSendRawTransaction(any()) }
     }
@@ -402,7 +403,7 @@ class EthereumRemoteSourceCoverageTest {
         )
         val transfer = Transfer(credentials.address, RECIPIENT, BigDecimal("12.34"), nativeAsset, BigDecimal("0.0000252"))
 
-        val failure = source.performTransfer(chain, transfer, PRIVATE_KEY).exceptionOrNull()
+        val failure = source.performTransfer(chain, transfer, privateKeyBytes()).exceptionOrNull()
 
         assertTrue(failure?.message.orEmpty().startsWith("Error ethGetTransactionCount for chain Ethereum, 1"))
         verify(exactly = 0) { web3j.ethSendRawTransaction(any()) }
@@ -453,6 +454,9 @@ class EthereumRemoteSourceCoverageTest {
     }
 
     private fun decode(hex: String) = TransactionDecoder.decode(hex) as SignedRawTransaction
+
+    /** A fresh copy for every call: the transfer service owns and wipes the bytes it hands over. */
+    private fun privateKeyBytes() = Numeric.hexStringToByteArray(PRIVATE_KEY)
 
     private val chain: Chain = WalletTestModels.chain(id = CHAIN_ID, name = "Ethereum", ecosystem = Ecosystem.Ethereum)
 

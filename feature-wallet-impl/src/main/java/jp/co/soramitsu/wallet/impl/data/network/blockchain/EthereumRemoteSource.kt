@@ -33,6 +33,8 @@ import org.web3j.abi.datatypes.Function
 import org.web3j.abi.datatypes.generated.Int256
 import org.web3j.abi.datatypes.generated.Uint80
 import org.web3j.crypto.Credentials
+import org.web3j.crypto.ECKeyPair
+import org.web3j.crypto.Keys
 import org.web3j.crypto.RawTransaction
 import org.web3j.crypto.TransactionEncoder
 import org.web3j.crypto.transaction.type.Transaction1559
@@ -78,10 +80,15 @@ class EthereumRemoteSource(
         }
     }
 
+    /**
+     * Signs and sends [transfer]. [privateKey] stays owned by the caller, which wipes it afterwards:
+     * it is never turned into a string, and Web3j's own copy of it, which cannot be wiped, exists
+     * only while the sender is checked and while the transaction is signed.
+     */
     suspend fun performTransfer(
         chain: Chain,
         transfer: Transfer,
-        privateKey: String
+        privateKey: ByteArray
     ): Result<String> =
         withContext(Dispatchers.IO) {
             val journal = requireNotNull(sendJournal)
@@ -91,8 +98,9 @@ class EthereumRemoteSource(
                 ?: return@withContext Result.failure("There is no connection created for chain ${chain.name}, ${chain.id}")
 
             val web3 = connection.web3j ?: return@withContext Result.failure("There is no connection established for chain ${chain.name}, ${chain.id}")
-            val cred = Credentials.create(privateKey)
-            if (!cred.address.equals(transfer.sender, true)) return@withContext Result.failure("Payment sender changed")
+            if (!Numeric.prependHexPrefix(Keys.getAddress(ECKeyPair.create(privateKey))).equals(transfer.sender, true)) {
+                return@withContext Result.failure("Payment sender changed")
+            }
 
             val builder = EthereumTransactionBuilder(connection)
             val rawTransaction =
@@ -110,7 +118,7 @@ class EthereumRemoteSource(
             val evmChainId = transfer.chainAsset.chainId.requireHexPrefix().drop(2).toLong()
             val transactionHash = kotlin.runCatching {
                 journal.submit(transfer, web3, rawTransaction.nonce) {
-                    signEvmTransfer(rawTransaction, evmChainId, cred).toHexString(true)
+                    signEvmTransfer(rawTransaction, evmChainId, Credentials.create(ECKeyPair.create(privateKey))).toHexString(true)
                 }
             }
                 .getOrElse {

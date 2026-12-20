@@ -34,7 +34,6 @@ import jp.co.soramitsu.core.utils.toLongExact
 import jp.co.soramitsu.core.utils.utilityAsset
 import jp.co.soramitsu.coredb.dao.AssetDao
 import jp.co.soramitsu.fearless_utils.extensions.fromHex
-import jp.co.soramitsu.fearless_utils.extensions.toHexString
 import jp.co.soramitsu.fearless_utils.runtime.extrinsic.ExtrinsicBuilder
 import jp.co.soramitsu.runtime.ext.accountIdOf
 import jp.co.soramitsu.runtime.ext.hasNonCanonicalUniversalWalletIrohaIdentity
@@ -546,10 +545,13 @@ class EthereumTransferService(
 
     override suspend fun transfer(transfer: Transfer): String {
         val accountId = transfer.sender.fromHex()
-        val keypair = keyPairRepository.getKeypairFor(chain, accountId)
-        val privateKey = keypair.privateKey
-
-        return ethereumRemoteSource.performTransfer(chain, transfer, privateKey.toHexString(true))
-            .requireValue() // handle error
+        // The provider decodes a new keypair for every read, so these bytes are ours to wipe on every exit.
+        val privateKey = keyPairRepository.getKeypairFor(chain, accountId).privateKey
+        try {
+            return ethereumRemoteSource.performTransfer(chain, transfer, privateKey)
+                .requireValue() // handle error
+        } finally {
+            privateKey.fill(0)
+        }
     }
 }
