@@ -858,11 +858,16 @@ class SendSetupViewModel @Inject constructor(
     }
 
     /**
-     * The entered amount at the asset's precision, cut down the way it is sent. A screen can set
+     * The entered amount cut down to the asset's precision, the way it is sent. A screen can set
      * an amount with more decimals; the validation, the review and the transfer all use this one.
+     * The cut adds no trailing zeros, so the draft carries the value as typed (2, not 2.0000000000).
      */
-    private fun sendAmount(asset: Asset): BigDecimal =
-        enteredAmountBigDecimalFlow.value.setScale(asset.token.configuration.precision, RoundingMode.DOWN)
+    private fun sendAmount(asset: Asset): BigDecimal {
+        val cut = enteredAmountBigDecimalFlow.value
+            .setScale(asset.token.configuration.precision, RoundingMode.DOWN)
+            .stripTrailingZeros()
+        return if (cut.scale() < 0) cut.setScale(0) else cut
+    }
 
     private suspend fun buildTransferDraft(): TransferDraft? {
         val epoch = jp.co.soramitsu.common.data.storage.WalletSelectionEpoch.snapshot()

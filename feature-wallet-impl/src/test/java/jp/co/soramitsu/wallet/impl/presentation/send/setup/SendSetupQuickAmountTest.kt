@@ -132,6 +132,23 @@ class SendSetupQuickAmountTest {
         assertEquals(0, drafts.single().amount.compareTo(sent))
     }
 
+    @Test
+    fun `a cut amount carries no trailing zeros into the review`() {
+        val vm = model()
+        await { vm.state.value.feeInfoState.feeAmount != null }
+        vm.onAddressInput(WalletTestModels.BOB)
+        // Cut to the asset's precision, this is a whole 20: the review gets 20, not 20.000…, and never 2E+1.
+        vm.onAmountInput(BigDecimal("20." + "0".repeat(config.precision) + "9"))
+        await { vm.state.value.buttonState.enabled }
+
+        vm.onNextClick()
+        await { drafts.isNotEmpty() }
+
+        assertEquals(BigDecimal("20"), drafts.single().amount)
+        assertEquals("20", drafts.single().amount.toPlainString())
+        assertEquals(listOf(BigDecimal("20").movePointRight(config.precision).toBigIntegerExact()), validatedPlanks.toList())
+    }
+
     private fun await(condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + 10_000
         do {
