@@ -48,10 +48,17 @@ import jp.co.soramitsu.tonconnect.api.model.post
 import jp.co.soramitsu.tonconnect.api.model.sse
 import jp.co.soramitsu.tonconnect.api.model.toDomain
 import jp.co.soramitsu.tonconnect.impl.data.TonConnectBridgeEventLedger
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendUnresolved
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendWentThrough
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.SendGateDecision
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.SendOutcomeUnknown
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.TonPendingSend
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.TonSendJournal
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -97,7 +104,9 @@ class TonConnectInteractorImpl(
     @Named("TonSseClient") private val tonSseClient: OkHttpClient,
     @Named("tonApiHttpClient") private val tonApiHttpClient: OkHttpClient,
     private val bridgeEventLedger: TonConnectBridgeEventLedger,
-    private val currentTimeMillis: () -> Long = System::currentTimeMillis
+    private val currentTimeMillis: () -> Long = System::currentTimeMillis,
+    /** The TON wallets' last messages, shared with wallet sends; without it a message is signed unrecorded. */
+    private val sendJournal: TonSendJournal? = null
 ) : TonConnectInteractor {
 
     override suspend fun getChain(testnet: Boolean): Chain {
@@ -452,6 +461,44 @@ class TonConnectInteractorImpl(
         // signed expires at the dApp's valid_until but never more than five minutes from now.
         require(chain.id == if (chain.isTestNet) tonTestnetChainId else tonMainnetChainId)
         val validUntil = validUntilToSign(signRequest, contract, chain.isTestNet)
+        val journal = sendJournal
+            ?: return@withContext signTransfers(chain, signRequest, tonPublicKey, validUntil).let { it.boc to it.hash }
+        // One unresolved message per wallet and network, shared with wallet sends: while it can still be processed
+        // only that message is handed back again; afterwards the seqno tells whether it was processed.
+        journal.withSender(chain.id, senderAccountId) {
+            val intent = dappIntent(chain, signRequest)
+            val nowSeconds: suspend () -> Long = { currentTimeMillis() / MILLIS_PER_SECOND }
+            val (decision, record) = journal.admit(chain.id, senderAccountId, intent, nowSeconds) {
+                tonRemoteSource.getSeqno(chain, senderAccountId)
+            }
+            when (decision.action) {
+                SendGateDecision.Action.ALREADY_SENT -> throw PriorSendWentThrough(requireNotNull(decision.hash))
+                SendGateDecision.Action.REFUSE -> throw PriorSendUnresolved()
+                SendGateDecision.Action.RESEND_SAME -> requireNotNull(record).let { it.boc to it.hash }
+                SendGateDecision.Action.SEND -> {
+                    val signed = signTransfers(chain, signRequest, tonPublicKey, validUntil)
+                    // Kept before the message is handed to the dApp or a node.
+                    journal.save(chain.id, senderAccountId, null, signed.copy(intent = intent))
+                    signed.boc to signed.hash
+                }
+            }
+        }
+    }
+
+    private fun dappIntent(chain: Chain, signRequest: TonConnectSignRequest): String = TonSendJournal.intentOf(
+        listOf(DAPP_INTENT, chain.id) + signRequest.messages.flatMap { message ->
+            listOf(message.addressValue.trim(), message.amount.toString(), message.stateInitValue.orEmpty(), message.payloadValue.orEmpty())
+        }
+    )
+
+    private suspend fun signTransfers(
+        chain: Chain,
+        signRequest: TonConnectSignRequest,
+        tonPublicKey: ByteArray,
+        validUntil: Long
+    ): TonPendingSend = coroutineScope {
+        val contract = V4R2WalletContract(tonPublicKey)
+        val senderAccountId = contract.getAccountId(chain.isTestNet)
         val seqnoDeferred = async { tonRemoteSource.getSeqno(chain, senderAccountId) }
 
         // Every message is signed exactly as the dApp requested and the user approved it.
@@ -496,12 +543,28 @@ class TonConnectInteractorImpl(
         val cell = buildCell {
             storeTlb(Message.tlbCodec(AnyTlbConstructor), message)
         }
-        return@withContext cell.base64() to cell.hash().toHex()
+        return@coroutineScope TonPendingSend(
+            intent = "",
+            boc = cell.base64(),
+            hash = cell.hash().toHex().lowercase(),
+            seqno = seqNo,
+            validUntil = validUntil,
+            accepted = false
+        )
     }
 
+    /** A recorded message that a node did not take is in doubt ([SendOutcomeUnknown]): it may still be processed. */
     override suspend fun sendBlockchainMessage(chain: Chain, boc: String): Unit = withContext(Dispatchers.Default) {
         val request = SendBlockchainMessageRequest(boc)
-        tonRemoteSource.sendBlockchainMessage(chain, request)
+        val recorded = sendJournal?.recordedHash(boc)
+        try {
+            tonRemoteSource.sendBlockchainMessage(chain, request)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            throw recorded?.let(::SendOutcomeUnknown) ?: failure
+        }
+        sendJournal?.accepted(boc)
     }
 
     override suspend fun sendDappMessage(event: BridgeEvent, boc: String): Unit = withContext(Dispatchers.IO) {
@@ -586,5 +649,6 @@ class TonConnectInteractorImpl(
         const val TON_ADDRESS_ITEM = "ton_addr"
         const val MILLIS_PER_SECOND = 1_000L
         const val LOG_TAG = "TonConnect"
+        const val DAPP_INTENT = "dapp"
     }
 }

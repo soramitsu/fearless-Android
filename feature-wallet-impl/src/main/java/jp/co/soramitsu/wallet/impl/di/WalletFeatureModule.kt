@@ -81,6 +81,7 @@ import jp.co.soramitsu.wallet.impl.data.network.blockchain.EthereumRemoteSource
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmSendJournal
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.GatedSubstrateTransfers
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.SubstrateRemoteSource
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.TonSendJournal
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.WssSubstrateSource
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.balance.BalanceLoaderProvider
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.balance.NetworkScanStateStore
@@ -916,7 +917,8 @@ class WalletFeatureModule {
         preferences: jp.co.soramitsu.common.data.storage.Preferences,
         chainRegistry: ChainRegistry,
         operationDao: OperationDao,
-        wrappedAccounts: jp.co.soramitsu.wallet.impl.data.BitcoinWrappedAccounts
+        wrappedAccounts: jp.co.soramitsu.wallet.impl.data.BitcoinWrappedAccounts,
+        tonSendJournal: TonSendJournal
     ): TransferServiceProvider {
         return TransferServiceProvider(
             substrateSource,
@@ -947,7 +949,8 @@ class WalletFeatureModule {
                             else jp.co.soramitsu.coredb.model.OperationLocal.Status.UNKNOWN))
                     }
                 }
-            }
+            },
+            tonSendJournal = tonSendJournal
         )
     }
 

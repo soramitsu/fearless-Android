@@ -30,6 +30,8 @@ import jp.co.soramitsu.tonconnect.api.model.DappModel
 import jp.co.soramitsu.tonconnect.api.model.TonConnectSignRequest
 import jp.co.soramitsu.tonconnect.impl.presentation.featureToggleStore
 import jp.co.soramitsu.tonconnect.impl.presentation.pauseTonSigning
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendUnresolved
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendWentThrough
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -233,6 +235,50 @@ class TonSignRequestPortfolioAdoptionTest {
         vm.onSignClick()
         runCurrent()
         coVerify(exactly = 1) { interactor.signMessage(chain, "sendTransaction", any(), 7) }
+    }
+
+    @Test
+    fun anEarlierPaymentThatWentThroughIsShownOnceAndThisRequestIsNeverSigned() = runTest(dispatcher) {
+        val hash = "e".repeat(64)
+        every { resources.getString(any(), *anyVararg()) } answers {
+            "text-${firstArg<Int>()}-${secondArg<Array<Any>>().joinToString()}"
+        }
+        coEvery { interactor.signMessage(any(), any(), any(), any()) } throws PriorSendWentThrough(hash)
+        balances.value = ready("Request wallet")
+        val vm = create(dapp(7))
+        runCurrent()
+        vm.onPreviewClick()
+        runCurrent()
+        vm.onSignClick()
+        runCurrent()
+        val dialog = requireNotNull(vm.errorDialogStateLiveData.value).peekContent()
+        assertEquals("text-${jp.co.soramitsu.feature_wallet_impl.R.string.send_prior_went_through}-$hash", dialog.message)
+        verify(exactly = 0) { router.backWithResult(any()) }
+        vm.onSignClick()
+        runCurrent()
+        coVerify(exactly = 1) { interactor.signMessage(any(), any(), any(), any()) }
+        dialog.positiveClick()
+        val result = slot<Pair<String, Any?>>()
+        verify(exactly = 1) { router.backWithResult(capture(result)) }
+        assertTrue((result.captured.second as Result<*>).exceptionOrNull() is PriorSendWentThrough)
+    }
+
+    @Test
+    fun anUnresolvedEarlierPaymentLeavesTheRequestOpen() = runTest(dispatcher) {
+        coEvery { interactor.signMessage(any(), any(), any(), any()) } throws PriorSendUnresolved()
+        balances.value = ready("Request wallet")
+        val vm = create(dapp(7))
+        runCurrent()
+        vm.onPreviewClick()
+        runCurrent()
+        vm.onSignClick()
+        runCurrent()
+        assertEquals(
+            "text-${jp.co.soramitsu.feature_wallet_impl.R.string.send_prior_unresolved}",
+            vm.errorLiveData.value?.peekContent()
+        )
+        assertNull(vm.errorDialogStateLiveData.value)
+        verify(exactly = 0) { router.backWithResult(any()) }
     }
 
     @Test

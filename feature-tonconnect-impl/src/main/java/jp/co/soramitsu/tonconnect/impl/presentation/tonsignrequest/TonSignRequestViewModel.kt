@@ -31,6 +31,8 @@ import jp.co.soramitsu.tonconnect.api.domain.TonConnectInteractor
 import jp.co.soramitsu.tonconnect.api.domain.TonConnectRouter
 import jp.co.soramitsu.tonconnect.api.model.DappModel
 import jp.co.soramitsu.tonconnect.api.model.TonConnectSignRequest
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendWentThrough
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.sendGateMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -66,6 +68,10 @@ class TonSignRequestViewModel @Inject constructor(
 
     private var requestMetaId: Long? = null
     private var requestBindingInvalidated = false
+
+    // Set once an earlier payment of the wallet is reported as gone through; this request is never signed from here.
+    private var earlierSendWentThrough = false
+
     private var requestPortfolioSource: TotalBalance = TotalBalance.AwaitingSelection
     private var requestWalletItem = WalletItemViewState(
         id = 0,
@@ -314,7 +320,7 @@ class TonSignRequestViewModel @Inject constructor(
 
     override fun onSignClick() {
         // A wallet that re-locked meanwhile signs nothing; the request waits for the PIN.
-        if (!WalletSessionLock.isLocked()) signRequest()
+        if (!WalletSessionLock.isLocked() && !earlierSendWentThrough) signRequest()
     }
 
     private fun signRequest() {
@@ -346,13 +352,25 @@ class TonSignRequestViewModel @Inject constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                showError(failure)
+                onSignFailure(failure)
             } finally {
                 state.update { previous ->
                     (previous as? TonSignPreviewViewState)?.copy(loading = false) ?: previous
                 }
             }
         }
+    }
+
+    private fun onSignFailure(failure: Exception) {
+        val message = resourceManager.sendGateMessage(failure) ?: return showError(failure)
+        if (failure !is PriorSendWentThrough) return showError(message)
+        // Reported once: this request ends unsigned and is never signed from this screen; the dApp is told nothing
+        // about the earlier payment.
+        earlierSendWentThrough = true
+        val ended: () -> Unit = {
+            tonConnectRouter.backWithResult(TonSignRequestFragment.TON_SIGN_RESULT_KEY to Result.failure<String>(failure))
+        }
+        showError(message = message, positiveClick = ended, onBackClick = ended)
     }
 
     override fun onTableItemClick(id: Int) {

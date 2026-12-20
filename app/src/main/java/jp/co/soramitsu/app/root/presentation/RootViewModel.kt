@@ -29,6 +29,7 @@ import jp.co.soramitsu.tonconnect.api.model.BridgeError
 import jp.co.soramitsu.tonconnect.api.model.BridgeMethod
 import jp.co.soramitsu.tonconnect.api.model.DappModel
 import jp.co.soramitsu.tonconnect.api.model.TonConnectLink
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.sendGateMessage
 import jp.co.soramitsu.walletconnect.impl.presentation.WCDelegate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -281,7 +282,9 @@ class RootViewModel @Inject constructor(
                                             )
                                         }
                                     }
-                                    .onFailure { showError(it) }
+                                    // A message a node did not take is in doubt: its hash is shown, and the wallet's record
+                                    // lets only that message go out again until its seqno settles it.
+                                    .onFailure { error -> resourceManager.sendGateMessage(error)?.let { showError(it) } ?: showError(error) }
                             }
                             .onFailure {
                                 tonConnectInteractor.respondDappError(event, BridgeError.UNKNOWN)

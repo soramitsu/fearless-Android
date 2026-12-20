@@ -82,7 +82,9 @@ class TransferServiceProvider(
      * Told before a retained payment is released because it can never land, so its history row can close;
      * `verified` is false when the payment was too old for its expiry to show that nothing left the wallet.
      */
-    private val onPaymentReleased: suspend (jp.co.soramitsu.common.data.network.send.PendingWalletSend, Boolean) -> Unit = { _, _ -> }
+    private val onPaymentReleased: suspend (jp.co.soramitsu.common.data.network.send.PendingWalletSend, Boolean) -> Unit = { _, _ -> },
+    /** The TON wallets' last messages, shared with TON Connect. */
+    private val tonSendJournal: jp.co.soramitsu.wallet.impl.data.network.blockchain.TonSendJournal? = null
 ) {
     /**
      * [additional] calls and [batchAll] are part of the reviewed extrinsic. Only a Substrate send can carry them;
@@ -139,7 +141,7 @@ class TransferServiceProvider(
                 ethereumRemoteSource,
                 keyPairRepository
             )
-            Ecosystem.Ton -> TonTransferService(chain, keyPairRepository, accountRepository, tonRemoteSource, assetDao)
+            Ecosystem.Ton -> TonTransferService(chain, keyPairRepository, accountRepository, tonRemoteSource, assetDao, tonSendJournal)
             else -> throw IllegalStateException("Unsupported chain for transfers: ${chain.name}, ecosystem: ${chain.ecosystem.name}")
         }
         require(service is SubstrateTransferService || (additional == null && !batchAll)) {

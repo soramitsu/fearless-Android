@@ -18,6 +18,7 @@ import jp.co.soramitsu.tonconnect.impl.data.PreferencesBridgeEventLedgerStorage
 import jp.co.soramitsu.tonconnect.impl.data.TonConnectBridgeEventLedger
 import jp.co.soramitsu.tonconnect.impl.data.TonConnectRepositoryImpl
 import jp.co.soramitsu.tonconnect.impl.domain.TonConnectInteractorImpl
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.TonSendJournal
 import okhttp3.OkHttpClient
 import javax.inject.Named
 import javax.inject.Singleton
@@ -38,7 +39,8 @@ class TonConnectModule {
         tonConnectRepository: TonConnectRepository,
         tonRemoteSource: TonRemoteSource,
         keypairRepository: KeypairProvider,
-        bridgeEventLedger: TonConnectBridgeEventLedger
+        bridgeEventLedger: TonConnectBridgeEventLedger,
+        tonSendJournal: TonSendJournal
     ): TonConnectInteractor = TonConnectInteractorImpl(
         chainsRepository,
         accountRepository,
@@ -49,7 +51,8 @@ class TonConnectModule {
         keypairRepository,
         tonSseClient,
         tonApiClient,
-        bridgeEventLedger
+        bridgeEventLedger,
+        sendJournal = tonSendJournal
     )
 
     @Singleton

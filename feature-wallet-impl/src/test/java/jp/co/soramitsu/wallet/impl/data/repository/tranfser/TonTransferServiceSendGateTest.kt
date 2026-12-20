@@ -1,0 +1,142 @@
+package jp.co.soramitsu.wallet.impl.data.repository.tranfser
+
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import java.math.BigDecimal
+import java.util.concurrent.ConcurrentHashMap
+import jp.co.soramitsu.account.api.domain.interfaces.AccountRepository
+import jp.co.soramitsu.account.api.domain.model.MetaAccount
+import jp.co.soramitsu.common.data.network.ton.AccountStatus
+import jp.co.soramitsu.common.data.network.ton.TonAccountData
+import jp.co.soramitsu.common.utils.tonAccountId
+import jp.co.soramitsu.common.utils.v4r2tonAddress
+import jp.co.soramitsu.core.extrinsic.keypair_provider.KeypairProvider
+import jp.co.soramitsu.core.models.Asset
+import jp.co.soramitsu.core.models.ChainAssetType
+import jp.co.soramitsu.fearless_utils.encrypt.keypair.BaseKeypair
+import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
+import jp.co.soramitsu.runtime.multiNetwork.chain.remote.TonRemoteSource
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendUnresolved
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendWentThrough
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.SendOutcomeUnknown
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.TON_EXPIRY_MARGIN_SECONDS
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.TonSendJournal
+import jp.co.soramitsu.wallet.impl.domain.model.Transfer
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The TON wallet send gate inside [TonTransferService]: one unresolved message per wallet and network. */
+class TonTransferServiceSendGateTest {
+    private val publicKey = ByteArray(32) { 1 }
+    private val senderAccountId = publicKey.tonAccountId(false)
+    private val ton = mockk<Asset>(relaxed = true) {
+        every { id } returns "ton"
+        every { chainId } returns CHAIN_ID
+        every { isUtility } returns true
+        every { type } returns ChainAssetType.Normal
+        every { precision } returns 9
+    }
+    private val chain = mockk<Chain> {
+        every { id } returns CHAIN_ID
+        every { name } returns "TON fixture"
+        every { isTestNet } returns false
+        every { assets } returns listOf(ton)
+    }
+    private val accounts = mockk<AccountRepository> {
+        coEvery { getSelectedMetaAccount() } returns mockk<MetaAccount> {
+            every { id } returns 7L
+            every { tonPublicKey } returns publicKey
+        }
+    }
+    private val keys = mockk<KeypairProvider> {
+        coEvery { getKeypairFor(any(), publicKey) } answers { BaseKeypair(ByteArray(32) { 7 }, publicKey) }
+    }
+    private val node = FakeTonNode()
+    private val remote = mockk<TonRemoteSource> {
+        coEvery { getRawTime(any(), any()) } answers { node.now }
+        coEvery { loadAccountData(any(), any()) } returns
+            TonAccountData(ByteArray(32) { 2 }.tonAccountId(false), 10, 0, AccountStatus.active, emptyList(), true)
+        coEvery { getSeqno(any(), senderAccountId) } answers { node.seqno }
+        coEvery { sendBlockchainMessage(any(), any()) } answers { node.receive(secondArg()) }
+    }
+    private val records = ConcurrentHashMap<String, String>()
+    private val journal = TonSendJournal(tonRecordStore(records))
+    private val service = TonTransferService(chain, keys, accounts, remote, mockk(), journal)
+
+    @Test fun aFailedBroadcastIsInDoubtWithTheHashOfTheKeptMessage() = runBlocking<Unit> {
+        node.loseNextReply = true
+        val unknown = assertThrows(SendOutcomeUnknown::class.java) { runBlocking { service.transfer(transfer("1")) } }
+
+        val kept = checkNotNull(journal.read(CHAIN_ID, senderAccountId))
+        assertEquals(kept.hash, unknown.transactionHash)
+        assertEquals(node.messages.single(), kept.boc)
+        assertEquals(4, kept.seqno)
+    }
+
+    @Test fun whileTheMessageCanStillBeProcessedOnlyThatMessageGoesOutAgain() = runBlocking<Unit> {
+        node.processes = false
+        node.loseNextReply = true
+        assertThrows(SendOutcomeUnknown::class.java) { runBlocking { service.transfer(transfer("1")) } }
+
+        assertThrows(PriorSendUnresolved::class.java) { runBlocking { service.transfer(transfer("2")) } }
+        val hash = service.transfer(transfer("1"))
+
+        assertEquals(2, node.messages.size)
+        assertEquals(1, node.messages.distinct().size)
+        assertEquals(checkNotNull(journal.read(CHAIN_ID, senderAccountId)).hash, hash)
+        assertTrue(checkNotNull(journal.read(CHAIN_ID, senderAccountId)).accepted)
+    }
+
+    @Test fun aProcessedMessageIsReportedOnceThenTheNextPaymentGoesOut() = runBlocking<Unit> {
+        node.loseNextReply = true
+        val unknown = assertThrows(SendOutcomeUnknown::class.java) { runBlocking { service.transfer(transfer("1")) } }
+
+        val reported = assertThrows(PriorSendWentThrough::class.java) { runBlocking { service.transfer(transfer("2")) } }
+        assertEquals(unknown.transactionHash, reported.transactionHash)
+        assertNull(journal.read(CHAIN_ID, senderAccountId))
+        service.transfer(transfer("2"))
+
+        assertEquals(2, node.messages.distinct().size)
+    }
+
+    @Test fun anAcceptedProcessedMessageNeedsNoReport() = runBlocking<Unit> {
+        service.transfer(transfer("1"))
+        service.transfer(transfer("2"))
+
+        assertEquals(2, node.messages.distinct().size)
+    }
+
+    @Test fun anExpiredMessageWithAnUnmovedSeqnoCanNeverRunSoTheNextPaymentGoesOut() = runBlocking<Unit> {
+        node.processes = false
+        node.loseNextReply = true
+        assertThrows(SendOutcomeUnknown::class.java) { runBlocking { service.transfer(transfer("1")) } }
+        val kept = checkNotNull(journal.read(CHAIN_ID, senderAccountId))
+
+        node.now = (kept.validUntil + TON_EXPIRY_MARGIN_SECONDS).toInt()
+        assertThrows(PriorSendUnresolved::class.java) { runBlocking { service.transfer(transfer("2")) } }
+        coEvery { remote.getSeqno(any(), senderAccountId) } throws IllegalStateException("indexer down")
+        node.now += 1
+        assertThrows(PriorSendUnresolved::class.java) { runBlocking { service.transfer(transfer("2")) } }
+        coEvery { remote.getSeqno(any(), senderAccountId) } answers { node.seqno }
+        service.transfer(transfer("2"))
+
+        assertEquals(2, node.messages.distinct().size)
+        assertEquals(4, checkNotNull(journal.read(CHAIN_ID, senderAccountId)).seqno)
+    }
+
+    private fun transfer(amount: String) = Transfer(
+        sender = publicKey.v4r2tonAddress(false),
+        recipient = ByteArray(32) { 2 }.v4r2tonAddress(false),
+        amount = BigDecimal(amount),
+        chainAsset = ton
+    )
+
+    private companion object {
+        const val CHAIN_ID = "ton-fixture"
+    }
+}

@@ -1,6 +1,8 @@
 package jp.co.soramitsu.wallet.impl.data.network.blockchain
 
 import java.math.BigInteger
+import jp.co.soramitsu.common.resources.ResourceManager
+import jp.co.soramitsu.feature_wallet_impl.R
 
 /**
  * What a per-sender send gate allows before anything new is signed. At most one send per sender and network can be
@@ -42,3 +44,11 @@ class PriorSendWentThrough(val transactionHash: String) : IllegalStateException(
 
 /** A payment may have been sent: its outcome is unknown until the network shows it. Check this hash first. */
 open class SendOutcomeUnknown(val transactionHash: String) : IllegalStateException()
+
+/** The user-facing text of a send-gate outcome, or null for any other failure. It names only the earlier hash. */
+fun ResourceManager.sendGateMessage(error: Throwable): String? = when (error) {
+    is PriorSendWentThrough -> getString(R.string.send_prior_went_through, error.transactionHash)
+    is PriorSendUnresolved -> getString(R.string.send_prior_unresolved)
+    is SendOutcomeUnknown -> getString(R.string.signing_transaction_unconfirmed, error.transactionHash)
+    else -> null
+}
