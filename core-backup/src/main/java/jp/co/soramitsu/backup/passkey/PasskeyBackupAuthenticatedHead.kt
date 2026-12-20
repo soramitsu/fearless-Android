@@ -13,6 +13,9 @@ class PasskeyBackupHeadDescriptor(
 ) {
     init {
         require(headRevision > 0 && headRevision - 1 == parentHeadRevision) { "Invalid backup head revision" }
+        // The owner authority stores revisions and key epochs as JavaScript safe integers, so it never commits a
+        // head above 2^53 - 1.
+        require(headRevision <= MAX_SAFE_INTEGER && keyEpoch <= MAX_SAFE_INTEGER) { "Invalid backup head range" }
         PasskeyBackupGenerationFormat.requireSha256(bundleSha256)
         GoogleDriveGenerationResponse.requireFileId(driveFileId)
         // The FPBKGEN1 context validator owns generation, parent, epoch and account rules.
@@ -26,9 +29,10 @@ class PasskeyBackupHeadDescriptor(
 
     override fun toString(): String = "PasskeyBackupHeadDescriptor(redacted)"
 
-    private companion object {
-        const val PLACEHOLDER_OWNER = "owner:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-        const val PLACEHOLDER_NAMESPACE = "backup:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    companion object {
+        const val MAX_SAFE_INTEGER = 9_007_199_254_740_991L
+        private const val PLACEHOLDER_OWNER = "owner:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        private const val PLACEHOLDER_NAMESPACE = "backup:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
     }
 }
 

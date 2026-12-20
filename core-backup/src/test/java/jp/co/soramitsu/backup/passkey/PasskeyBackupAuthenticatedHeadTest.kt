@@ -11,12 +11,12 @@ class PasskeyBackupAuthenticatedHeadTest {
     fun `the key epoch may stay or rise by one`() {
         pair(previousEpoch = 7, headEpoch = 7)
         pair(previousEpoch = 7, headEpoch = 8)
-        pair(previousEpoch = Long.MAX_VALUE - 1, headEpoch = Long.MAX_VALUE)
+        pair(previousEpoch = MAX_SAFE - 1, headEpoch = MAX_SAFE)
     }
 
     @Test
     fun `an epoch jump or drop is not a real history`() {
-        for ((previousEpoch, headEpoch) in listOf(7L to 9L, 1L to Long.MAX_VALUE, 8L to 7L)) {
+        for ((previousEpoch, headEpoch) in listOf(7L to 9L, 1L to MAX_SAFE, 8L to 7L)) {
             assertBrokenHistory { pair(previousEpoch, headEpoch) }
         }
     }
@@ -27,10 +27,22 @@ class PasskeyBackupAuthenticatedHeadTest {
     }
 
     @Test
+    fun `a descriptor holds only revisions and epochs the authority can commit`() {
+        // The authority stores revisions and key epochs as JavaScript safe integers.
+        descriptor(MAX_SAFE, "a".repeat(64), "d".repeat(64), MAX_SAFE, "Q")
+        for ((revision, epoch) in listOf(1L to MAX_SAFE + 1, 1L to Long.MAX_VALUE, MAX_SAFE + 1 to 1L, Long.MAX_VALUE to 1L)) {
+            val parent = if (revision == 1L) null else "a".repeat(64)
+            val error = runCatching { descriptor(revision, parent, "d".repeat(64), epoch, "Q") }.exceptionOrNull()
+            assertTrue(error is IllegalArgumentException)
+            assertEquals("Invalid backup head range", error?.message)
+        }
+    }
+
+    @Test
     fun `a first head is accepted only at key epoch 1`() {
         // The authority commits the first generation only at key epoch 1.
         first(epoch = 1)
-        for (epoch in listOf(2L, 7L, Long.MAX_VALUE - 1, Long.MAX_VALUE)) {
+        for (epoch in listOf(2L, 7L, MAX_SAFE)) {
             assertBrokenHistory { first(epoch) }
         }
     }
@@ -56,7 +68,7 @@ class PasskeyBackupAuthenticatedHeadTest {
         return PasskeyBackupAuthenticatedHead(OWNER, NAMESPACE, head, previous, OWNER, NAMESPACE, BINDING)
     }
 
-    private fun descriptor(revision: Long, parent: String, bundle: String, epoch: Long, label: String) =
+    private fun descriptor(revision: Long, parent: String?, bundle: String, epoch: Long, label: String) =
         PasskeyBackupHeadDescriptor(
             headRevision = revision,
             parentHeadRevision = revision - 1,
@@ -78,5 +90,6 @@ class PasskeyBackupAuthenticatedHeadTest {
         val OWNER = "owner:" + "A".repeat(43)
         val NAMESPACE = "backup:" + "I".repeat(43)
         val BINDING = "c".repeat(64)
+        const val MAX_SAFE = PasskeyBackupHeadDescriptor.MAX_SAFE_INTEGER
     }
 }
