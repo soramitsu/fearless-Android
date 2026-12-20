@@ -224,14 +224,14 @@ class CrossChainSetupInteractionTest {
         assertFalse(vm.state.value.buttonState.enabled)
     }
 
-    @Test fun quickInputRoundsOnlyTheDisplayedAmount() {
+    @Test fun quickInputSendsTheAmountItShows() {
         val vm = ready()
         vm.onQuickAmountInput(0.5)
-        await { vm.state.value.amountInputState.tokenAmount == BigDecimal("40.12346") }
-        assertEquals(BigDecimal("40.12346"), vm.state.value.amountInputState.tokenAmount)
+        await { vm.state.value.amountInputState.tokenAmount == BigDecimal("40.12345") }
+        assertEquals(BigDecimal("40.12345"), vm.state.value.amountInputState.tokenAmount)
         vm.onNextClick()
         await { runCatching { verify { router.openCrossChainSendConfirm(any(), any()) } }.isSuccess }
-        coVerify { validator.validateXcmTransfer(BigInteger("401234567000"), any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify { validator.validateXcmTransfer(BigInteger("401234500000"), any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test fun walletSelectionUsesItsAddressOnTheDestinationNetwork() {

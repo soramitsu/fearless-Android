@@ -17,11 +17,16 @@ import jp.co.soramitsu.core.models.Asset
 import jp.co.soramitsu.core.models.ChainAssetType
 import jp.co.soramitsu.feature_wallet_impl.R
 import jp.co.soramitsu.wallet.api.domain.ExistentialDepositUseCase
+import jp.co.soramitsu.wallet.api.domain.TransferValidationResult
 import jp.co.soramitsu.wallet.api.domain.ValidateTransferUseCase
 import jp.co.soramitsu.wallet.impl.domain.CurrentAccountAddressUseCase
 import jp.co.soramitsu.wallet.impl.domain.XcmInteractor
+import jp.co.soramitsu.wallet.impl.domain.interfaces.QuickInputsUseCase
+import jp.co.soramitsu.wallet.impl.domain.interfaces.WalletConstants
 import jp.co.soramitsu.wallet.impl.domain.interfaces.WalletInteractor
 import jp.co.soramitsu.wallet.impl.domain.model.Token
+import jp.co.soramitsu.wallet.impl.presentation.WalletRouter
+import jp.co.soramitsu.wallet.impl.presentation.cross_chain.CrossChainTransferDraft
 import jp.co.soramitsu.xcm.domain.CrossChainProtocol
 import jp.co.soramitsu.xcm.domain.CrossChainRouteAvailability
 import jp.co.soramitsu.xcm.domain.CrossChainRouteCapability
@@ -173,6 +178,81 @@ class CrossChainSetupViewModelTest {
 
         assertEquals("res:" + R.string.cross_chain_no_supported_route, viewModel.errorLiveData.value?.peekContent())
         coVerify(exactly = 0) { validate.validateXcmTransfer(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `a quick amount sends exactly the amount the field shows`() = runTest {
+        val chainAssetsManager = mockk<ChainAssetsManager>(relaxed = true)
+        every { chainAssetsManager.originChainIdFlow } returns MutableStateFlow("origin")
+        every { chainAssetsManager.destinationChainIdFlow } returns MutableStateFlow("dest")
+        every { chainAssetsManager.assetIdFlow } returns MutableStateFlow("dot")
+        every { chainAssetsManager.assetFlow } returns flowOf(walletAsset(coreAsset()))
+        every { chainAssetsManager.destinationChainId } returns "dest"
+        every { chainAssetsManager.originSelectedChain } returns flowOf(null)
+        every { chainAssetsManager.destinationSelectedChainFlow } returns flowOf(null)
+        every { chainAssetsManager.originChainSelectorStateFlow } returns flowOf(SelectorState.default)
+        every { chainAssetsManager.destinationChainSelectorStateFlow } returns flowOf(SelectorState.default)
+        coEvery { chainAssetsManager.routeCapability() } returns xcmCapability()
+        coEvery { chainAssetsManager.routeInventory() } returns emptyList()
+        val xcmInteractor = mockk<XcmInteractor>(relaxed = true)
+        coEvery { xcmInteractor.getDestinationFee(any(), any(), any()) } returns BigDecimal.ZERO
+        coEvery { xcmInteractor.getOriginFee(any(), any(), any(), any()) } returns BigDecimal("0.01")
+        coEvery { xcmInteractor.getAmountMinLimit(any(), any(), any()) } returns BigInteger.ZERO
+        val walletInteractor = mockk<WalletInteractor>(relaxed = true)
+        coEvery { walletInteractor.getPhishingInfo(any()) } returns null
+        val accountInteractor = mockk<AccountInteractor>(relaxed = true)
+        coEvery { accountInteractor.selectedMetaAccount() } returns mockk<MetaAccount> { every { id } returns 1L }
+        val currentAccountAddress = mockk<CurrentAccountAddressUseCase>()
+        coEvery { currentAccountAddress.invoke(any()) } returns "sender"
+        val existentialDeposit = mockk<ExistentialDepositUseCase>()
+        coEvery { existentialDeposit.invoke(any()) } returns Result.success(BigInteger.ZERO)
+        val validate = mockk<ValidateTransferUseCase>()
+        val validatedPlanks = mutableListOf<BigInteger>()
+        coEvery { validate.validateXcmTransfer(any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+            validatedPlanks += firstArg<BigInteger>()
+            Result.success(TransferValidationResult.Valid)
+        }
+        val router = mockk<WalletRouter>(relaxed = true)
+        val drafts = mutableListOf<CrossChainTransferDraft>()
+        every { router.openCrossChainSendConfirm(capture(drafts), any()) } returns Unit
+        // Half of the balance, with more decimals than the field shows.
+        val quickInputs = mockk<QuickInputsUseCase>()
+        coEvery { quickInputs.calculateXcmTransfersQuickInputs(any(), any(), any()) } returns mapOf(0.5 to BigDecimal("40.1234567"))
+        val resourceManager = mockk<ResourceManager>(relaxed = true)
+        every { resourceManager.getString(any<Int>()) } answers { "res:" + firstArg<Int>() }
+        val walletConstants = mockk<WalletConstants>()
+        coEvery { walletConstants.tip(any()) } returns BigInteger.ONE
+
+        val viewModel = CrossChainSetupViewModel(
+            savedStateHandle = SavedStateHandle(),
+            accountInteractor = accountInteractor,
+            resourceManager = resourceManager,
+            walletInteractor = walletInteractor,
+            walletConstants = walletConstants,
+            router = router,
+            clipboardManager = mockk(relaxed = true),
+            addressIconGenerator = mockk(relaxed = true),
+            currentAccountAddress = currentAccountAddress,
+            validateTransferUseCase = validate,
+            chainAssetsManager = chainAssetsManager,
+            xcmInteractor = xcmInteractor,
+            reviewedBridgeInteractor = mockk(relaxed = true),
+            existentialDepositUseCase = existentialDeposit,
+            quickInputsUseCase = quickInputs
+        )
+        advanceUntilIdle()
+        viewModel.onAddressInput("recipient")
+        viewModel.onQuickAmountInput(0.5)
+        advanceUntilIdle()
+        val shown = viewModel.state.value.amountInputState.tokenAmount
+
+        viewModel.onNextClick()
+        advanceUntilIdle()
+
+        assertEquals(listOf(shown.movePointRight(10).toBigIntegerExact()), validatedPlanks)
+        assertEquals(0, drafts.single().amount.compareTo(shown))
+        // Rounded down: never more than the computed half.
+        assertEquals(BigDecimal("40.12345"), shown)
     }
 
     private fun coreAsset() = Asset(
