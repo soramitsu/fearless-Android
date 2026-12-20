@@ -107,26 +107,31 @@ class NFTTransferInteractorImpl(
                 )
             }
 
-            val sender = accountRepository.getSelectedMetaAccount().address(chain) ?: error(
-                """
-                    Currently selected account is unavailable now.
-                """.trimIndent()
-            )
-
-            val nftTransfer = NFTTransferAdapter(
-                web3j = connection.nonNullWeb3j,
-                sender = sender,
-                receiver = receiver,
-                token = token,
-                canReceiverAcceptToken = canReceiverAcceptToken
-            )
-
-            return@runCatching connection.SendRawEthTransaction(
-                keypair = keypair,
-                transaction = connection.CreateRawEthTransaction(
-                    call = nftTransfer
+            // The key was read for this transfer only; it is wiped once the transfer is sent or fails.
+            try {
+                val sender = accountRepository.getSelectedMetaAccount().address(chain) ?: error(
+                    """
+                        Currently selected account is unavailable now.
+                    """.trimIndent()
                 )
-            )
+
+                val nftTransfer = NFTTransferAdapter(
+                    web3j = connection.nonNullWeb3j,
+                    sender = sender,
+                    receiver = receiver,
+                    token = token,
+                    canReceiverAcceptToken = canReceiverAcceptToken
+                )
+
+                return@runCatching connection.SendRawEthTransaction(
+                    keypair = keypair,
+                    transaction = connection.CreateRawEthTransaction(
+                        call = nftTransfer
+                    )
+                )
+            } finally {
+                keypair.privateKey.fill(0)
+            }
         }
     }
 

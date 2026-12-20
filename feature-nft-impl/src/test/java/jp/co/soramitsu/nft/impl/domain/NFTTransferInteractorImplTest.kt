@@ -124,6 +124,17 @@ class NFTTransferInteractorImplTest {
     }
 
     @Test
+    fun transferWipesTheKeyItReadOnceTheTransferIsSent(): Unit = runBlocking {
+        val privateKey = ByteArray(32).apply { this[31] = 1 }
+        coEvery { accounts.getEthereumSecrets(7) } returns
+            EthereumSecrets(ethereumKeypair = Keypair(ByteArray(64), privateKey))
+
+        assertEquals("0xtransaction", interactor.send(token, receiver, true).getOrThrow())
+
+        assertTrue(privateKey.all { it == 0.toByte() })
+    }
+
+    @Test
     fun networkFeeCombinesBaseFeePriorityAndEstimatedGas(): Unit = runBlocking {
         val result = withTimeout(10_000) { interactor.networkFeeFlow(token, receiver, false).first() }
         assertEquals(0, BigDecimal("0.000063").compareTo(result.getOrThrow()))
