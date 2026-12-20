@@ -1,10 +1,10 @@
 package jp.co.soramitsu.fearless_utils.encrypt
 
+import jp.co.soramitsu.fearless_utils.encrypt.keypair.ECDSAUtils
 import jp.co.soramitsu.fearless_utils.encrypt.keypair.Keypair
 import jp.co.soramitsu.fearless_utils.encrypt.keypair.substrate.Sr25519Keypair
 import jp.co.soramitsu.fearless_utils.hash.Hasher.blake2b256
 import jp.co.soramitsu.fearless_utils.hash.Hasher.keccak256
-import org.bouncycastle.util.encoders.Hex
 import org.web3j.crypto.ECKeyPair
 import org.web3j.crypto.Sign
 import java.math.BigInteger
@@ -118,7 +118,7 @@ object Signer {
         keypair: Keypair,
         hasher: (ByteArray) -> ByteArray
     ): SignatureWrapper {
-        val privateKey = BigInteger(Hex.toHexString(keypair.privateKey), 16)
+        val privateKey = ECDSAUtils.privateKeyAsInt(keypair.privateKey)
         val publicKey = Sign.publicKeyFromPrivate(privateKey)
 
         val messageHash = hasher(message)
