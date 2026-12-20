@@ -277,10 +277,11 @@ class EthereumRemoteSource(
         return if (response.hasError()) null else response.amountUsed
     }
 
+    /** Signs [raw] as [signRawTransaction] does and broadcasts it. The caller owns [privateKey] and wipes it. */
     suspend fun sendRawTransaction(
         chainId: ChainId,
         raw: RawTransaction,
-        privateKey: String
+        privateKey: ByteArray
     ): Result<String> = withContext(Dispatchers.IO) {
         val (web3, _) = ethereumConnectionPool.awaitTransactionNode(chainId)
             ?: return@withContext Result.failure("There is no connection established for chain with id = $chainId")
@@ -298,14 +299,20 @@ class EthereumRemoteSource(
         return@withContext Result.success(transactionHash)
     }
 
+    /**
+     * Signs [raw] with [privateKey]. The caller owns the key and wipes it after this returns. The
+     * key is never turned into a string, and Web3j's own copy of it, which cannot be wiped, exists
+     * only while the sender address is derived and while the transaction is signed, not during
+     * the network reads that complete the transaction.
+     */
     suspend fun signRawTransaction(
         chainId: ChainId,
         raw: RawTransaction,
-        privateKey: String
+        privateKey: ByteArray
     ): Result<String> = withContext(Dispatchers.IO) {
-        val cred = Credentials.create(privateKey)
-        prepareRawTransaction(chainId, raw, cred.address).mapCatching { prepared ->
-            signEvmTransfer(prepared, chainId.toLong(), cred).toHexString(true)
+        val sender = Numeric.prependHexPrefix(Keys.getAddress(ECKeyPair.create(privateKey)))
+        prepareRawTransaction(chainId, raw, sender).mapCatching { prepared ->
+            signEvmTransfer(prepared, chainId.toLong(), Credentials.create(ECKeyPair.create(privateKey))).toHexString(true)
         }
     }
 

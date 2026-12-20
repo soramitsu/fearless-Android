@@ -33,10 +33,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import org.web3j.crypto.Credentials
 import org.web3j.crypto.ECKeyPair
+import org.web3j.crypto.Keys
 import org.web3j.crypto.Sign
 import org.web3j.crypto.StructuredDataEncoder
+import org.web3j.utils.Numeric
 import java.math.BigInteger
 import java.util.concurrent.CancellationException
 
@@ -364,8 +365,12 @@ class WalletConnectInteractorImpl internal constructor(
                 }
                 transaction.checkFee()
                 val keypair = account.evmKeypair()
-                transaction.checkFee()
-                val signed = ethereumSource.signRawTransaction(chain.id, raw, keypair.privateKey.toHexString()).getOrThrow()
+                val signed = try {
+                    transaction.checkFee()
+                    ethereumSource.signRawTransaction(chain.id, raw, keypair.privateKey).getOrThrow()
+                } finally {
+                    keypair.privateKey.fill(0)
+                }
                 if (method == WalletConnectMethod.EthereumSendTransaction) {
                     SignedRequest.Transaction(chain.id, signed, submission, raw.nonce)
                 } else {
@@ -425,7 +430,12 @@ class WalletConnectInteractorImpl internal constructor(
         }
         val message = StructuredDataEncoder(typedData).hashStructuredData()
 
-        val signatureData = Sign.signMessage(message, ECKeyPair.create(account.evmKeypair().privateKey), false)
+        val privateKey = account.evmKeypair().privateKey
+        val signatureData = try {
+            Sign.signMessage(message, ECKeyPair.create(privateKey), false)
+        } finally {
+            privateKey.fill(0)
+        }
         val signatureWrapper = SignatureWrapper.Ecdsa(signatureData.v, signatureData.r, signatureData.s)
 
         return signatureWrapper.signature.toHexString(true)
@@ -434,7 +444,12 @@ class WalletConnectInteractorImpl internal constructor(
     private suspend fun getEthPersonalSignResult(account: SigningAccount, recentSession: WalletConnectRequest): String {
         val message = recentSession.signedMessage
 
-        return Eip191.personalSign(message, account.evmKeypair().privateKey)
+        val privateKey = account.evmKeypair().privateKey
+        return try {
+            Eip191.personalSign(message, privateKey)
+        } finally {
+            privateKey.fill(0)
+        }
     }
 
     private suspend fun getPolkadotSignTransaction(
@@ -474,7 +489,12 @@ class WalletConnectInteractorImpl internal constructor(
         }
 
         // Never sign the dApp's bytes raw: they could be an extrinsic payload or, with the EVM key, a transaction.
-        val signature = signPolkadotMessage(data, multiChainEncryption, keypair)
+        val signature = try {
+            signPolkadotMessage(data, multiChainEncryption, keypair)
+        } finally {
+            // The EVM key was read for this request only.
+            if (multiChainEncryption is MultiChainEncryption.Ethereum) keypair.privateKey.fill(0)
+        }
 
         return polkadotSignatureResponse(recentSession.request.id, signature.signature.toHexString(true))
     }
@@ -580,11 +600,18 @@ private class SigningAccount(
     fun isAccount(address: String?): Boolean =
         address != null && runCatching { chain.accountIdOf(address) }.getOrNull()?.contentEquals(accountId) == true
 
-    /** The EVM key, checked to be the key of exactly this account before it signs anything. */
-    suspend fun evmKeypair(): Keypair = keypair().also { keypair ->
-        val keyAddress = Credentials.create(keypair.privateKey.toHexString()).address
-        check(keyAddress.equals(accountId.toHexString(withPrefix = true), ignoreCase = true)) {
-            "The signing key does not belong to the request account"
+    /**
+     * The EVM key, checked to be the key of exactly this account before it signs anything. The
+     * caller owns it and wipes its private key once it has signed. The key is never turned into a
+     * string; a key for another account is wiped here.
+     */
+    suspend fun evmKeypair(): Keypair {
+        val keypair = keypair()
+        val keyAddress = Numeric.prependHexPrefix(Keys.getAddress(ECKeyPair.create(keypair.privateKey)))
+        if (!keyAddress.equals(accountId.toHexString(withPrefix = true), ignoreCase = true)) {
+            keypair.privateKey.fill(0)
+            error("The signing key does not belong to the request account")
         }
+        return keypair
     }
 }

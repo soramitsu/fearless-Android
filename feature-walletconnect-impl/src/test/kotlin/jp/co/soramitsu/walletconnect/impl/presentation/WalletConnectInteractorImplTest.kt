@@ -18,6 +18,7 @@ import jp.co.soramitsu.core.models.CryptoType
 import jp.co.soramitsu.fearless_utils.encrypt.EncryptionType
 import jp.co.soramitsu.fearless_utils.encrypt.Signer
 import jp.co.soramitsu.fearless_utils.encrypt.keypair.BaseKeypair
+import jp.co.soramitsu.fearless_utils.encrypt.keypair.Keypair
 import jp.co.soramitsu.fearless_utils.encrypt.keypair.ethereum.EthereumKeypairFactory
 import jp.co.soramitsu.fearless_utils.encrypt.keypair.substrate.SubstrateKeypairFactory
 import jp.co.soramitsu.fearless_utils.extensions.fromHex
@@ -40,7 +41,9 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -175,7 +178,7 @@ class WalletConnectInteractorImplTest {
         val keypair = EthereumKeypairFactory.createWithPrivateKey(seed(3))
         val address = Credentials.create(keypair.privateKey.toHexString()).address
         sessionClient.activeSession = session("eip155:1:$address")
-        coEvery { keypairProvider.getKeypairFor(ethereumChain, sameBytes(address.fromHex())) } returns keypair
+        coEvery { keypairProvider.getKeypairFor(ethereumChain, sameBytes(address.fromHex())) } answers { keypair.ownedCopy() }
         val request = typedData(id = 26, address = Keys.toChecksumAddress(address), chainId = "1")
 
         val outcome = sign(ethereumChain, request)
@@ -303,11 +306,58 @@ class WalletConnectInteractorImplTest {
     }
 
     @Test
+    fun `an EVM key read for a transaction reaches the signer as bytes and is wiped after signing`() {
+        val keysRead = mutableListOf<Keypair>()
+        val address = approveEvmAccount(keysRead)
+        val keyAtSigning = mutableListOf<ByteArray>()
+        coEvery { ethereumSource.signRawTransaction("1", any(), any()) } answers {
+            keyAtSigning += thirdArg<ByteArray>().copyOf()
+            Result.success("0xsigned")
+        }
+
+        assertTrue(signReviewedTransaction(ethTransaction(id = 90, from = address)).succeeded)
+
+        assertArrayEquals(EthereumKeypairFactory.createWithPrivateKey(seed(3)).privateKey, keyAtSigning.single())
+        assertTrue(keysRead.single().privateKey.all { it == 0.toByte() })
+    }
+
+    @Test
+    fun `an EVM key read for typed data or a personal message is wiped after signing`() {
+        val keysRead = mutableListOf<Keypair>()
+        val address = approveEvmAccount(keysRead)
+        val personal = sessionRequest(
+            id = 92,
+            method = "personal_sign",
+            params = """["0x68656c6c6f", "$address"]""",
+            chainId = "eip155:1"
+        )
+
+        assertTrue(sign(ethereumChain, typedData(id = 91, address = address, chainId = "1")).succeeded)
+        assertTrue(sign(ethereumChain, personal).succeeded)
+
+        assertEquals(2, keysRead.size)
+        assertTrue(keysRead.all { keypair -> keypair.privateKey.all { it == 0.toByte() } })
+    }
+
+    @Test
+    fun `a key that belongs to another account is wiped and signs nothing`() {
+        val keysRead = mutableListOf<Keypair>()
+        val address = approveEvmAccount()
+        val other = EthereumKeypairFactory.createWithPrivateKey(seed(9))
+        coEvery { keypairProvider.getKeypairFor(ethereumChain, any()) } answers { other.ownedCopy().also { keysRead += it } }
+
+        val outcome = sign(ethereumChain, typedData(id = 93, address = address, chainId = "1"))
+
+        assertFalse(outcome.succeeded)
+        assertTrue(keysRead.single().privateKey.all { it == 0.toByte() })
+    }
+
+    @Test
     fun `typed data domain chain id is compared whether written as a number, decimal or hex`() {
         val keypair = EthereumKeypairFactory.createWithPrivateKey(seed(3))
         val address = Credentials.create(keypair.privateKey.toHexString()).address
         sessionClient.activeSession = session("eip155:1:$address")
-        coEvery { keypairProvider.getKeypairFor(ethereumChain, any()) } returns keypair
+        coEvery { keypairProvider.getKeypairFor(ethereumChain, any()) } answers { keypair.ownedCopy() }
 
         assertTrue(sign(ethereumChain, typedData(id = 36, address = address, chainId = "\"1\"")).succeeded)
         assertTrue(sign(ethereumChain, typedData(id = 37, address = address, chainId = "\"0x89\"")).signError is WalletConnectRequestRejectedException)
@@ -984,6 +1034,9 @@ class WalletConnectInteractorImplTest {
 
     private fun seed(fill: Int) = ByteArray(32) { (it + fill).toByte() }
 
+    // Each read gets its own keypair, as from KeyPairRepository: the caller owns it and wipes it.
+    private fun Keypair.ownedCopy(): Keypair = BaseKeypair(privateKey.copyOf(), publicKey.copyOf())
+
     private fun MockKMatcherScope.sameBytes(expected: ByteArray) = match<ByteArray> { it.contentEquals(expected) }
 
     private fun results(): List<String?> = sessionClient.responses.map { response ->
@@ -1072,11 +1125,13 @@ class WalletConnectInteractorImplTest {
         chainId = "eip155:1"
     )
 
-    private fun approveEvmAccount(): String {
+    private fun approveEvmAccount(keysRead: MutableList<Keypair> = mutableListOf()): String {
         val keypair = EthereumKeypairFactory.createWithPrivateKey(seed(3))
         val address = Credentials.create(keypair.privateKey.toHexString()).address
         sessionClient.activeSession = session("eip155:1:$address")
-        coEvery { keypairProvider.getKeypairFor(ethereumChain, sameBytes(address.fromHex())) } returns keypair
+        coEvery { keypairProvider.getKeypairFor(ethereumChain, sameBytes(address.fromHex())) } answers {
+            keypair.ownedCopy().also { keysRead += it }
+        }
         coEvery { ethereumSource.prepareRawTransaction("1", any(), address, any()) } answers { Result.success(secondArg()) }
         return address
     }

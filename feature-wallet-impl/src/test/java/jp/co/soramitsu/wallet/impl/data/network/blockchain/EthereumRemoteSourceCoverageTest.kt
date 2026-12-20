@@ -126,7 +126,7 @@ class EthereumRemoteSourceCoverageTest {
             BigInteger.TEN
         )
 
-        val signed = decode(source.signRawTransaction(CHAIN_ID, raw, PRIVATE_KEY).getOrThrow())
+        val signed = decode(source.signRawTransaction(CHAIN_ID, raw, privateKeyBytes()).getOrThrow())
 
         assertEquals(BigInteger.valueOf(5), signed.nonce)
         assertEquals(BigInteger.valueOf(20), signed.gasPrice)
@@ -145,7 +145,7 @@ class EthereumRemoteSourceCoverageTest {
         every { web3j.ethEstimateGas(capture(estimate)) } returns request(EthEstimateGas().apply { result = "0xc350" })
         val raw = RawTransaction.createTransaction(null, null, null, TOKEN_CONTRACT, BigInteger.ZERO, "0xa9059cbb")
 
-        val signed = decode(source.signRawTransaction(CHAIN_ID, raw, PRIVATE_KEY).getOrThrow())
+        val signed = decode(source.signRawTransaction(CHAIN_ID, raw, privateKeyBytes()).getOrThrow())
 
         assertEquals(BigInteger.valueOf(9), signed.nonce)
         assertEquals(BigInteger.valueOf(12), signed.gasPrice)
@@ -164,7 +164,7 @@ class EthereumRemoteSourceCoverageTest {
         every { web3j.ethGasPrice() } returns request(EthGasPrice().apply { result = "0x11" })
         val raw = RawTransaction.createTransaction(BigInteger.ONE, null, BigInteger.valueOf(90_000), TOKEN_CONTRACT, BigInteger.ZERO, "0xa9059cbb")
 
-        val signed = decode(source.signRawTransaction(CHAIN_ID, raw, PRIVATE_KEY).getOrThrow())
+        val signed = decode(source.signRawTransaction(CHAIN_ID, raw, privateKeyBytes()).getOrThrow())
 
         assertEquals(BigInteger.valueOf(17), signed.gasPrice)
         assertEquals("a9059cbb", signed.data)
@@ -181,7 +181,7 @@ class EthereumRemoteSourceCoverageTest {
             1L, null, null, TOKEN_CONTRACT, BigInteger.TEN, "0xdeadbeef", BigInteger.ONE, BigInteger.valueOf(33)
         )
 
-        val signed = decode(source.signRawTransaction(CHAIN_ID, raw, PRIVATE_KEY).getOrThrow())
+        val signed = decode(source.signRawTransaction(CHAIN_ID, raw, privateKeyBytes()).getOrThrow())
         val tx = signed.transaction as Transaction1559
         assertEquals(1L, tx.chainId)
         assertEquals(BigInteger.valueOf(33), tx.maxFeePerGas)
@@ -203,7 +203,7 @@ class EthereumRemoteSourceCoverageTest {
         stubNode()
         val raw = RawTransaction.createTransaction(null, BigInteger.TEN, BigInteger.valueOf(90_000), TOKEN_CONTRACT, BigInteger.ZERO, "0x1234")
 
-        val signed = decode(source.signRawTransaction(CHAIN_ID, raw, PRIVATE_KEY).getOrThrow())
+        val signed = decode(source.signRawTransaction(CHAIN_ID, raw, privateKeyBytes()).getOrThrow())
 
         assertEquals(BigInteger.valueOf(9), signed.nonce)
         assertEquals(BigInteger.TEN, signed.gasPrice)
@@ -226,7 +226,7 @@ class EthereumRemoteSourceCoverageTest {
             1L, BigInteger.ONE, BigInteger.valueOf(50_000), TOKEN_CONTRACT, BigInteger.ZERO, "0x0102", null, null
         )
 
-        val signed = decode(source.signRawTransaction(CHAIN_ID, raw, PRIVATE_KEY).getOrThrow())
+        val signed = decode(source.signRawTransaction(CHAIN_ID, raw, privateKeyBytes()).getOrThrow())
 
         val tx = signed.transaction as Transaction1559
         assertEquals(BigInteger.valueOf(12), tx.maxFeePerGas)
@@ -240,7 +240,7 @@ class EthereumRemoteSourceCoverageTest {
             1L, BigInteger.ONE, BigInteger.valueOf(50_000), TOKEN_CONTRACT, BigInteger.ZERO, "0x0102", null, BigInteger.ONE
         )
 
-        val signed = decode(source.signRawTransaction(CHAIN_ID, raw, PRIVATE_KEY).getOrThrow())
+        val signed = decode(source.signRawTransaction(CHAIN_ID, raw, privateKeyBytes()).getOrThrow())
 
         val tx = signed.transaction as Transaction1559
         assertEquals(BigInteger.ONE, tx.maxFeePerGas)
@@ -253,7 +253,7 @@ class EthereumRemoteSourceCoverageTest {
             56L, BigInteger.ONE, BigInteger.valueOf(50_000), TOKEN_CONTRACT, BigInteger.ZERO, "0x0102", BigInteger.ONE, BigInteger.TEN
         )
 
-        assertTrue(source.signRawTransaction(CHAIN_ID, raw, PRIVATE_KEY).isFailure)
+        assertTrue(source.signRawTransaction(CHAIN_ID, raw, privateKeyBytes()).isFailure)
         verify(exactly = 0) { web3j.ethSendRawTransaction(any()) }
     }
 
@@ -269,8 +269,8 @@ class EthereumRemoteSourceCoverageTest {
         )
         val raw = RawTransaction.createTransaction(null, BigInteger.ONE, BigInteger.ONE, RECIPIENT, BigInteger.ONE, "")
 
-        val missingService = source.signRawTransaction("56", raw, PRIVATE_KEY).exceptionOrNull()
-        val missingNonce = source.signRawTransaction(CHAIN_ID, raw, PRIVATE_KEY).exceptionOrNull()
+        val missingService = source.signRawTransaction("56", raw, privateKeyBytes()).exceptionOrNull()
+        val missingNonce = source.signRawTransaction(CHAIN_ID, raw, privateKeyBytes()).exceptionOrNull()
 
         assertEquals("There is no connection established for chain with id = 56", missingService?.message)
         assertTrue(missingNonce?.message.orEmpty().startsWith("Error ethGetTransactionCount for chain with id = 1"))
@@ -282,14 +282,14 @@ class EthereumRemoteSourceCoverageTest {
         val sent = slot<String>()
         every { web3j.ethSendRawTransaction(capture(sent)) } answers { request(EthSendTransaction().apply { result = Hash.sha3(sent.captured) }) }
 
-        val hash = source.sendRawTransaction(CHAIN_ID, raw, PRIVATE_KEY).getOrThrow()
+        val hash = source.sendRawTransaction(CHAIN_ID, raw, privateKeyBytes()).getOrThrow()
         assertEquals(Hash.sha3(sent.captured), hash)
         assertEquals(credentials.address, decode(sent.captured).from)
 
         every { web3j.ethSendRawTransaction(any()) } returns request(
             EthSendTransaction().apply { error = Response.Error(-32_000, "insufficient funds") }
         )
-        val rejection = source.sendRawTransaction(CHAIN_ID, raw, PRIVATE_KEY).exceptionOrNull()
+        val rejection = source.sendRawTransaction(CHAIN_ID, raw, privateKeyBytes()).exceptionOrNull()
 
         assertEquals("Error ethSendRawTransaction for chain with id = 1, error: insufficient funds", rejection?.message)
     }
@@ -380,7 +380,7 @@ class EthereumRemoteSourceCoverageTest {
         verify(exactly = 1) { web3j.ethGetTransactionCount(any(), any()) }
         verify(exactly = 1) { web3j.ethSendRawTransaction(any()) }
         val raw = RawTransaction.createEtherTransaction(BigInteger.ONE, BigInteger.ONE, BigInteger.valueOf(21_000), RECIPIENT, BigInteger.ONE)
-        val rawError = source.sendRawTransaction(CHAIN_ID, raw, PRIVATE_KEY).exceptionOrNull() as EvmBroadcastUnknown
+        val rawError = source.sendRawTransaction(CHAIN_ID, raw, privateKeyBytes()).exceptionOrNull() as EvmBroadcastUnknown
         assertEquals(Hash.sha3(sent.captured), rawError.transactionHash)
         verify(exactly = 0) { web3j.ethGetTransactionByHash(any()) }
     }
