@@ -29,6 +29,9 @@ import jp.co.soramitsu.nft.impl.presentation.confirmsend.contract.ConfirmNFTSend
 import jp.co.soramitsu.nft.navigation.NFTNavGraphRoute
 import jp.co.soramitsu.runtime.multiNetwork.chain.ChainsRepository
 import jp.co.soramitsu.wallet.api.domain.fromValidationResult
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmBroadcastUnknown
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendUnresolved
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendWentThrough
 import jp.co.soramitsu.wallet.impl.domain.interfaces.WalletInteractor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -66,6 +69,10 @@ class ConfirmNFTSendPresenter @Inject constructor(
         .shareIn(coroutinesStore.uiScope, SharingStarted.Eagerly, 1)
 
     private val isLoadingFlow = MutableStateFlow(false)
+
+    // Set once an earlier send of the sender is reported as gone through; this transfer is never sent from here.
+    @Volatile
+    private var earlierSendWentThrough = false
 
     @OptIn(ExperimentalCoroutinesApi::class)
     fun createScreenStateFlow(coroutineScope: CoroutineScope): StateFlow<ConfirmNFTSendScreenState> {
@@ -151,6 +158,7 @@ class ConfirmNFTSendPresenter @Inject constructor(
     }
 
     override fun onConfirmClick() {
+        if (earlierSendWentThrough) return
         val destination = screenArgsFlow.replayCache.lastOrNull() ?: return
 
         isLoadingFlow.value = true
@@ -205,13 +213,22 @@ class ConfirmNFTSendPresenter @Inject constructor(
                     TransferFeedback.cue(FeedbackCue.Sent)
                     internalNFTRouter.openSuccessScreen(it, destination.token.chainId)
                 },
-                onFailure = {
-                    it.message?.let { internalNFTRouter.openErrorsScreen(message = it) }
+                onFailure = { error ->
+                    if (error is PriorSendWentThrough) earlierSendWentThrough = true
+                    sendFailureMessage(error)?.let { internalNFTRouter.openErrorsScreen(message = it) }
                 }
             )
         }.invokeOnCompletion {
             isLoadingFlow.value = false
         }
+    }
+
+    // An earlier send of the sender decides what is shown: its hash, or a fixed message naming nothing else.
+    private fun sendFailureMessage(error: Throwable): String? = when (error) {
+        is PriorSendWentThrough -> resourceManager.getString(R.string.send_prior_went_through, error.transactionHash)
+        is PriorSendUnresolved -> resourceManager.getString(R.string.send_prior_unresolved)
+        is EvmBroadcastUnknown -> resourceManager.getString(R.string.signing_transaction_unconfirmed, error.transactionHash)
+        else -> error.message
     }
 
     private fun showError(throwable: Throwable) {

@@ -15,6 +15,7 @@ import jp.co.soramitsu.runtime.multiNetwork.chain.ChainsRepository
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
 import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumChainConnection
 import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumConnectionPool
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmSendJournal
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -30,6 +31,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.web3j.crypto.Hash
 import org.web3j.crypto.TransactionDecoder
 import org.web3j.protocol.Web3j
 import org.web3j.protocol.http.HttpService
@@ -52,7 +54,8 @@ class NFTTransferInteractorImplTest {
             "eth_getBlockByNumber" -> "{\"baseFeePerGas\":\"0x3b9aca00\"}"
             "eth_maxPriorityFeePerGas" -> "\"0x77359400\""
             "eth_call" -> "\"$callResult\""
-            "eth_sendRawTransaction" -> "\"0xtransaction\""
+            "eth_sendRawTransaction" -> "\"${Hash.sha3(request.getAsJsonArray("params")[0].asString)}\""
+            "eth_chainId" -> "\"0x1\""
             else -> error("Unexpected RPC method: ${request.get("method")}")
         }
         Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
@@ -96,7 +99,8 @@ class NFTTransferInteractorImplTest {
         every { tokenId } returns BigInteger.ONE
         every { contractAddress } returns contract
     }
-    private val interactor = NFTTransferInteractorImpl(accounts, chains, pool, Dispatchers.Unconfined)
+    private val journal = EvmSendJournal(nftJournalStorage(), pool, mockk(relaxed = true))
+    private val interactor = NFTTransferInteractorImpl(accounts, chains, pool, journal, Dispatchers.Unconfined)
 
     @After
     fun closeRpcClient() {
@@ -114,8 +118,9 @@ class NFTTransferInteractorImplTest {
 
     @Test
     fun transferSignsAndBroadcastsSelectedWalletTransaction(): Unit = runBlocking {
-        assertEquals("0xtransaction", interactor.send(token, receiver, true).getOrThrow())
+        val hash = interactor.send(token, receiver, true).getOrThrow()
         val raw = requests.last().getAsJsonArray("params")[0].asString
+        assertEquals(Hash.sha3(raw), hash)
         val decoded = TransactionDecoder.decode(raw)
         assertEquals(contract, decoded.to)
         assertEquals(BigInteger.valueOf(7), decoded.nonce)
@@ -129,7 +134,7 @@ class NFTTransferInteractorImplTest {
         coEvery { accounts.getEthereumSecrets(7) } returns
             EthereumSecrets(ethereumKeypair = Keypair(ByteArray(64), privateKey))
 
-        assertEquals("0xtransaction", interactor.send(token, receiver, true).getOrThrow())
+        assertTrue(interactor.send(token, receiver, true).isSuccess)
 
         assertTrue(privateKey.all { it == 0.toByte() })
     }

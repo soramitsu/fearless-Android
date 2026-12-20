@@ -20,9 +20,11 @@ suspend fun NFTTransferAdapter(
     sender: String,
     receiver: String,
     token: NFT,
-    canReceiverAcceptToken: Boolean
+    canReceiverAcceptToken: Boolean,
+    /** Signs the transfer again in place of the sender's recorded send; otherwise the pending nonce is used. */
+    replacementNonce: BigInteger? = null
 ): NFTCall.Transfer {
-    val nonce = web3j.getNonce(sender)
+    val nonce = replacementNonce ?: web3j.getNonce(sender)
 
     if (token.tokenId < BigInteger.ZERO) {
         error(

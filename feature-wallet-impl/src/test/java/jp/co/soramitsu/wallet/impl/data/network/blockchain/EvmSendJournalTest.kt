@@ -467,6 +467,45 @@ class EvmSendJournalTest {
         assertEquals(SendGateDecision.SEND, journal.admit("1", sender, "f".repeat(64)))
     }
 
+    @Test fun aGatedSendIsRecordedBeforeTheNodeAndOnlyItsOwnCopiesFollowIt() = runBlocking {
+        val nft = EvmSendJournal.intentOf("nft", "1", "contract", "7")
+        every { web3.ethSendRawTransaction(signed) } throws java.io.IOException("no reply")
+        assertThrows(EvmBroadcastUnknown::class.java) { journal.submitGated("1", sender, nft, nonce, web3) { signed } }
+        latestNonce("0x9")
+        // A wallet payment and another dApp or NFT send are refused; the same NFT send is signed again with its nonce.
+        assertEquals(SendGateDecision.REFUSE, journal.admit("1", sender, journal.intentOf(transfer)))
+        assertThrows(PriorSendUnresolved::class.java) { journal.submit(transfer, web3, nonce) { error("must not sign") } }
+        assertThrows(PriorSendUnresolved::class.java) {
+            journal.submitGated("1", sender, "f".repeat(64), nonce, web3) { error("must not sign") }
+        }
+        assertThrows(PriorSendUnresolved::class.java) {
+            journal.submitGated("1", sender, nft, nonce + BigInteger.ONE, web3) { error("must not sign") }
+        }
+        assertEquals(SendGateDecision(SendGateDecision.Action.RESEND_SAME, nonce = nonce), journal.admit("1", sender, nft))
+        val copy = "0xabcdef"
+        every { web3.ethSendRawTransaction(copy) } returns request(EthSendTransaction().apply { result = Hash.sha3(copy) })
+        assertEquals(Hash.sha3(copy), journal.submitGated("1", sender, nft, nonce, web3) { copy })
+        assertEquals(SendGateDecision.SEND, journal.admit("1", sender, journal.intentOf(transfer)))
+    }
+
+    @Test fun aRecordedCopyIsSettledByTheNodeAnswer() = runBlocking {
+        val dapp = "e".repeat(64)
+        val second = "0x" + "d".repeat(64)
+        journal.record("1", sender, dapp, nonce, hash)
+        journal.record("1", sender, dapp, nonce, second)
+        assertThrows(PriorSendUnresolved::class.java) { journal.record("1", sender, "f".repeat(64), nonce, otherHash) }
+        journal.settle("1", sender, second, accepted = false)
+        latestNonce("0x9")
+        assertEquals(SendGateDecision.REFUSE, journal.admit("1", sender, "f".repeat(64)))
+        journal.settle("1", sender, otherHash, accepted = true)
+        assertEquals(SendGateDecision.REFUSE, journal.admit("1", sender, "f".repeat(64)))
+        journal.settle("1", sender, hash, accepted = false)
+        assertEquals(SendGateDecision.SEND, journal.admit("1", sender, "f".repeat(64)))
+        journal.record("1", sender, dapp, nonce, hash)
+        journal.settle("1", sender, hash.uppercase().replace("0X", "0x"), accepted = true)
+        assertEquals(SendGateDecision.SEND, journal.admit("1", sender, "f".repeat(64)))
+    }
+
     private fun latestNonce(value: String) {
         every { web3.ethGetTransactionCount(sender, DefaultBlockParameterName.LATEST) } returns request(
             EthGetTransactionCount().apply { result = value }

@@ -32,6 +32,7 @@ import jp.co.soramitsu.nft.impl.navigation.InternalNFTRouter
 import jp.co.soramitsu.nft.impl.navigation.InternalNFTRouterImpl
 import jp.co.soramitsu.runtime.multiNetwork.chain.ChainsRepository
 import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumConnectionPool
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmSendJournal
 import jp.co.soramitsu.wallet.impl.presentation.WalletRouter
 import okhttp3.OkHttpClient
 import retrofit2.Retrofit
@@ -164,11 +165,13 @@ class NFTModule {
     fun provideNFTTransferInteractor(
         accountRepository: AccountRepository,
         chainsRepository: ChainsRepository,
-        ethereumConnectionPool: EthereumConnectionPool
+        ethereumConnectionPool: EthereumConnectionPool,
+        sendJournal: EvmSendJournal
     ): NFTTransferInteractor = NFTTransferInteractorImpl(
         accountRepository = accountRepository,
         chainsRepository = chainsRepository,
-        ethereumConnectionPool = ethereumConnectionPool
+        ethereumConnectionPool = ethereumConnectionPool,
+        sendJournal = sendJournal
     )
 
     @Provides

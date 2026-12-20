@@ -34,7 +34,7 @@ class NFTModuleTest {
         )
 
         assertTrue(module.provideNFTInteractor(mockk(), mockk(), repository, collections, tokens) is NFTInteractorImpl)
-        assertTrue(module.provideNFTTransferInteractor(mockk(), mockk(), mockk()) is NFTTransferInteractorImpl)
+        assertTrue(module.provideNFTTransferInteractor(mockk(), mockk(), mockk(), mockk()) is NFTTransferInteractorImpl)
     }
 
     @Test

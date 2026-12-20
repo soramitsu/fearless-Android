@@ -212,6 +212,58 @@ class EvmSendJournal @Inject constructor(
         return record.copy(hashes = record.hashes + hash)
     }
 
+    /**
+     * Records the copy [hash] of a non-wallet send ([intent], see [intentOf]) signed with [nonce], before any node
+     * sees it. Fails with [PriorSendUnresolved] while another send of the sender is unresolved.
+     */
+    @Synchronized
+    fun record(chainId: String, sender: String, intent: String, nonce: BigInteger, hash: String) {
+        require(nonce.signum() >= 0 && nonce < EXHAUSTED_NONCE && EVM_HASH.matches(hash))
+        val key = gateKey(chainId, sender)
+        val record = readGate(key)
+        requireAdmissible(record, intent, nonce, null, hash.lowercase())
+        write(mapOf(key to encodeGate(gateCopy(record, intent, nonce, hash.lowercase(), null))))
+    }
+
+    /** After a node answered for [hash]: an acceptance resolves the record, a definite refusal drops only that copy. */
+    @Synchronized
+    fun settle(chainId: String, sender: String, hash: String, accepted: Boolean) {
+        val key = gateKey(chainId, sender)
+        val record = readGate(key)?.takeIf { hash.lowercase() in it.hashes } ?: return
+        val left = record.hashes - hash.lowercase()
+        write(mapOf(key to if (accepted || left.isEmpty()) null else encodeGate(record.copy(hashes = left))))
+    }
+
+    /**
+     * Signs, records and sends a non-wallet send. A definite refusal drops the copy, an acceptance resolves the
+     * record, and anything else keeps it: the next send of the sender is decided by [admit].
+     */
+    fun submitGated(chainId: String, sender: String, intent: String, nonce: BigInteger, node: Web3j, sign: () -> String): String {
+        synchronized(this) { requireAdmissible(readGate(gateKey(chainId, sender)), intent, nonce, null, null) }
+        val signed = sign()
+        val hash = Hash.sha3(signed)
+        record(chainId, sender, intent, nonce, hash)
+        val result = try {
+            node.broadcastEvmTransaction(chainId, signed)
+        } catch (refusal: EthereumRequestError) {
+            settle(chainId, sender, hash, accepted = false)
+            throw refusal
+        }
+        // A cleanup failure cannot turn a known acceptance into an invitation to send again.
+        runCatching { settle(chainId, sender, hash, accepted = true) }
+        return result
+    }
+
+    private fun requireAdmissible(record: EvmPendingSend?, intent: String, nonce: BigInteger, assetId: String?, hash: String?) {
+        if (record == null) return
+        val known = hash != null && hash in record.hashes
+        if (record.intent != intent || record.nonce != nonce || record.assetId != assetId ||
+            (!known && record.hashes.size >= EVM_MAX_COPIES)
+        ) {
+            throw PriorSendUnresolved()
+        }
+    }
+
     /** Atomically test, sign and retain the hash before handing the transaction to the node. */
     internal fun submit(transfer: Transfer, node: Web3j, nonce: BigInteger, sign: () -> String): String {
         require(nonce.signum() >= 0 && nonce < EXHAUSTED_NONCE)

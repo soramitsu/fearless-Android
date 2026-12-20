@@ -13,6 +13,7 @@ import jp.co.soramitsu.common.feedback.FeedbackCue
 import jp.co.soramitsu.common.feedback.TransferFeedback
 import jp.co.soramitsu.common.resources.ResourceManager
 import jp.co.soramitsu.core.models.Ecosystem
+import jp.co.soramitsu.feature_nft_impl.R
 import jp.co.soramitsu.nft.domain.NFTTransferInteractor
 import jp.co.soramitsu.nft.domain.models.NFT
 import jp.co.soramitsu.nft.impl.domain.usecase.transfer.ValidateNFTTransferUseCase
@@ -23,6 +24,9 @@ import jp.co.soramitsu.runtime.multiNetwork.chain.ChainsRepository
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.ethereumChainId
 import jp.co.soramitsu.wallet.api.domain.TransferValidationResult
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmBroadcastUnknown
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendUnresolved
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendWentThrough
 import jp.co.soramitsu.wallet.impl.domain.interfaces.WalletInteractor
 import jp.co.soramitsu.wallet.impl.domain.model.Asset
 import kotlinx.coroutines.CoroutineScope
@@ -104,6 +108,48 @@ class ConfirmNFTSendPresenterTest {
     }
 
     @Test
+    fun anEarlierSendThatWentThroughIsShownWithItsHashAndThisTransferIsNotSentAgain() = runTest {
+        val fixture = Fixture(backgroundScope)
+        val hash = "0x" + "e".repeat(64)
+        every { fixture.resources.getString(any(), *anyVararg()) } answers {
+            "string:${firstArg<Int>()}:${secondArg<Array<Any>>().joinToString()}"
+        }
+        coEvery { fixture.transfers.send(any(), any(), any()) } returns Result.failure(PriorSendWentThrough(hash))
+        val presenter = fixture.presenter
+        runCurrent()
+        presenter.onConfirmClick()
+        runCurrent()
+        presenter.onConfirmClick()
+        runCurrent()
+        verify { fixture.router.openErrorsScreen(message = "string:${R.string.send_prior_went_through}:$hash") }
+        coVerify(exactly = 1) { fixture.transfers.send(any(), any(), any()) }
+        verify(exactly = 0) { fixture.router.openSuccessScreen(any(), any()) }
+    }
+
+    @Test
+    fun anUnresolvedEarlierSendOrAnUnknownOutcomeIsShownWithoutARawError() = runTest {
+        val fixture = Fixture(backgroundScope)
+        val hash = "0x" + "f".repeat(64)
+        every { fixture.resources.getString(any()) } answers {
+            "string:${firstArg<Int>()}"
+        }
+        every { fixture.resources.getString(any(), *anyVararg()) } answers {
+            "string:${firstArg<Int>()}:${secondArg<Array<Any>>().joinToString()}"
+        }
+        coEvery { fixture.transfers.send(any(), any(), any()) } returns Result.failure(PriorSendUnresolved()) andThen
+            Result.failure(EvmBroadcastUnknown(hash))
+        val presenter = fixture.presenter
+        runCurrent()
+        presenter.onConfirmClick()
+        runCurrent()
+        presenter.onConfirmClick()
+        runCurrent()
+        verify { fixture.router.openErrorsScreen(message = "string:${R.string.send_prior_unresolved}") }
+        verify { fixture.router.openErrorsScreen(message = "string:${R.string.signing_transaction_unconfirmed}:$hash") }
+        coVerify(exactly = 2) { fixture.transfers.send(any(), any(), any()) }
+    }
+
+    @Test
     fun failedValidationPreventsBroadcastAndShowsFailure() = runTest {
         val fixture = Fixture(backgroundScope)
         every { fixture.validation(any(), any(), any(), any(), any(), any(), any(), any()) } returns
@@ -170,7 +216,7 @@ class ConfirmNFTSendPresenterTest {
         private val chains = mockk<ChainsRepository> {
             coEvery { getChain(any()) } returns chain
         }
-        private val resources = mockk<ResourceManager> {
+        val resources = mockk<ResourceManager> {
             every { getString(any()) } returns "Label"
         }
         private val store = mockk<CoroutinesStore> {

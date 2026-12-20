@@ -9,7 +9,7 @@ import jp.co.soramitsu.nft.domain.NFTTransferInteractor
 import jp.co.soramitsu.nft.domain.models.NFT
 import jp.co.soramitsu.nft.impl.domain.usecase.eth.CreateRawEthTransaction
 import jp.co.soramitsu.nft.impl.domain.usecase.eth.ExecuteEthFunction
-import jp.co.soramitsu.nft.impl.domain.usecase.eth.SendRawEthTransaction
+import jp.co.soramitsu.nft.impl.domain.usecase.eth.SignTransaction
 import jp.co.soramitsu.nft.impl.domain.usecase.eth.estimateEthTransactionNetworkFee
 import jp.co.soramitsu.nft.impl.domain.usecase.transfer.NFTAccountBalanceAdapter
 import jp.co.soramitsu.nft.impl.domain.usecase.transfer.NFTTransferAdapter
@@ -18,6 +18,10 @@ import jp.co.soramitsu.runtime.multiNetwork.chain.ChainsRepository
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.ChainId
 import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumChainConnection
 import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumConnectionPool
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmSendJournal
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendUnresolved
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendWentThrough
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.SendGateDecision
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.subscribeBaseFeePerGas
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -35,6 +39,8 @@ class NFTTransferInteractorImpl(
     private val accountRepository: AccountRepository,
     private val chainsRepository: ChainsRepository,
     private val ethereumConnectionPool: EthereumConnectionPool,
+    /** One unresolved send per sender and network, shared with wallet and WalletConnect sends. */
+    private val sendJournal: EvmSendJournal,
     private val coroutineContext: CoroutineContext = Dispatchers.Default
 ) : NFTTransferInteractor {
 
@@ -115,25 +121,43 @@ class NFTTransferInteractorImpl(
                     """.trimIndent()
                 )
 
+                // The same token to the same receiver is signed again with the recorded nonce; nothing else is sent
+                // while an earlier send of the sender is unresolved.
+                val intent = nftIntent(chain.id, token, receiver)
+                val gate = sendJournal.admit(chain.id, sender, intent)
+                val replacementNonce = when (gate.action) {
+                    SendGateDecision.Action.ALREADY_SENT -> throw PriorSendWentThrough(requireNotNull(gate.hash))
+                    SendGateDecision.Action.REFUSE -> throw PriorSendUnresolved()
+                    SendGateDecision.Action.RESEND_SAME -> requireNotNull(gate.nonce)
+                    SendGateDecision.Action.SEND -> null
+                }
+
                 val nftTransfer = NFTTransferAdapter(
                     web3j = connection.nonNullWeb3j,
                     sender = sender,
                     receiver = receiver,
                     token = token,
-                    canReceiverAcceptToken = canReceiverAcceptToken
+                    canReceiverAcceptToken = canReceiverAcceptToken,
+                    replacementNonce = replacementNonce
                 )
+                val transaction = connection.CreateRawEthTransaction(call = nftTransfer)
 
-                return@runCatching connection.SendRawEthTransaction(
-                    keypair = keypair,
-                    transaction = connection.CreateRawEthTransaction(
-                        call = nftTransfer
-                    )
-                )
+                return@runCatching sendJournal.submitGated(chain.id, sender, intent, transaction.nonce, connection.nonNullWeb3j) {
+                    SignTransaction(transaction, keypair)
+                }
             } finally {
                 keypair.privateKey.fill(0)
             }
         }
     }
+
+    private fun nftIntent(
+        chainId: ChainId,
+        token: NFT,
+        receiver: String
+    ) = EvmSendJournal.intentOf(
+        NFT_INTENT, chainId, token.contractAddress.lowercase(), token.tokenId.toString(), receiver.lowercase(), token.tokenType
+    )
 
     override suspend fun balance(token: NFT): Result<BigInteger> = withContext(coroutineContext) {
         val chain = chainsRepository.getChain(token.chainId)
@@ -155,5 +179,9 @@ class NFTTransferInteractorImpl(
                 call = nftTransfer
             ) { Numeric.decodeQuantity(it?.value!!.toString()) }
         }
+    }
+
+    private companion object {
+        const val NFT_INTENT = "nft"
     }
 }

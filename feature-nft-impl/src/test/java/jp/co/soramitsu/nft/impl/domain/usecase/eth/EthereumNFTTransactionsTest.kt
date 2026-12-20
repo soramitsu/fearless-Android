@@ -125,12 +125,11 @@ class EthereumNFTTransactionsTest {
     }
 
     @Test
-    fun signedBroadcastPreservesTransactionPayload(): Unit = runBlocking {
+    fun signedTransactionPreservesTransactionPayload(): Unit = runBlocking {
         val raw = connection.CreateRawEthTransaction(call)
         val privateKey = ByteArray(32).apply { this[31] = 1 }
         val keypair = Keypair(publicKey = ByteArray(64), privateKey = privateKey)
-        assertEquals("0xtransaction", connection.SendRawEthTransaction(keypair, raw))
-        val payload = requests.last().getAsJsonArray("params")[0].asString
+        val payload = SignTransaction(raw, keypair)
         assertTrue(payload.startsWith("0x02"))
         val decoded = TransactionDecoder.decode(payload)
         assertEquals(contract, decoded.to)
