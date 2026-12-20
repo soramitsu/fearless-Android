@@ -27,6 +27,15 @@ class PasskeyBackupAuthenticatedHeadTest {
     }
 
     @Test
+    fun `a pair never reuses its grandparent's digest`() {
+        // The authority never records a digest twice: a head cannot carry its grandparent's digest, and
+        // the previous head cannot be its own parent.
+        assertBrokenHistory { pair(previousEpoch = 7, headEpoch = 7, headBundle = "b".repeat(64)) }
+        assertBrokenHistory { pair(previousEpoch = 7, headEpoch = 7, previousParent = "a".repeat(64)) }
+        pair(previousEpoch = 7, headEpoch = 7)
+    }
+
+    @Test
     fun `a descriptor holds only revisions and epochs the authority can commit`() {
         // The authority stores revisions and key epochs as JavaScript safe integers.
         descriptor(MAX_SAFE, "a".repeat(64), "d".repeat(64), MAX_SAFE, "Q")
@@ -75,11 +84,19 @@ class PasskeyBackupAuthenticatedHeadTest {
         previousEpoch: Long,
         headEpoch: Long,
         revision: Long = 9,
-        sameDigest: Boolean = false
+        sameDigest: Boolean = false,
+        headBundle: String? = null,
+        previousParent: String = "b".repeat(64)
     ): PasskeyBackupAuthenticatedHead {
         val previousDigest = "a".repeat(64)
-        val previous = descriptor(revision - 1, "b".repeat(64), previousDigest, previousEpoch, "E")
-        val head = descriptor(revision, previousDigest, if (sameDigest) previousDigest else "d".repeat(64), headEpoch, "Q")
+        val previous = descriptor(revision - 1, previousParent, previousDigest, previousEpoch, "E")
+        val head = descriptor(
+            revision,
+            previousDigest,
+            headBundle ?: if (sameDigest) previousDigest else "d".repeat(64),
+            headEpoch,
+            "Q"
+        )
         return PasskeyBackupAuthenticatedHead(OWNER, NAMESPACE, head, previous, OWNER, NAMESPACE, BINDING)
     }
 
