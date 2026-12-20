@@ -18,6 +18,7 @@ import jp.co.soramitsu.runtime.multiNetwork.ChainRegistry
 import jp.co.soramitsu.runtime.multiNetwork.chain.ChainsRepository
 import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumConnectionPool
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EthereumRemoteSource
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmSendJournal
 import jp.co.soramitsu.walletconnect.impl.data.EncryptedWalletConnectStateStorage
 import jp.co.soramitsu.walletconnect.impl.data.EncryptionUtilStateCipher
 import jp.co.soramitsu.walletconnect.impl.data.LegacyWalletConnectSdkCleanup
@@ -91,7 +92,8 @@ class WalletConnectModule {
         broadcastJournal: WalletConnectBroadcastJournal,
         featureToggles: ProductFeatureToggleStore,
         walletConnectClient: WalletConnectClient,
-        signingRuntimeSource: SigningRuntimeSource
+        signingRuntimeSource: SigningRuntimeSource,
+        evmSendJournal: EvmSendJournal
     ): WalletConnectInteractor = WalletConnectInteractorImpl(
         chainsRepository = chainsRepository,
         ethereumSource = ethereumSource,
@@ -99,10 +101,11 @@ class WalletConnectModule {
         keypairProvider = keypairProvider,
         runtimeSource = chainRegistryRuntimeSource(chainRegistry),
         signingRuntimeOf = { chain, version -> signingRuntimeSource.signingRuntime(chain, version) },
-        transactionSender = PoolEvmTransactionSender(ethereumConnectionPool),
+        transactionSender = PoolEvmTransactionSender(ethereumConnectionPool, evmSendJournal),
         broadcastJournal = broadcastJournal,
         featureToggles = featureToggles,
-        sessionClient = ClientSessionClient(walletConnectClient, sessionScope)
+        sessionClient = ClientSessionClient(walletConnectClient, sessionScope),
+        evmGate = evmSendJournal
     )
 
     private companion object {

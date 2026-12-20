@@ -22,6 +22,8 @@ import jp.co.soramitsu.runtime.multiNetwork.chain.model.ChainId
 import jp.co.soramitsu.walletconnect.impl.presentation.DappSigningPausedException
 import jp.co.soramitsu.walletconnect.impl.presentation.EvmBroadcastUnknown
 import jp.co.soramitsu.walletconnect.impl.presentation.EvmFeeExpired
+import jp.co.soramitsu.walletconnect.impl.presentation.EvmSendRefused
+import jp.co.soramitsu.walletconnect.impl.presentation.EvmSendWentThrough
 import jp.co.soramitsu.walletconnect.impl.presentation.PreparedEvmTransaction
 import jp.co.soramitsu.walletconnect.impl.presentation.PreviousEvmSubmission
 import jp.co.soramitsu.walletconnect.impl.presentation.ReplacedEvmSubmission
@@ -83,6 +85,9 @@ class RequestPreviewViewModel @Inject constructor(
     } ?: WalletConnectVerifyContext.unknown(recentSession?.peerMetaData?.url)
 
     private val isLoading = MutableStateFlow(false)
+
+    // Set once an earlier send of the account is reported as gone through; this request is never signed from here.
+    private var earlierSendWentThrough = false
     private val requestChainFlow = MutableSharedFlow<Chain?>()
         .onStart {
             val currentSession = recentSession
@@ -243,7 +248,7 @@ class RequestPreviewViewModel @Inject constructor(
     // Each guard is a state in which nothing may be signed.
     @Suppress("ReturnCount")
     override fun onSignClick() {
-        if (signingBlocked()) return
+        if (earlierSendWentThrough || signingBlocked()) return
         val chain = requestChainFlow.value ?: return
         val displayedRequest = recentSession ?: return
         val approval = approvalFlow.value ?: return
@@ -316,6 +321,14 @@ class RequestPreviewViewModel @Inject constructor(
         }
     }
 
+    private fun earlierSubmissionText(e: Exception): String? = when (e) {
+        is EvmSendWentThrough -> resourceManager.getString(R.string.send_prior_went_through, e.hash)
+        is EvmSendRefused -> resourceManager.getString(R.string.send_prior_unresolved)
+        is ReplacedEvmSubmission -> resourceManager.getString(R.string.send_evm_replaced) + "\n" + e.hash
+        is PreviousEvmSubmission -> resourceManager.getString(R.string.signing_prior_submission_found, e.hash)
+        else -> null
+    }
+
     // Each failure kind ends with its own message.
     @Suppress("ReturnCount")
     private fun onSignError(e: Exception) {
@@ -324,12 +337,9 @@ class RequestPreviewViewModel @Inject constructor(
             approvalFlow.value = requestSummaries.expiredFee(resourceManager)
             return
         }
-        if (e is PreviousEvmSubmission || e is ReplacedEvmSubmission) {
-            val text = when (e) {
-                is ReplacedEvmSubmission -> resourceManager.getString(R.string.send_evm_replaced) + "\n" + e.hash
-                is PreviousEvmSubmission -> resourceManager.getString(R.string.signing_prior_submission_found, e.hash)
-                else -> return
-            }
+        val text = earlierSubmissionText(e)
+        if (text != null) {
+            if (e is EvmSendWentThrough) earlierSendWentThrough = true
             viewModelScope.launch(Dispatchers.Main) {
                 showError(
                     title = resourceManager.getString(R.string.signing_check_transaction),

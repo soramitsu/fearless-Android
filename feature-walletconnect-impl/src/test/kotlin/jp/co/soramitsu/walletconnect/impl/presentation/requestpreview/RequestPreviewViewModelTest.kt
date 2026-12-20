@@ -25,6 +25,8 @@ import jp.co.soramitsu.fearless_utils.extensions.fromHex
 import jp.co.soramitsu.walletconnect.impl.presentation.DappSigningPausedException
 import jp.co.soramitsu.walletconnect.impl.presentation.EvmBroadcastUnknown
 import jp.co.soramitsu.walletconnect.impl.presentation.EvmFeeExpired
+import jp.co.soramitsu.walletconnect.impl.presentation.EvmSendRefused
+import jp.co.soramitsu.walletconnect.impl.presentation.EvmSendWentThrough
 import jp.co.soramitsu.walletconnect.impl.presentation.PreparedEvmTransaction
 import jp.co.soramitsu.walletconnect.impl.presentation.PreviousEvmSubmission
 import jp.co.soramitsu.walletconnect.impl.presentation.ReplacedEvmSubmission
@@ -325,6 +327,39 @@ class RequestPreviewViewModelTest {
         model.awaitErrorDialog { it.message == "string:${R.string.signing_prior_submission_found}:$hash" }.positiveClick()
         verify { router.back() }
         verify(exactly = 0) { router.openOperationSuccessAndPopUpToNearestRelatedScreen(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `an earlier send that went through is reported with its hash and closes without success`() {
+        val request = transfer()
+        val review = estimate(4)
+        val hash = "0x" + "d".repeat(64)
+        coEvery { interactor.prepareEvmTransaction(ethereumChain, request) } returns review
+        coEvery { interactor.handleSignAction(any(), any(), any(), any(), any(), any(), review) } coAnswers {
+            arg<(Exception) -> Unit>(3).invoke(EvmSendWentThrough(hash))
+        }
+        val model = viewModel(request.request.id)
+        model.onSignClick()
+        val dialog = model.awaitErrorDialog { it.message == "string:${R.string.send_prior_went_through}:$hash" }
+        model.onSignClick()
+        dialog.positiveClick()
+        verify { router.back() }
+        coVerify(exactly = 1) { interactor.handleSignAction(any(), any(), any(), any(), any(), any(), review) }
+        verify(exactly = 0) { router.openOperationSuccessAndPopUpToNearestRelatedScreen(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `an unresolved earlier send refuses the request with a fixed message`() {
+        val request = transfer()
+        val review = estimate(4)
+        coEvery { interactor.prepareEvmTransaction(ethereumChain, request) } returns review
+        coEvery { interactor.handleSignAction(any(), any(), any(), any(), any(), any(), review) } coAnswers {
+            arg<(Exception) -> Unit>(3).invoke(EvmSendRefused())
+        }
+        val model = viewModel(request.request.id)
+        model.onSignClick()
+        model.awaitErrorDialog { it.message == "string:${R.string.send_prior_unresolved}" }.positiveClick()
+        verify { router.back() }
     }
 
     @Test

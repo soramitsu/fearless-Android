@@ -21,6 +21,14 @@ import javax.inject.Singleton
 internal class ReplacedEvmSubmission(val hash: String) :
     WalletConnectRequestRejectedException("The previous transaction was replaced. Request a new review.")
 
+/** Another send of this account is unresolved. The dApp is told only that the request was not submitted. */
+internal class EvmSendRefused :
+    WalletConnectRequestRejectedException("Another transaction from this account is unconfirmed. This request was not submitted.")
+
+/** An earlier send of this account went through. The user sees its hash once; the dApp never does. */
+internal class EvmSendWentThrough(val hash: String) :
+    WalletConnectRequestRejectedException("A previous transaction from this account went through. This request was not submitted.")
+
 /** The original request owns the result. Never forward its hash to another session or request. */
 internal class PreviousEvmSubmission(val hash: String) :
     WalletConnectRequestRejectedException("A previous transaction was located. This request was not submitted.")

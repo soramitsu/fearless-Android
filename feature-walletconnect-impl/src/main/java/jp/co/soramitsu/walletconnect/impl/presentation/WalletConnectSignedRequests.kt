@@ -14,12 +14,17 @@ internal sealed interface SignedRequest {
         val chainId: String,
         val signedTransaction: String,
         val journalEntry: WalletConnectBroadcastJournal.Entry? = null,
-        val signedNonce: BigInteger? = null
+        val signedNonce: BigInteger? = null,
+        /** The sender's EVM send gate entry, recorded with the hash before the node sees the bytes. */
+        val gate: EvmGateTicket? = null
     ) : SignedRequest {
         @Volatile
         var needsLookup = false
     }
 }
+
+/** Who sends, and the digest of what: the sender's one gate record names it. */
+internal data class EvmGateTicket(val sender: String, val intent: String)
 
 /**
  * Remembers, for the process lifetime, what was signed for each WalletConnect request. When the

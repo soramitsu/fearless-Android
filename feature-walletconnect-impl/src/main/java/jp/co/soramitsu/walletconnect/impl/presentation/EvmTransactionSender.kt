@@ -2,6 +2,8 @@ package jp.co.soramitsu.walletconnect.impl.presentation
 
 import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumConnectionPool
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EthereumRequestError
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmSendJournal
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendUnresolved
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.awaitTransactionNode
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.broadcastEvmTransaction
 import kotlinx.coroutines.CancellationException
@@ -18,7 +20,11 @@ internal interface EvmTransactionSender {
     suspend fun send(transaction: SignedRequest.Transaction, beforeSend: () -> Unit = {}): String
 }
 
-internal class PoolEvmTransactionSender(private val connectionPool: EthereumConnectionPool) : EvmTransactionSender {
+internal class PoolEvmTransactionSender(
+    private val connectionPool: EthereumConnectionPool,
+    /** The wallet's per-sender EVM send gate; it holds every copy until the node answers for it. */
+    private val gate: EvmSendJournal? = null
+) : EvmTransactionSender {
     override suspend fun send(transaction: SignedRequest.Transaction, beforeSend: () -> Unit): String =
         withContext(Dispatchers.IO) {
             val chainId = transaction.chainId
@@ -28,6 +34,7 @@ internal class PoolEvmTransactionSender(private val connectionPool: EthereumConn
                 beforeSend()
                 val hash = Hash.sha3(transaction.signedTransaction)
                 val found = transaction.journalEntry.recover(hash) ?: throw EvmBroadcastUnknown(hash)
+                settleGate(transaction, hash, accepted = true)
                 beforeSend()
                 return@withContext found
             }
@@ -48,19 +55,47 @@ internal class PoolEvmTransactionSender(private val connectionPool: EthereumConn
                     throw veto
                 }
             }
+            if (!lookupOnly) recordGate(transaction, hash)
             // Even cancellation in flight leaves a retry in lookup mode.
             transaction.needsLookup = true
             val result = try {
                 web3.broadcastEvmTransaction(chainId, transaction.signedTransaction, lookupOnly)
             } catch (refused: EthereumRequestError) {
                 transaction.journalEntry?.complete(hash, accepted = false)
+                settleGate(transaction, hash, accepted = false)
                 transaction.needsLookup = false
                 throw refused
             }
             // A failed cleanup leaves the durable pending marker and must never invite a fresh send.
             runCatching { transaction.journalEntry?.complete(hash, accepted = true) }
+            settleGate(transaction, hash, accepted = true)
             result
         }
+
+    // Another send of the sender recorded meanwhile refuses this one before any byte leaves.
+    private fun recordGate(transaction: SignedRequest.Transaction, hash: String) {
+        val ticket = transaction.gate ?: return
+        val journal = gate ?: return
+        try {
+            journal.record(transaction.chainId, ticket.sender, ticket.intent, requireNotNull(transaction.signedNonce), hash)
+        } catch (refused: PriorSendUnresolved) {
+            transaction.journalEntry?.complete(hash, accepted = false)
+            throw EvmSendRefused().apply { initCause(refused) }
+        } catch (failure: Exception) {
+            transaction.journalEntry?.complete(hash, accepted = false)
+            throw failure
+        }
+    }
+
+    private fun settleGate(
+        transaction: SignedRequest.Transaction,
+        hash: String,
+        accepted: Boolean
+    ) {
+        val ticket = transaction.gate ?: return
+        // A failed cleanup keeps the record: the next send of the sender asks the node first.
+        runCatching { gate?.settle(transaction.chainId, ticket.sender, hash, accepted) }
+    }
 
     private inline fun <T> queryNode(query: () -> T): T? = try {
         query()

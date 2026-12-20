@@ -27,6 +27,8 @@ import jp.co.soramitsu.runtime.ext.accountIdOf
 import jp.co.soramitsu.runtime.multiNetwork.chain.ChainsRepository
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EthereumRemoteSource
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmSendJournal
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.SendGateDecision
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -35,8 +37,10 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.web3j.crypto.ECKeyPair
 import org.web3j.crypto.Keys
+import org.web3j.crypto.RawTransaction
 import org.web3j.crypto.Sign
 import org.web3j.crypto.StructuredDataEncoder
+import org.web3j.crypto.transaction.type.Transaction1559
 import org.web3j.utils.Numeric
 import java.math.BigInteger
 import java.util.concurrent.CancellationException
@@ -55,7 +59,9 @@ class WalletConnectInteractorImpl internal constructor(
     private val featureToggles: ProductFeatureToggleStore,
     private val sessionClient: WalletConnectSessionClient,
     private val signedRequests: WalletConnectSignedRequests = WalletConnectSignedRequests.processWide,
-    private val scope: CoroutineScope = WalletConnectCalls.scope
+    private val scope: CoroutineScope = WalletConnectCalls.scope,
+    /** The wallet's per-sender EVM send gate, shared with wallet and NFT sends. */
+    private val evmGate: EvmSendJournal? = null
 ) : WalletConnectInteractor {
 
     private val polkadotRuntimes = PolkadotSigningRuntimes(runtimeSource, signingRuntimeOf)
@@ -354,9 +360,14 @@ class WalletConnectInteractorImpl internal constructor(
                 submission?.recover(transaction.recovery?.hash)?.let { return SignedRequest.Response(it) }
                 check(transaction.recovery == null) { "A status check cannot sign a transaction" }
                 transaction.checkFee()
+                val ticket = EvmGateTicket(account.accountId.toHexString(withPrefix = true), dappIntent(chain.id, transaction.raw))
+                val replacementNonce = admitDappSend(chain.id, ticket, transaction.raw.nonce)
+                transaction.checkFee()
                 // The ledger serializes signing and broadcast. Only an omitted nonce can still be
                 // missing here, so parallel previews observe pending transactions in signing order.
-                val raw = if (transaction.raw.nonce != null) {
+                val raw = if (replacementNonce != null) {
+                    transaction.raw.withNonce(replacementNonce)
+                } else if (transaction.raw.nonce != null) {
                     transaction.raw
                 } else {
                     ethereumSource.prepareRawTransaction(
@@ -372,7 +383,7 @@ class WalletConnectInteractorImpl internal constructor(
                     keypair.privateKey.fill(0)
                 }
                 if (method == WalletConnectMethod.EthereumSendTransaction) {
-                    SignedRequest.Transaction(chain.id, signed, submission, raw.nonce)
+                    SignedRequest.Transaction(chain.id, signed, submission, raw.nonce, ticket.takeIf { evmGate != null })
                 } else {
                     SignedRequest.Response(signed)
                 }
@@ -384,6 +395,38 @@ class WalletConnectInteractorImpl internal constructor(
                 SignedRequest.Response(getPolkadotSignTransaction(account, recentSession))
             WalletConnectMethod.PolkadotSignMessage ->
                 SignedRequest.Response(getPolkadotSignMessage(account, recentSession))
+        }
+    }
+
+    // One unresolved EVM send per sender and network: the same call is signed again with the recorded nonce, a
+    // different one (for example new calldata with a later deadline, or another nonce) is refused, and a send that
+    // went through is reported once. Returns the nonce to sign with, or null for a new send.
+    private suspend fun admitDappSend(
+        chainId: ChainId,
+        ticket: EvmGateTicket,
+        dappNonce: BigInteger?
+    ): BigInteger? {
+        val gate = evmGate ?: return null
+        val decision = gate.admit(chainId, ticket.sender, ticket.intent)
+        val recorded = decision.nonce?.takeIf { decision.action == SendGateDecision.Action.RESEND_SAME }
+        val otherNonce = recorded != null && dappNonce != null && dappNonce != recorded
+        val refused = decision.action == SendGateDecision.Action.REFUSE || otherNonce
+        if (refused) throw EvmSendRefused()
+        if (decision.action == SendGateDecision.Action.ALREADY_SENT) throw EvmSendWentThrough(requireNotNull(decision.hash))
+        return recorded
+    }
+
+    private fun dappIntent(chainId: ChainId, raw: RawTransaction): String = EvmSendJournal.intentOf(
+        DAPP_INTENT, chainId, raw.to.orEmpty().lowercase(), raw.value?.toString().orEmpty(),
+        Numeric.cleanHexPrefix(raw.data.orEmpty()).lowercase()
+    )
+
+    private fun RawTransaction.withNonce(nonce: BigInteger): RawTransaction {
+        val typed = transaction as? Transaction1559
+        return if (typed != null) {
+            RawTransaction.createTransaction(typed.chainId, nonce, gasLimit, to, value, data, typed.maxPriorityFeePerGas, typed.maxFeePerGas)
+        } else {
+            RawTransaction.createTransaction(nonce, gasPrice, gasLimit, to, value, data)
         }
     }
 
@@ -560,6 +603,7 @@ class WalletConnectInteractorImpl internal constructor(
 
     companion object {
         private const val PAYLOAD_HASH_THRESHOLD = 256
+        private const val DAPP_INTENT = "dapp"
         private const val REQUEST_REJECTED_CODE = 4001
         private const val USER_REJECTED_CODE = 5000L
         private const val UNSUPPORTED_CHAINS_CODE = 5100L

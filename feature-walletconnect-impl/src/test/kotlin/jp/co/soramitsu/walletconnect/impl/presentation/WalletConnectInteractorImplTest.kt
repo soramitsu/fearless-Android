@@ -864,6 +864,81 @@ class WalletConnectInteractorImplTest {
         coVerify(exactly = 1) { keypairProvider.getKeypairFor(any(), any()) }
     }
 
+    // Defect 5: a dApp retry with new calldata (a later deadline) under a new id got past the per-payment record and
+    // paid again. Written against the API of 05b432b9d; only retryTestInteractor differs between the two versions.
+    @Test
+    fun shouldNotBroadcastNewCalldata_whenAnEarlierDappSendIsUnknown() {
+        val address = approveEvmAccount()
+        val (web3, pool) = lostReplyNode()
+        coEvery { ethereumSource.signRawTransaction("1", any(), any()) } returns Result.success("0xdeadbeef") andThen
+            Result.success("0xcafefeed")
+        val requests = broadcastStorage()
+        val gates = broadcastStorage()
+        fun restarted() = retryTestInteractor(
+            chainsRepository, ethereumSource, accountRepository, keypairProvider, featureToggles, sessionClient, pool, requests, gates
+        )
+        val first = ethTransaction(600L, address, """"nonce":"0x4","gas":"0x5208","gasPrice":"0x2","data":"0xaa",""")
+        assertTrue(signReviewedTransaction(first, restarted()).signError is EvmBroadcastUnknown)
+
+        val retry = ethTransaction(601L, address, """"gas":"0x5208","gasPrice":"0x2","data":"0xbb",""")
+        val outcome = signReviewedTransaction(retry, restarted())
+
+        assertTrue(outcome.signError != null)
+        verify(exactly = 1) { web3.ethSendRawTransaction(any()) }
+    }
+
+    @Test
+    fun theSameCallIsSignedAgainWithTheRecordedNonceAndAnotherNonceIsRefused() {
+        val address = approveEvmAccount()
+        val (web3, pool) = lostReplyNode()
+        val signedNonces = mutableListOf<BigInteger?>()
+        coEvery { ethereumSource.signRawTransaction("1", any(), any()) } answers {
+            signedNonces += secondArg<RawTransaction>().nonce
+            Result.success(if (signedNonces.size == 1) "0xdeadbeef" else "0xcafefeed")
+        }
+        val gates = broadcastStorage()
+
+        // A fresh request journal stands for one whose record is gone; the sender's gate record stays.
+        fun restarted() = retryTestInteractor(
+            chainsRepository, ethereumSource, accountRepository, keypairProvider, featureToggles, sessionClient, pool,
+            broadcastStorage(), gates
+        )
+        assertTrue(signReviewedTransaction(ethTransaction(610L, address), restarted()).signError is EvmBroadcastUnknown)
+        val otherNonce = signReviewedTransaction(ethTransaction(611L, address, """"nonce":"0x5","gas":"0x5208","gasPrice":"0x2","""), restarted())
+        assertTrue(otherNonce.signError is EvmSendRefused)
+        val same = signReviewedTransaction(ethTransaction(612L, address, """"gas":"0x5208","gasPrice":"0x2","""), restarted())
+        assertTrue(same.signError is EvmBroadcastUnknown)
+        assertEquals(listOf(BigInteger.valueOf(4), BigInteger.valueOf(4)), signedNonces)
+        verify(exactly = 2) { web3.ethSendRawTransaction(any()) }
+        assertTrue(sessionClient.responses.filterIsInstance<WalletConnectResponse.Error>().none { it.message.contains("0x") })
+    }
+
+    // A node that pools every broadcast, never answers one, and knows no receipt; the sender's nonce stays at 4.
+    private fun lostReplyNode(): Pair<Web3j, EthereumConnectionPool> {
+        val web3 = mockk<Web3j>()
+        val connection = mockk<EthereumChainConnection> {
+            coEvery { awaitWeb3j() } returns web3
+            every { service } returns mockk()
+        }
+        val pool = mockk<EthereumConnectionPool> { coEvery { await("1") } returns connection }
+        every { web3.ethSendRawTransaction(any()) } returns mockk {
+            every { send() } throws java.io.IOException("lost reply")
+        }
+        every { web3.ethChainId() } returns mockk {
+            every { send() } returns org.web3j.protocol.core.methods.response.EthChainId().apply { result = "0x1" }
+        }
+        every { web3.ethGetTransactionByHash(any()) } returns mockk {
+            every { send() } returns org.web3j.protocol.core.methods.response.EthTransaction()
+        }
+        every { web3.ethGetTransactionReceipt(any()) } returns mockk {
+            every { send() } returns org.web3j.protocol.core.methods.response.EthGetTransactionReceipt()
+        }
+        every { web3.ethGetTransactionCount(any(), any()) } returns mockk {
+            every { send() } returns EthGetTransactionCount().apply { result = "0x4" }
+        }
+        return web3 to pool
+    }
+
     @Test fun aFinalizedCancellationAfterRestartRequiresANewRequestAndExplicitApproval() {
         val address = approveEvmAccount()
         val firstSigned = "0xdeadbeef"
