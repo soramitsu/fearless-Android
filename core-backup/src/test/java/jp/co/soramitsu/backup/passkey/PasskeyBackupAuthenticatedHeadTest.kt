@@ -106,17 +106,16 @@ class PasskeyBackupAuthenticatedHeadTest {
         bundle: String,
         epoch: Long,
         label: String
-    ) =
-        PasskeyBackupHeadDescriptor(
-            headRevision = revision,
-            parentHeadRevision = revision - 1,
-            parentHeadSha256 = parent,
-            generationId = label.repeat(43),
-            bundleSha256 = bundle,
-            keyEpoch = epoch,
-            driveFileId = "drive-$label",
-            storageAccountBinding = BINDING
-        )
+    ) = PasskeyBackupHeadDescriptor(
+        headRevision = revision,
+        parentHeadRevision = revision - 1,
+        parentHeadSha256 = parent,
+        generationId = label.repeat(43),
+        bundleSha256 = bundle,
+        keyEpoch = epoch,
+        driveFileId = "drive-$label",
+        storageAccountBinding = BINDING
+    )
 
     private fun assertBrokenHistory(block: () -> Unit) {
         val error = runCatching(block).exceptionOrNull()
