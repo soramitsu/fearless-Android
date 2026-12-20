@@ -37,11 +37,8 @@ fun BasicNumberInput(
     var text by remember { mutableStateOf(initial.stripTrailingZeros().toPlainString()) }
     val focusModifier = focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier
 
-    LaunchedEffect(initial) {
-        val next = initial.stripTrailingZeros().toPlainString()
-        if (next != text) {
-            text = next
-        }
+    LaunchedEffect(initial, precision) {
+        text = numberInputText(text, initial, precision)
     }
 
     TextField(
@@ -50,17 +47,10 @@ fun BasicNumberInput(
             .onFocusChanged { onFocusChanged(it.isFocused) },
         value = text,
         onValueChange = { candidate ->
-            val normalized = candidate.replace(',', '.')
-            if (normalized.isBlank()) {
-                text = ""
-                onValueChanged(BigDecimal.ZERO)
-                return@TextField
-            }
-            if (!normalized.matches(Regex("""\d*(\.\d{0,$precision})?"""))) {
-                return@TextField
-            }
+            val normalized = candidate.replace(',', '.').ifBlank { "" }
+            val amount = numberInputValue(normalized, precision) ?: return@TextField
             text = normalized
-            normalized.toBigDecimalOrNull()?.let(onValueChanged)
+            onValueChanged(amount)
         },
         enabled = enabled,
         textStyle = textStyle,
@@ -79,4 +69,27 @@ fun BasicNumberInput(
             disabledIndicatorColor = Color.Transparent
         )
     )
+}
+
+/**
+ * The amount for the field's [text], or null when the edit must be refused. A blank field or a
+ * lone separator is zero: every accepted edit reports an amount, so the amount sent can never be
+ * an earlier one that the field no longer shows.
+ */
+internal fun numberInputValue(text: String, precision: Int): BigDecimal? {
+    if (text.isEmpty() || text == ".") return BigDecimal.ZERO
+    if (!text.matches(Regex("""\d*(\.\d{0,$precision})?"""))) return null
+    return text.toBigDecimalOrNull()
+}
+
+/**
+ * The text to show once the model echoes [initial]. Text that already means that amount stays,
+ * so an echo of a typed "." or "1.0" does not rewrite what the person is typing.
+ */
+internal fun numberInputText(text: String, initial: BigDecimal, precision: Int): String {
+    return if (numberInputValue(text, precision)?.compareTo(initial) == 0) {
+        text
+    } else {
+        initial.stripTrailingZeros().toPlainString()
+    }
 }

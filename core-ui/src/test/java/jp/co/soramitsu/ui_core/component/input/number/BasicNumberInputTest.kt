@@ -40,7 +40,7 @@ class BasicNumberInputTest {
     }
 
     @Test
-    fun clearingEmitsZeroAndDecimalSeparatorWaitsForDigits() {
+    fun clearingAndALoneDecimalSeparatorBothEmitZero() {
         val values = mutableListOf<BigDecimal>()
         compose.setContent {
             MaterialTheme { BasicNumberInput(initial = BigDecimal.TEN, onValueChanged = { values += it }) }
@@ -51,7 +51,7 @@ class BasicNumberInputTest {
         assertEquals(listOf(BigDecimal.ZERO), values)
         field.performTextReplacement(".")
         field.assertTextEquals(".")
-        assertEquals(1, values.size)
+        assertEquals(listOf(BigDecimal.ZERO, BigDecimal.ZERO), values)
         field.performTextReplacement(".5")
         field.assertTextEquals(".5")
         assertEquals(BigDecimal("0.5"), values.last())
