@@ -1086,11 +1086,14 @@ class SendSetupViewModel @Inject constructor(
                 delay(70)
             }
             if (!quickAmountGate.isCurrent(request, sharedState.revision)) return@launch
-            maxSelection = if (useMax) "${chain.id}:${asset.token.configuration.id}" to amount else null
             val scale = if (native) asset.token.configuration.precision else 5
-            visibleAmountFlow.value = amount.setScale(scale, RoundingMode.DOWN).stripTrailingZeros()
-            initialAmountFlow.value = amount.setScale(scale, RoundingMode.DOWN)
-            setEnteredAmount(amount)
+            // The transfer sends exactly the amount the field shows. Rounding down never sends
+            // more than the share the button computed.
+            val shown = amount.setScale(scale, RoundingMode.DOWN)
+            maxSelection = if (useMax) "${chain.id}:${asset.token.configuration.id}" to shown else null
+            visibleAmountFlow.value = shown.stripTrailingZeros()
+            initialAmountFlow.value = shown
+            setEnteredAmount(shown.stripTrailingZeros())
             observeExistentialDeposit(true)
         }
     }
