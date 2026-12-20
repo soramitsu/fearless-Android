@@ -148,25 +148,24 @@ class PasskeyBackupGenerationFormatTest {
 
     @Test
     fun `long original Unicode email stays in bundle and malformed surrogate cannot encode`() {
-        for (account in listOf("é".repeat(120) + "@example.com", "\uD800@example.com")) {
-            val metadata = testEnvelopeMetadata(accountName = account)
-            val encrypted = AesGcmPasskeyBackupEnvelopeCryptography().encrypt(
-                "fixture".toByteArray(), metadata, ByteArray(32) { 0x77 }
-            )
-            val payload = PasskeyBackupEncryptedPayload(
-                metadata.storageKey, metadata.walletId, account, metadata.createdAtMillis, encrypted
-            )
-            val generation = PasskeyBackupGeneration(
-                GenerationFixture.context, payload,
-                listOf(GenerationFixture.wrapper(GenerationFixture.json["credentialId"].asString, metadata))
-            )
-            if (account.startsWith("é")) {
-                val bytes = format.encode(generation)
-                assertEquals(account, format.decode(bytes, generation.context, format.sha256(bytes)).envelope.accountName)
-            } else {
-                fails { format.encode(generation) }
-            }
-        }
+        val account = "é".repeat(120) + "@example.com"
+        val metadata = testEnvelopeMetadata(accountName = account)
+        val encrypted = AesGcmPasskeyBackupEnvelopeCryptography().encrypt(
+            "fixture".toByteArray(), metadata, ByteArray(32) { 0x77 }
+        )
+        val payload = PasskeyBackupEncryptedPayload(
+            metadata.storageKey, metadata.walletId, account, metadata.createdAtMillis, encrypted
+        )
+        val generation = PasskeyBackupGeneration(
+            GenerationFixture.context, payload,
+            listOf(GenerationFixture.wrapper(GenerationFixture.json["credentialId"].asString, metadata))
+        )
+        val bytes = format.encode(generation)
+        assertEquals(account, format.decode(bytes, generation.context, format.sha256(bytes)).envelope.accountName)
+
+        // A malformed name is now refused before any metadata, envelope or bundle exists.
+        val malformed = runCatching { testEnvelopeMetadata(accountName = "\uD800@example.com") }.exceptionOrNull()
+        assertTrue(malformed is IllegalArgumentException)
     }
 
     private fun fails(block: () -> Unit) = assertTrue(runCatching(block).isFailure)
