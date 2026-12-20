@@ -1,3 +1,11 @@
+## Android fixes from the Lean wallet proofs — 20 December 2026
+
+Amount entry: a field holding only a decimal separator sends zero, and the field accepts the asset's full precision. The 25, 50 and 75 percent buttons on the send and cross-chain screens send the five-decimal amount they show. The cross-chain confirmation shows the amount, tip and both fees with every decimal.
+
+Signing keys: Ethereum private keys stay in byte arrays on the send screen, WalletConnect (transactions, typed data, personal and Polkadot messages), NFT transfers and runtime-utils ECDSA signing and key derivation. Each caller wipes its key after signing, and Web3j's unwipeable copy exists only while the transaction is signed. A keypair provider gives every caller its own copy. When no wallet is named, the signing wallet is the selected wallet if it holds the address, otherwise the only wallet that does. A guard test refuses hex conversions of keys on signing paths. Seed export and Google backup still show or store the key as text.
+
+Passkey backup (compiled off): a head must follow its parent at the same key epoch or one above, with a different bundle digest, matching iOS. An account name with an unpaired UTF-16 surrogate is refused. The FPBKGEN1 file still stores the account name, wallet ID and storage key in plain text.
+
 ## Android 4.3.11 (243) integration — 19 December 2026
 
 `release/android-4.3.11` combines the TON Mainnet and Testnet candidate with the 6-14 December payment work (Bitcoin recipients of every script type, BIP21 requests, BIP49 recovery, Solana Token-2022, SORA Taira and Minamoto reads, Nexus v2 fee receipts, Minamoto pairing checks and restart-safe EVM, WalletConnect and Polkaswap recovery), Pendulum metadata-hash signing (#1282), the verified catalog tests of #1288 and the wallet file backup code of #1290, compiled off. Native SORA sends, production XCM and bridge transfers stay off. Room schema 84 and version 4.3.11 (243) are unchanged. See [the release notes](releases/4.3.11.md).

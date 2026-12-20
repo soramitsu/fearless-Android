@@ -1,3 +1,7 @@
+## Lean proof fix checks — 20 December 2026
+
+On a device, check that the send and cross-chain quick amounts send the value shown and that the cross-chain confirmation shows full fees. Sign a WalletConnect transaction, typed data and a personal message, send ETH and an NFT, and compare the signatures and addresses with the previous build. Before enabling passkey backup, define FPBKGEN2 with the account name, wallet ID and storage key out of plain text, ship the Android and iOS readers first and publish new test vectors.
+
 ## Android TON release checks — 14 December 2026
 
 On an isolated device, upgrade a wallet with existing TON Connect sessions. Confirm they stay on mainnet and that a testnet approval survives restart. Exercise both QR and browser connections and check that removing one network's session preserves the other. Verify the selected network on the Receive QR, history explorer, fee review and transaction confirmation. Confirm testnet holdings never contribute to fiat totals. Retain the APK digest and device results with the tested source revision.
