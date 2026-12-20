@@ -798,13 +798,7 @@ class SendSetupViewModel @Inject constructor(
             buttonStateFlow.update { prevState -> prevState.copy(loading = true, enabled = false) }
             val asset = assetFlow.value ?: return@launch
 
-            val amount = enteredAmountBigDecimalFlow.value
-            val inPlanks = asset.token.planksFromAmount(
-                amount.setScale(
-                    asset.token.configuration.precision,
-                    RoundingMode.HALF_DOWN
-                )
-            ).orZero()
+            val inPlanks = asset.token.planksFromAmount(sendAmount(asset)).orZero()
             val recipientAddress = addressInputTrimmedFlow.firstOrNull() ?: return@launch
             val selfAddress = currentAccountAddressFlow.value ?: return@launch
             val fee = feeInPlanksFlow.value
@@ -863,6 +857,13 @@ class SendSetupViewModel @Inject constructor(
         }
     }
 
+    /**
+     * The entered amount at the asset's precision, cut down the way it is sent. A screen can set
+     * an amount with more decimals; the validation, the review and the transfer all use this one.
+     */
+    private fun sendAmount(asset: Asset): BigDecimal =
+        enteredAmountBigDecimalFlow.value.setScale(asset.token.configuration.precision, RoundingMode.DOWN)
+
     private suspend fun buildTransferDraft(): TransferDraft? {
         val epoch = jp.co.soramitsu.common.data.storage.WalletSelectionEpoch.snapshot()
         val sharedRevision = sharedState.revision
@@ -871,7 +872,7 @@ class SendSetupViewModel @Inject constructor(
         val feeAmount = feeAmountFlow.firstOrNull() ?: return null
         val tip = tipAmountFlow.firstOrNull()
 
-        val amount = enteredAmountBigDecimalFlow.value
+        val amount = sendAmount(assetFlow.value ?: return null)
 
         val chainId = sharedState.chainId ?: return null
         val assetId = sharedState.assetId ?: return null

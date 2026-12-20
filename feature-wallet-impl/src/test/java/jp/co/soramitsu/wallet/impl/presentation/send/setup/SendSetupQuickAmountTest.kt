@@ -87,16 +87,18 @@ class SendSetupQuickAmountTest {
         await { job.isCompleted }
     }
 
+    private fun model(): SendSetupViewModel = SendSetupViewModel(
+        SendSharedState(), SavedStateHandle(mapOf(SendSetupFragment.KEY_PAYLOAD to AssetPayload(config.chainId, config.id))),
+        resources, wallet, mockk(relaxed = true),
+        object : ExistentialDepositUseCase {
+            override suspend fun invoke(chainAsset: jp.co.soramitsu.core.models.Asset) = Result.success(BigInteger.ONE)
+        },
+        constants, router, mockk(relaxed = true), mockk(relaxed = true), address, validator, quick
+    ).also { model = it }
+
     @Test
     fun `a quick amount sends exactly the amount the field shows`() {
-        val vm = SendSetupViewModel(
-            SendSharedState(), SavedStateHandle(mapOf(SendSetupFragment.KEY_PAYLOAD to AssetPayload(config.chainId, config.id))),
-            resources, wallet, mockk(relaxed = true),
-            object : ExistentialDepositUseCase {
-                override suspend fun invoke(chainAsset: jp.co.soramitsu.core.models.Asset) = Result.success(BigInteger.ONE)
-            },
-            constants, router, mockk(relaxed = true), mockk(relaxed = true), address, validator, quick
-        ).also { model = it }
+        val vm = model()
         await { vm.state.value.feeInfoState.feeAmount != null }
         vm.onAddressInput(WalletTestModels.BOB)
         vm.onQuickAmountInput(0.5)
@@ -110,6 +112,24 @@ class SendSetupQuickAmountTest {
         assertEquals(0, drafts.single().amount.compareTo(shown))
         // Rounded down: never more than the computed half.
         assertEquals(BigDecimal("40.12345"), shown)
+    }
+
+    @Test
+    fun `an amount with more decimals than the asset is validated and reviewed as it is sent`() {
+        val vm = model()
+        await { vm.state.value.feeInfoState.feeAmount != null }
+        vm.onAddressInput(WalletTestModels.BOB)
+        // Three decimals past the asset's precision, ending in a digit that rounds up when halved.
+        val entered = BigDecimal("1." + "1".repeat(config.precision) + "999")
+        vm.onAmountInput(entered)
+        await { vm.state.value.buttonState.enabled }
+
+        vm.onNextClick()
+        await { drafts.isNotEmpty() }
+
+        val sent = BigDecimal("1." + "1".repeat(config.precision))
+        assertEquals(listOf(sent.movePointRight(config.precision).toBigIntegerExact()), validatedPlanks.toList())
+        assertEquals(0, drafts.single().amount.compareTo(sent))
     }
 
     private fun await(condition: () -> Boolean) {
