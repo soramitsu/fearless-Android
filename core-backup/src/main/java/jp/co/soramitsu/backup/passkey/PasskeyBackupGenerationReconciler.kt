@@ -71,17 +71,14 @@ class PasskeyBackupGenerationReconciler(
         }
         require(admitted.createAttemptRecorded) { "Backup generation has no create attempt" }
         val candidate = admitted.candidate
-        requireWalletIdentity(
-            PasskeyBackupGenerationFormat.decode(candidate.bytes, candidate.context, candidate.sha256),
-            expectedWallet
-        )
-        val downloaded = storage.readCandidate(candidate.fileId, candidate.context, candidate.sha256)
+        PasskeyBackupGenerationFormat.requireCanonical(candidate.bytes, candidate.context, candidate.sha256)
+        val downloaded = storage.readCandidate(candidate.fileId, candidate.context, candidate.sha256, expectedWallet)
             ?: return PasskeyBackupGenerationReconciliation.NotFound
         currentCoroutineContext().ensureActive()
         require(PasskeyBackupGenerationFormat.encode(downloaded).contentEquals(candidate.bytes)) {
             "Downloaded backup generation differs from journaled bytes"
         }
-        requireWalletIdentity(downloaded, expectedWallet)
+        // FPBKGEN2 names no wallet: the verifier's unwrap and decryption bind expectedWallet.
         val evidence = verifier.verify(downloaded, expectedWallet)
         currentCoroutineContext().ensureActive()
         require(
@@ -106,17 +103,5 @@ class PasskeyBackupGenerationReconciler(
         return PasskeyBackupGenerationReconciliation.LocallyVerified(
             candidate.context.generationId, candidate.sha256, evidence.publicIdentitySha256
         )
-    }
-
-    private fun requireWalletIdentity(
-        generation: PasskeyBackupGeneration,
-        expectedWallet: PasskeyBackupExpectedWalletIdentity
-    ) {
-        require(
-            generation.envelope.storageKey == expectedWallet.storageKey &&
-                generation.envelope.walletId == expectedWallet.walletId
-        ) {
-            "Backup generation wallet identity mismatch"
-        }
     }
 }

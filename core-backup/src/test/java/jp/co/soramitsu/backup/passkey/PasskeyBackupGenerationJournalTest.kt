@@ -122,8 +122,8 @@ class PasskeyBackupGenerationJournalTest {
         val bad = listOf(
             bytes.copyOf(bytes.size - 1), bytes + 0, ByteArray(PasskeyBackupJournalRecord.MAX_BYTES + 1),
             text.replace("\"operationId\":", "\"operationId\":\"${JournalFixture.identifier(2)}\",\"\\u006fperationId\":").toByteArray(),
-            text.replace("\"bundleSize\":\"785\"", "\"bundleSize\":785").toByteArray(),
-            text.replace("\"bundleSize\":\"785\"", "\"bundleSize\":\"0785\"").toByteArray(),
+            text.replace("\"bundleSize\":\"527\"", "\"bundleSize\":527").toByteArray(),
+            text.replace("\"bundleSize\":\"527\"", "\"bundleSize\":\"0527\"").toByteArray(),
             text.replace(GenerationFixture.digest, "bb".repeat(32)).toByteArray(),
             text.replace("\"schemaVersion\":1", "\"schemaVersion\":1.0").toByteArray(),
             text.replace("\"parentHeadRevision\":\"6\"", "\"parentHeadRevision\":\"9223372036854775808\"").toByteArray()

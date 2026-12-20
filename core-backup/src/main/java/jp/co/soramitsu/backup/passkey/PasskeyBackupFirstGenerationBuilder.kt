@@ -48,7 +48,7 @@ class PasskeyBackupFirstGenerationBuilder(
             val plaintext = exporter.exportCompleteWalletInventory(expectedWallet)
             try {
                 return sealVerifiedInventory(
-                    plaintext, emptyHead, selectedAccount, normalizedCredentialId, salt, prf, expectedWallet
+                    plaintext, emptyHead, normalizedCredentialId, salt, prf, expectedWallet
                 )
             } finally {
                 plaintext.fill(0)
@@ -62,7 +62,6 @@ class PasskeyBackupFirstGenerationBuilder(
     private suspend fun sealVerifiedInventory(
         plaintext: ByteArray,
         emptyHead: PasskeyBackupAuthenticatedHead,
-        selectedAccount: GoogleDriveAccountAccess,
         credentialId: String,
         salt: ByteArray,
         prf: ByteArray,
@@ -71,18 +70,14 @@ class PasskeyBackupFirstGenerationBuilder(
         require(plaintext.isNotEmpty()) { "Original wallet inventory is empty" }
         requireWalletEvidence(walletVerifier.verify(plaintext, expectedWallet), expectedWallet)
         currentCoroutineContext().ensureActive()
-        val metadata = PasskeyBackupEnvelopeMetadata(
-            expectedWallet.storageKey, expectedWallet.walletId, selectedAccount.accountName,
-            PasskeyBackupContract.requireCreatedAtMillis(nowMillis())
+        val metadata = PasskeyBackupGenerationEnvelopeMetadata(
+            expectedWallet.storageKey, expectedWallet.walletId, PasskeyBackupContract.requireCreatedAtMillis(nowMillis())
         )
         val key = ByteArray(BACKUP_KEY_BYTES).also(random::nextBytes)
         try {
             val encrypted = envelopeCryptography.encrypt(plaintext, metadata, key)
             val envelope = try {
-                PasskeyBackupEncryptedPayload(
-                    metadata.storageKey, metadata.walletId, metadata.accountName,
-                    metadata.createdAtMillis, encrypted, metadata.schemaVersion
-                )
+                PasskeyBackupGenerationEnvelope(metadata, encrypted)
             } finally {
                 encrypted.fill(0)
             }

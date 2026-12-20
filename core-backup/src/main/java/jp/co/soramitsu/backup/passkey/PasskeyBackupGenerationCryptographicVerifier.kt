@@ -30,10 +30,10 @@ class PasskeyBackupGenerationCryptographicVerifier(
     ): PasskeyBackupLocalWalletEvidence {
         currentCoroutineContext().ensureActive()
         val envelope = generation.envelope
-        require(envelope.storageKey == expectedWallet.storageKey && envelope.walletId == expectedWallet.walletId) {
+        val metadata = envelope.metadata
+        require(metadata.storageKey == expectedWallet.storageKey && metadata.walletId == expectedWallet.walletId) {
             "Backup generation wallet identity mismatch"
         }
-        val metadata = envelope.envelopeMetadata()
         val wrapperContext = PasskeyBackupKeyWrapperContext(
             generation.context.ownerSubject, credentialId, generation.context.keyEpoch, metadata
         )
@@ -49,8 +49,8 @@ class PasskeyBackupGenerationCryptographicVerifier(
     }
 
     private suspend fun verifyWithPrf(
-        envelope: PasskeyBackupEncryptedPayload,
-        metadata: PasskeyBackupEnvelopeMetadata,
+        envelope: PasskeyBackupGenerationEnvelope,
+        metadata: PasskeyBackupGenerationEnvelopeMetadata,
         record: PasskeyBackupCredentialKeyWrapperRecord,
         context: PasskeyBackupKeyWrapperContext,
         prf: ByteArray,
@@ -65,8 +65,8 @@ class PasskeyBackupGenerationCryptographicVerifier(
     }
 
     private suspend fun verifyWithKey(
-        envelope: PasskeyBackupEncryptedPayload,
-        metadata: PasskeyBackupEnvelopeMetadata,
+        envelope: PasskeyBackupGenerationEnvelope,
+        metadata: PasskeyBackupGenerationEnvelopeMetadata,
         backupKey: ByteArray,
         expectedWallet: PasskeyBackupExpectedWalletIdentity
     ): PasskeyBackupLocalWalletEvidence {

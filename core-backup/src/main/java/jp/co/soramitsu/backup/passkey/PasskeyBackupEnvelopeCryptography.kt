@@ -8,13 +8,18 @@ import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
+/** Associated data an envelope is sealed under; supplied again by the reader, never parsed from ciphertext. */
+sealed interface PasskeyBackupEnvelopeBinding {
+    fun canonicalAdditionalAuthenticatedData(): ByteArray
+}
+
 data class PasskeyBackupEnvelopeMetadata(
     val storageKey: String,
     val walletId: String,
     val accountName: String,
     val createdAtMillis: Long,
     val schemaVersion: Int = PasskeyBackupContract.SCHEMA_VERSION
-) {
+) : PasskeyBackupEnvelopeBinding {
     init {
         require(PasskeyBackupContract.requireStorageKey(storageKey) == storageKey) {
             "Passkey backup envelope storageKey must be canonical"
@@ -31,7 +36,7 @@ data class PasskeyBackupEnvelopeMetadata(
         }
     }
 
-    internal fun canonicalAdditionalAuthenticatedData(): ByteArray {
+    override fun canonicalAdditionalAuthenticatedData(): ByteArray {
         val output = ByteArrayOutputStream()
         DataOutputStream(output).use { data ->
             data.write(AAD_MAGIC)
@@ -55,6 +60,55 @@ data class PasskeyBackupEnvelopeMetadata(
     }
 }
 
+/**
+ * FPBKGEN2 envelope binding. It names the wallet by storage key and wallet ID and leaves out the
+ * Google account name, so no generation file has to carry the name for a reader to rebuild it.
+ * The reader takes both values from its authenticated head, not from the file.
+ */
+data class PasskeyBackupGenerationEnvelopeMetadata(
+    val storageKey: String,
+    val walletId: String,
+    val createdAtMillis: Long,
+    val schemaVersion: Int = PasskeyBackupContract.SCHEMA_VERSION
+) : PasskeyBackupEnvelopeBinding {
+    init {
+        require(PasskeyBackupContract.requireStorageKey(storageKey) == storageKey) {
+            "Passkey backup generation storageKey must be canonical"
+        }
+        require(PasskeyBackupContract.requireWalletId(walletId) == walletId) {
+            "Passkey backup generation walletId must be canonical"
+        }
+        PasskeyBackupContract.requireCreatedAtMillis(createdAtMillis)
+        require(schemaVersion == PasskeyBackupContract.SCHEMA_VERSION) {
+            "Unsupported passkey backup schemaVersion: $schemaVersion"
+        }
+    }
+
+    override fun canonicalAdditionalAuthenticatedData(): ByteArray {
+        val output = ByteArrayOutputStream()
+        DataOutputStream(output).use { data ->
+            data.write(AAD_MAGIC)
+            data.writeInt(schemaVersion)
+            data.writeLong(createdAtMillis)
+            data.writeCanonicalUtf8(storageKey)
+            data.writeCanonicalUtf8(walletId)
+        }
+        return output.toByteArray()
+    }
+
+    override fun toString(): String = "PasskeyBackupGenerationEnvelopeMetadata(redacted)"
+
+    private fun DataOutputStream.writeCanonicalUtf8(value: String) {
+        val encoded = value.toByteArray(Charsets.UTF_8)
+        writeInt(encoded.size)
+        write(encoded)
+    }
+
+    private companion object {
+        val AAD_MAGIC = "FPBKAAD2".toByteArray(Charsets.US_ASCII)
+    }
+}
+
 fun interface RecoverablePasskeyBackupKeyProvider {
     /**
      * Returns exactly 32 bytes of key material recoverable on every device owned by the same
@@ -75,13 +129,13 @@ interface PasskeyBackupEnvelopeCryptography {
     /** Implementations must emit and consume [PasskeyBackupEnvelopeV1Format] envelopes. */
     fun encrypt(
         plaintext: ByteArray,
-        metadata: PasskeyBackupEnvelopeMetadata,
+        metadata: PasskeyBackupEnvelopeBinding,
         key: ByteArray
     ): ByteArray
 
     fun decrypt(
         envelope: ByteArray,
-        metadata: PasskeyBackupEnvelopeMetadata,
+        metadata: PasskeyBackupEnvelopeBinding,
         key: ByteArray
     ): ByteArray
 
@@ -174,7 +228,7 @@ class AesGcmPasskeyBackupEnvelopeCryptography(
 ) : PasskeyBackupEnvelopeCryptography {
     override fun encrypt(
         plaintext: ByteArray,
-        metadata: PasskeyBackupEnvelopeMetadata,
+        metadata: PasskeyBackupEnvelopeBinding,
         key: ByteArray
     ): ByteArray {
         require(plaintext.isNotEmpty()) { "Passkey backup plaintext must not be empty" }
@@ -215,7 +269,7 @@ class AesGcmPasskeyBackupEnvelopeCryptography(
 
     override fun decrypt(
         envelope: ByteArray,
-        metadata: PasskeyBackupEnvelopeMetadata,
+        metadata: PasskeyBackupEnvelopeBinding,
         key: ByteArray
     ): ByteArray {
         val parsed = PasskeyBackupEnvelopeV1Format.parse(envelope)

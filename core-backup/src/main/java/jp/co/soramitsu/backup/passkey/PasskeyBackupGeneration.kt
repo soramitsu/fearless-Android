@@ -5,7 +5,7 @@ import java.util.Collections
 /** Immutable encrypted candidate, not a server head or proof of successful local recovery. */
 class PasskeyBackupGeneration(
     val context: Context,
-    val envelope: PasskeyBackupEncryptedPayload,
+    val envelope: PasskeyBackupGenerationEnvelope,
     wrappers: List<PasskeyBackupCredentialKeyWrapperRecord>
 ) {
     val wrappers: List<PasskeyBackupCredentialKeyWrapperRecord> = Collections.unmodifiableList(
@@ -17,7 +17,7 @@ class PasskeyBackupGeneration(
         require(this.wrappers.map { it.context.credentialId }.distinct().size == this.wrappers.size) {
             "Duplicate generation credential"
         }
-        val metadata = envelope.envelopeMetadata()
+        val metadata = envelope.metadata
         val matchingContexts = this.wrappers.all {
             it.context.ownerSubject == context.ownerSubject && it.context.keyEpoch == context.keyEpoch &&
                 it.context.envelopeMetadata == metadata
@@ -54,4 +54,22 @@ class PasskeyBackupGeneration(
     companion object {
         const val MAX_CREDENTIALS = 32
     }
+}
+
+/** FPBKAEAD bytes sealed under [metadata]. An FPBKGEN2 file stores the bytes, never the wallet in [metadata]. */
+class PasskeyBackupGenerationEnvelope(
+    val metadata: PasskeyBackupGenerationEnvelopeMetadata,
+    encryptedPayload: ByteArray
+) {
+    private val payloadBytes = encryptedPayload.copyOf()
+
+    val encryptedPayload: ByteArray
+        get() = payloadBytes.copyOf()
+
+    init {
+        PasskeyBackupContract.requireEncryptedPayload(payloadBytes)
+        PasskeyBackupEnvelopeV1Format.requireCanonical(payloadBytes)
+    }
+
+    override fun toString(): String = "PasskeyBackupGenerationEnvelope(redacted)"
 }

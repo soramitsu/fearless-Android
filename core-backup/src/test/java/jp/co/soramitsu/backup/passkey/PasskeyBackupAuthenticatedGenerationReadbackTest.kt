@@ -224,7 +224,7 @@ class PasskeyBackupAuthenticatedGenerationReadbackTest {
             add(
                 "appProperties",
                 JsonObject().apply {
-                    addProperty("format", "FPBKGEN1")
+                    addProperty("format", "FPBKGEN2")
                     addProperty("namespaceSha256", PasskeyBackupGenerationFormat.sha256(context.backupNamespace.toByteArray()))
                     addProperty("generationId", context.generationId)
                     addProperty("bundleSha256", GenerationFixture.digest)

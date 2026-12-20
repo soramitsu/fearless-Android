@@ -111,6 +111,16 @@ internal fun testEnvelopeMetadata(
     createdAtMillis = createdAtMillis
 )
 
+internal fun testGenerationMetadata(
+    storageKey: String = "wallet-1234",
+    walletId: String = "wallet-001",
+    createdAtMillis: Long = 1_767_225_600_000L
+): PasskeyBackupGenerationEnvelopeMetadata = PasskeyBackupGenerationEnvelopeMetadata(
+    storageKey = storageKey,
+    walletId = walletId,
+    createdAtMillis = createdAtMillis
+)
+
 internal fun validTestEnvelope(
     storageKey: String = "wallet-1234",
     walletId: String = "wallet-001",

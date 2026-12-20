@@ -11,7 +11,7 @@ import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.util.Base64
 
-/** Platform-local canonical record. Only FPBKGEN1 bytes are portable cloud data. */
+/** Platform-local canonical record. Only FPBKGEN2 bytes are portable cloud data. */
 internal object PasskeyBackupJournalRecord {
     const val MAX_BYTES = 1024 * 1024
     const val MAX_ATTEMPT_BYTES = 1024
@@ -31,7 +31,7 @@ internal object PasskeyBackupJournalRecord {
     fun encode(operationId: String, candidate: GoogleDrivePasskeyBackupGenerationStorage.Candidate): ByteArray {
         PasskeyBackupGenerationFormat.requireIdentifier(operationId)
         val bytes = candidate.bytes
-        PasskeyBackupGenerationFormat.decode(bytes, candidate.context, candidate.sha256)
+        PasskeyBackupGenerationFormat.requireCanonical(bytes, candidate.context, candidate.sha256)
         val context = candidate.context
         val json = JsonObject().apply {
             addProperty("format", RECORD_FORMAT)
@@ -77,7 +77,7 @@ internal object PasskeyBackupJournalRecord {
         val bundle = Base64.getUrlDecoder().decode(encoded)
         require(Base64.getUrlEncoder().withoutPadding().encodeToString(bundle) == encoded) { "Invalid journal encoding" }
         require(json.decimal("bundleSize") == bundle.size.toLong()) { "Backup journal byte count mismatch" }
-        PasskeyBackupGenerationFormat.decode(bundle, context, json.string("bundleSha256"))
+        PasskeyBackupGenerationFormat.requireCanonical(bundle, context, json.string("bundleSha256"))
         val candidate = GoogleDrivePasskeyBackupGenerationStorage.Candidate(json.string("driveFileId"), context, bundle)
         require(encode(expectedOperationId, candidate).contentEquals(bytes)) { "Noncanonical backup journal record" }
         return PasskeyBackupJournalEntry(expectedOperationId, candidate, PasskeyBackupGenerationFormat.sha256(bytes), attemptRecorded)

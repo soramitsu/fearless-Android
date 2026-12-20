@@ -44,7 +44,7 @@ class PasskeyBackupGenerationJournalDeviceTest {
     @Test
     fun nativePersistReloadAndAttemptPreserveExactVectorAndDenyReplay() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val vector = instrumentation.context.assets.open("passkey-generation-v1.json").bufferedReader().use {
+        val vector = instrumentation.context.assets.open("passkey-generation-v2.json").bufferedReader().use {
             JsonParser.parseReader(it).asJsonObject
         }
         val expected = vector["context"].asJsonObject.let {

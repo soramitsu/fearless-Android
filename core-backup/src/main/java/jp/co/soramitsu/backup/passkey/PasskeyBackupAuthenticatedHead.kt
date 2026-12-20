@@ -21,7 +21,7 @@ class PasskeyBackupHeadDescriptor(
         require(keyEpoch <= headRevision) { "Backup head history mismatch" }
         PasskeyBackupGenerationFormat.requireSha256(bundleSha256)
         GoogleDriveGenerationResponse.requireFileId(driveFileId)
-        // The FPBKGEN1 context validator owns generation, parent, epoch and account rules.
+        // The FPBKGEN2 context validator owns generation, parent, epoch and account rules.
         expectedContext(PLACEHOLDER_OWNER, PLACEHOLDER_NAMESPACE)
     }
 

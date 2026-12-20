@@ -451,7 +451,7 @@ class PasskeyBackupVerifiedGenerationPromotionTest {
             add(
                 "appProperties",
                 JsonObject().apply {
-                    addProperty("format", "FPBKGEN1")
+                    addProperty("format", "FPBKGEN2")
                     addProperty("namespaceSha256", PasskeyBackupGenerationFormat.sha256(scope.backupNamespace.toByteArray()))
                     addProperty("generationId", candidate.context.generationId)
                     addProperty("bundleSha256", candidate.sha256)
