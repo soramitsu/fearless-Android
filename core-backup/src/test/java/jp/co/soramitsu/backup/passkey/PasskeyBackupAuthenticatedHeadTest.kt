@@ -26,6 +26,29 @@ class PasskeyBackupAuthenticatedHeadTest {
         assertBrokenHistory { pair(previousEpoch = 7, headEpoch = 7, sameDigest = true) }
     }
 
+    @Test
+    fun `a first head is accepted only at key epoch 1`() {
+        // The authority commits the first generation only at key epoch 1.
+        first(epoch = 1)
+        for (epoch in listOf(2L, 7L, Long.MAX_VALUE - 1, Long.MAX_VALUE)) {
+            assertBrokenHistory { first(epoch) }
+        }
+    }
+
+    private fun first(epoch: Long): PasskeyBackupAuthenticatedHead {
+        val head = PasskeyBackupHeadDescriptor(
+            headRevision = 1,
+            parentHeadRevision = 0,
+            parentHeadSha256 = null,
+            generationId = "Q".repeat(43),
+            bundleSha256 = "d".repeat(64),
+            keyEpoch = epoch,
+            driveFileId = "drive-Q",
+            storageAccountBinding = BINDING
+        )
+        return PasskeyBackupAuthenticatedHead(OWNER, NAMESPACE, head, null, OWNER, NAMESPACE, BINDING)
+    }
+
     private fun pair(previousEpoch: Long, headEpoch: Long, sameDigest: Boolean = false): PasskeyBackupAuthenticatedHead {
         val previousDigest = "a".repeat(64)
         val previous = descriptor(6, "b".repeat(64), previousDigest, previousEpoch, "E")
