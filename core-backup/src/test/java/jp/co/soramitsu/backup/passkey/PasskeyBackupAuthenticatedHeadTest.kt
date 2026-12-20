@@ -1,0 +1,59 @@
+package jp.co.soramitsu.backup.passkey
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The reader accepts only a previous/current pair that the owner authority could have committed. */
+class PasskeyBackupAuthenticatedHeadTest {
+
+    @Test
+    fun `the key epoch may stay or rise by one`() {
+        pair(previousEpoch = 7, headEpoch = 7)
+        pair(previousEpoch = 7, headEpoch = 8)
+        pair(previousEpoch = Long.MAX_VALUE - 1, headEpoch = Long.MAX_VALUE)
+    }
+
+    @Test
+    fun `an epoch jump or drop is not a real history`() {
+        for ((previousEpoch, headEpoch) in listOf(7L to 9L, 1L to Long.MAX_VALUE, 8L to 7L)) {
+            assertBrokenHistory { pair(previousEpoch, headEpoch) }
+        }
+    }
+
+    @Test
+    fun `a child with its parent's bundle digest is not a real history`() {
+        assertBrokenHistory { pair(previousEpoch = 7, headEpoch = 7, sameDigest = true) }
+    }
+
+    private fun pair(previousEpoch: Long, headEpoch: Long, sameDigest: Boolean = false): PasskeyBackupAuthenticatedHead {
+        val previousDigest = "a".repeat(64)
+        val previous = descriptor(6, "b".repeat(64), previousDigest, previousEpoch, "E")
+        val head = descriptor(7, previousDigest, if (sameDigest) previousDigest else "d".repeat(64), headEpoch, "Q")
+        return PasskeyBackupAuthenticatedHead(OWNER, NAMESPACE, head, previous, OWNER, NAMESPACE, BINDING)
+    }
+
+    private fun descriptor(revision: Long, parent: String, bundle: String, epoch: Long, label: String) =
+        PasskeyBackupHeadDescriptor(
+            headRevision = revision,
+            parentHeadRevision = revision - 1,
+            parentHeadSha256 = parent,
+            generationId = label.repeat(43),
+            bundleSha256 = bundle,
+            keyEpoch = epoch,
+            driveFileId = "drive-$label",
+            storageAccountBinding = BINDING
+        )
+
+    private fun assertBrokenHistory(block: () -> Unit) {
+        val error = runCatching(block).exceptionOrNull()
+        assertTrue(error is IllegalArgumentException)
+        assertEquals("Backup head history mismatch", error?.message)
+    }
+
+    private companion object {
+        val OWNER = "owner:" + "A".repeat(43)
+        val NAMESPACE = "backup:" + "I".repeat(43)
+        val BINDING = "c".repeat(64)
+    }
+}

@@ -60,9 +60,14 @@ class PasskeyBackupAuthenticatedHead(
         when {
             head == null -> require(previous == null) { "Previous backup without current head" }
             previous == null -> require(head.headRevision == 1L) { "Missing previous backup head" }
+            // The authority commits a child only at the same key epoch or one above it, and never
+            // with a bundle digest it has already recorded. A pair it could not have committed is
+            // not a real history. Both epochs are at least 1, so the subtraction cannot overflow.
             else -> require(
                 head.headRevision > 1 && previous.headRevision == head.parentHeadRevision &&
-                    head.parentHeadSha256 == previous.bundleSha256 && previous.keyEpoch <= head.keyEpoch &&
+                    head.parentHeadSha256 == previous.bundleSha256 &&
+                    head.keyEpoch - previous.keyEpoch in 0L..1L &&
+                    previous.bundleSha256 != head.bundleSha256 &&
                     previous.generationId != head.generationId && previous.driveFileId != head.driveFileId
             ) { "Backup head history mismatch" }
         }
