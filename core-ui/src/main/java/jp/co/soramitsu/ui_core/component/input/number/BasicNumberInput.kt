@@ -48,7 +48,7 @@ fun BasicNumberInput(
         value = text,
         onValueChange = { candidate ->
             val normalized = candidate.replace(',', '.').ifBlank { "" }
-            val amount = numberInputValue(normalized, precision) ?: return@TextField
+            val amount = numberInputValue(normalized, precision, previous = text) ?: return@TextField
             text = normalized
             onValueChanged(amount)
         },
@@ -75,10 +75,14 @@ fun BasicNumberInput(
  * The amount for the field's [text], or null when the edit must be refused. A blank field or a
  * lone separator is zero: every accepted edit reports an amount, so the amount sent can never be
  * an earlier one that the field no longer shows.
+ *
+ * Typing never goes past [precision] decimals. Only deleting from the end of the [previous] text
+ * may leave more, so a longer amount put in by the screen can still be shortened.
  */
-internal fun numberInputValue(text: String, precision: Int): BigDecimal? {
+internal fun numberInputValue(text: String, precision: Int, previous: String = ""): BigDecimal? {
     if (text.isEmpty() || text == ".") return BigDecimal.ZERO
-    if (!text.matches(Regex("""\d*(\.\d{0,$precision})?"""))) return null
+    val deletingFromEnd = text.length < previous.length && previous.startsWith(text)
+    if (!deletingFromEnd && !text.matches(Regex("""\d*(\.\d{0,$precision})?"""))) return null
     return text.toBigDecimalOrNull()
 }
 

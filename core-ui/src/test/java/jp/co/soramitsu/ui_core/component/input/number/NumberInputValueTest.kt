@@ -44,10 +44,20 @@ class NumberInputValueTest {
         assertEquals(BigDecimal("12.34"), numberInputValue("12.34", 2))
     }
 
+    @Test
+    fun typingStopsAtThePrecisionButALongerScreenAmountCanStillBeShortened() {
+        assertNull(numberInputValue("1.234", 2, previous = "1.23"))
+        assertEquals(BigDecimal("1.234"), numberInputValue("1.234", 2, previous = "1.2345"))
+        assertEquals(BigDecimal("1.2"), numberInputValue("1.2", 2, previous = "1.2345"))
+        // Changing a digit is typing, not deleting.
+        assertNull(numberInputValue("9.234", 2, previous = "1.2345"))
+        assertNull(numberInputValue("1.2349", 2, previous = "1.2345"))
+    }
+
     /** One field and its model: every accepted edit is reported and then echoed back, as in the app. */
     private class Field(var text: String, var amount: BigDecimal, val precision: Int = 8) {
         fun edit(candidate: String) {
-            numberInputValue(candidate, precision)?.let { value ->
+            numberInputValue(candidate, precision, previous = text)?.let { value ->
                 text = candidate
                 amount = value
             }
