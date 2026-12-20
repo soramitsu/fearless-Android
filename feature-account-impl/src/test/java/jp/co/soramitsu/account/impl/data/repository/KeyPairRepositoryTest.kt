@@ -380,6 +380,57 @@ class KeyPairRepositoryTest {
     }
 
     @Test
+    fun `an unbound read uses the selected wallet whatever order the wallet list has`() = runBlocking {
+        val other = META_ACCOUNT.copy(id = META_ID - 1, isSelected = false)
+        stubUnboundRootReads(other.id, META_ID)
+        // Only the wallet not in use needs recovery; it must never decide whether the selected wallet signs.
+        encryptedPreferences.putEncryptedString(
+            WalletSecretQuarantine.keyFor("${other.id}:SUBSTRATE_SECRETS"), QUARANTINED_CIPHERTEXT)
+        for (wallets in listOf(listOf(other, META_ACCOUNT), listOf(META_ACCOUNT, other))) {
+            `when`(accountRepository.allMetaAccounts()).thenReturn(wallets)
+            assertArrayEquals(KEYPAIR_PRIVATE_KEY, repository.getKeypairFor(SUBSTRATE_CHAIN, ACCOUNT_ID).privateKey)
+        }
+        verify(substrateSecretStore, org.mockito.Mockito.times(2)).get(META_ID, SUBSTRATE_PUBLIC_KEY, CryptoType.ECDSA, ACCOUNT_ID)
+        verify(substrateSecretStore, org.mockito.Mockito.never()).get(other.id, SUBSTRATE_PUBLIC_KEY, CryptoType.ECDSA, ACCOUNT_ID)
+        Unit
+    }
+
+    @Test
+    fun `unbound key presence and crypto type come from the selected wallet`() = runBlocking {
+        val other = META_ACCOUNT.copy(id = META_ID - 1, isSelected = false, substrateCryptoType = CryptoType.SR25519)
+        `when`(accountRepository.allMetaAccounts()).thenReturn(listOf(other, META_ACCOUNT))
+        // A database lookup by account alone returns whichever row comes first.
+        `when`(accountRepository.findMetaAccount(ACCOUNT_ID)).thenReturn(other)
+        stubUnboundRootReads(other.id, META_ID)
+        `when`(substrateSecretStore.hasSecret(META_ID)).thenReturn(true)
+        assertTrue(repository.hasLocalSubstrateKey(SUBSTRATE_CHAIN, ACCOUNT_ID))
+        assertEquals(CryptoType.ECDSA, repository.getCryptoTypeFor(SUBSTRATE_CHAIN, ACCOUNT_ID))
+        verify(substrateSecretStore, org.mockito.Mockito.never()).hasSecret(other.id)
+        Unit
+    }
+
+    @Test
+    fun `an address held by two wallets not in use signs for neither`() = runBlocking {
+        val first = META_ACCOUNT.copy(id = META_ID - 1, isSelected = false)
+        val second = META_ACCOUNT.copy(isSelected = false)
+        stubUnboundRootReads(first.id, second.id)
+        `when`(accountRepository.allMetaAccounts()).thenReturn(listOf(first, second))
+        val failure = runCatching { repository.getKeypairFor(SUBSTRATE_CHAIN, ACCOUNT_ID) }.exceptionOrNull()
+        assertTrue(failure is IllegalStateException)
+        assertTrue(failure?.message.orEmpty().none { it.isDigit() })
+        assertEquals(false, repository.hasLocalSubstrateKey(SUBSTRATE_CHAIN, ACCOUNT_ID))
+        verifyNoInteractions(substrateSecretStore, ethereumSecretStore, tonSecretStore)
+    }
+
+    private suspend fun stubUnboundRootReads(vararg walletIds: Long) {
+        for (id in walletIds) {
+            `when`(secretStoreV2.hasChainSecrets(id, ACCOUNT_ID)).thenReturn(false)
+            `when`(substrateSecretStore.get(id, SUBSTRATE_PUBLIC_KEY, CryptoType.ECDSA, ACCOUNT_ID))
+                .thenReturn(SubstrateSecrets(substrateKeyPair = Keypair(SUBSTRATE_PUBLIC_KEY, KEYPAIR_PRIVATE_KEY)))
+        }
+    }
+
+    @Test
     fun `authorized root read preserves validated key identity within the lease`() = runBlocking {
         `when`(secretStoreV2.hasChainSecrets(META_ID, ACCOUNT_ID)).thenReturn(false)
         val expected = Keypair(SUBSTRATE_PUBLIC_KEY, KEYPAIR_PRIVATE_KEY)

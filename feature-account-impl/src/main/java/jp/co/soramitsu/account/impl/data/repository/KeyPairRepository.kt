@@ -28,7 +28,6 @@ import jp.co.soramitsu.core.models.CryptoType
 import jp.co.soramitsu.core.models.Ecosystem
 import jp.co.soramitsu.core.models.IChain
 import jp.co.soramitsu.fearless_utils.encrypt.keypair.Keypair
-import jp.co.soramitsu.fearless_utils.extensions.toHexString
 
 class KeyPairRepository(
     private val secretStoreV2: SecretStoreV2,
@@ -75,8 +74,7 @@ class KeyPairRepository(
     }
 
     override suspend fun getCryptoTypeFor(chain: IChain, accountId: ByteArray): CryptoType {
-        val metaAccount = accountRepository.findMetaAccount(accountId)
-            ?: error("No meta account found accessing ${accountId.toHexString()}")
+        val metaAccount = signingWallet(chain, accountId) ?: error(NO_SIGNING_WALLET)
         return metaAccount.cryptoType(chain) ?: error("The wallet doesn't support substrate or ethereum ecosystem")
     }
 
@@ -91,10 +89,21 @@ class KeyPairRepository(
     }
 
     override suspend fun hasLocalSubstrateKey(chain: IChain, accountId: ByteArray): Boolean {
-        val wallet = accountRepository.allMetaAccounts().find { it.accountId(chain).contentEquals(accountId) } ?: return false
+        val wallet = signingWallet(chain, accountId) ?: return false
         val usesChainKey = requireSigningAccess(wallet, chain, accountId)
         return usesChainKey ||
             (chain.ecosystem == Ecosystem.Substrate && substrateSecretStore.hasSecret(wallet.id))
+    }
+
+    /**
+     * The wallet that signs for [accountId] on [chain] when the caller names none. Two wallets can
+     * hold the same address, and the wallet list comes back in no fixed order, so the first match
+     * would decide whose key and recovery state apply. The selected wallet is the one in use; any
+     * other wallet signs only as the sole owner of the address, and an ambiguous address signs for none.
+     */
+    private suspend fun signingWallet(chain: IChain, accountId: ByteArray): MetaAccount? {
+        val owners = accountRepository.allMetaAccounts().filter { it.accountId(chain).contentEquals(accountId) }
+        return owners.singleOrNull { it.isSelected } ?: owners.singleOrNull()
     }
 
     /**
@@ -133,8 +142,7 @@ class KeyPairRepository(
         chain: IChain, accountId: ByteArray, guard: MutationExecutionGuard?, intent: String?, walletId: Long? = null
     ): Keypair {
         val metaAccount = if (walletId != null) reviewedWallet(walletId, chain, accountId)
-        else accountRepository.allMetaAccounts().find { it.accountId(chain).contentEquals(accountId) }
-            ?: error("No meta account found accessing ${accountId.toHexString()}")
+        else signingWallet(chain, accountId) ?: error(NO_SIGNING_WALLET)
 
         val usesChainKey = requireSigningAccess(metaAccount, chain, accountId)
 
@@ -272,5 +280,10 @@ class KeyPairRepository(
         }
 
         return validatedKeypair
+    }
+
+    private companion object {
+        // Never name the account: exception text can reach logs.
+        const val NO_SIGNING_WALLET = "No single wallet owns this signing account"
     }
 }
