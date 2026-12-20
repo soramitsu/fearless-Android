@@ -83,7 +83,13 @@ class PasskeyBackupAuthenticatedHeadTest {
         return PasskeyBackupAuthenticatedHead(OWNER, NAMESPACE, head, previous, OWNER, NAMESPACE, BINDING)
     }
 
-    private fun descriptor(revision: Long, parent: String?, bundle: String, epoch: Long, label: String) =
+    private fun descriptor(
+        revision: Long,
+        parent: String?,
+        bundle: String,
+        epoch: Long,
+        label: String
+    ) =
         PasskeyBackupHeadDescriptor(
             headRevision = revision,
             parentHeadRevision = revision - 1,

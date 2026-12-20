@@ -123,7 +123,9 @@ class AmountInputTest {
                             fiatAmount = "$9",
                             tokenAmount = BigDecimal("3.000000000001"),
                             isActive = false,
-                            isFocused = true
+                            isFocused = true,
+                            // The field shows the decimals the asset can send, so the asset holds all twelve.
+                            precision = 12
                         )
                     )
                 }

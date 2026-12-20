@@ -1,6 +1,5 @@
 package jp.co.soramitsu.core.extrinsic.keypair_provider
 
-import io.mockk.mockk
 import jp.co.soramitsu.core.models.CryptoType
 import jp.co.soramitsu.core.models.IChain
 import jp.co.soramitsu.fearless_utils.encrypt.keypair.BaseKeypair
@@ -10,10 +9,11 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.mockito.kotlin.mock
 
 /** Each caller owns the keypair it gets, so wiping it never reaches another caller. */
 class SingleKeypairProviderTest {
-    private val chain = mockk<IChain>()
+    private val chain = mock<IChain>()
 
     @Test
     fun `wiping one caller's key leaves the next caller's key intact`() = runBlocking {

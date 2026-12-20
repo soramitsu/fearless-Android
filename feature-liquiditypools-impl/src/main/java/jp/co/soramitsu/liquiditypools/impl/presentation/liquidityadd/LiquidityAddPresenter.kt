@@ -245,6 +245,7 @@ class LiquidityAddPresenter @Inject constructor(
                         tokenImage = assetBase.token.configuration.iconUrl,
                         totalBalance = totalBaseBalance,
                         tokenAmount = baseShown,
+                        precision = assetBase.token.configuration.precision,
                         fiatAmount = baseShown.applyFiatRate(assetBase.token.fiatRate)?.formatFiat(assetBase.token.fiatSymbol),
                         isFocused = baseFocused,
                         isShimmerAmounts = isCalulatingAmount == WithDesired.OUTPUT
@@ -264,6 +265,7 @@ class LiquidityAddPresenter @Inject constructor(
                         tokenImage = assetTarget.token.configuration.iconUrl,
                         totalBalance = totalTargetBalance,
                         tokenAmount = targetShown,
+                        precision = assetTarget.token.configuration.precision,
                         fiatAmount = targetShown.applyFiatRate(assetTarget.token.fiatRate)?.formatFiat(assetTarget.token.fiatSymbol),
                         isFocused = targetFocused,
                         isShimmerAmounts = isCalulatingAmount == WithDesired.INPUT

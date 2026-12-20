@@ -80,7 +80,11 @@ fun BasicNumberInput(
  * always taken, cut to [precision] decimals, so a longer amount put in by the screen can still be
  * shortened and the field never shows a digit that the amount it reports leaves out.
  */
-internal fun numberInputEdit(candidate: String, precision: Int, previous: String = ""): String? {
+internal fun numberInputEdit(
+    candidate: String,
+    precision: Int,
+    previous: String = ""
+): String? {
     val deletingFromEnd = candidate.length < previous.length && previous.startsWith(candidate)
     val text = if (deletingFromEnd) withinPrecision(candidate, precision) else candidate
     return text.takeIf { numberInputValue(it, precision) != null }
@@ -97,7 +101,7 @@ internal fun numberInputValue(text: String, precision: Int): BigDecimal? {
     return text.toBigDecimalOrNull()
 }
 
-/** [text] without the decimals past [precision]. */
+// The text without the decimals past the precision.
 private fun withinPrecision(text: String, precision: Int): String {
     val separator = text.indexOf('.')
     if (separator < 0) return text
@@ -108,7 +112,11 @@ private fun withinPrecision(text: String, precision: Int): String {
  * The text to show once the model echoes [initial]. Text that already means that amount stays,
  * so an echo of a typed "." or "1.0" does not rewrite what the person is typing.
  */
-internal fun numberInputText(text: String, initial: BigDecimal, precision: Int): String {
+internal fun numberInputText(
+    text: String,
+    initial: BigDecimal,
+    precision: Int
+): String {
     return if (numberInputValue(text, precision)?.compareTo(initial) == 0) {
         text
     } else {

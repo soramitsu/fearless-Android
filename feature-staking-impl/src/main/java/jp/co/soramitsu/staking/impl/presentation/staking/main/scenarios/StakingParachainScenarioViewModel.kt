@@ -114,7 +114,8 @@ class StakingParachainScenarioViewModel(
             tokenImage = asset.token.configuration.iconUrl,
             totalBalance = resourceManager.getString(R.string.common_balance_format, tokenBalance),
             fiatAmount = fiatAmount,
-            tokenAmount = amount.orZero()
+            tokenAmount = amount.orZero(),
+            precision = asset.token.configuration.precision
         )
     }.stateIn(baseViewModel.stakingStateScope, SharingStarted.WhileSubscribed(5_000), defaultAmountInputState)
 

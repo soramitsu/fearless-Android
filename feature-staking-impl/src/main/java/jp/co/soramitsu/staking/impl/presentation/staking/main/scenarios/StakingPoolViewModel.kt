@@ -121,7 +121,8 @@ class StakingPoolViewModel(
                 ?: resourceManager.getString(jp.co.soramitsu.common.R.string.portfolio_balance_unavailable))
                                 ),
                                 fiatAmount = amount.applyFiatRate(asset.token.fiatRate)?.formatFiat(asset.token.fiatSymbol),
-                                tokenAmount = amount
+                                tokenAmount = amount,
+                                precision = asset.token.configuration.precision
                             )
                             // Optional reward estimates never gate a healthy pool entry or retain a prior quote.
                             emit(poolWelcome(input, ReturnsModel.default))
