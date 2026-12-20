@@ -1,3 +1,7 @@
+## Retry double-pay checks — 21 December 2026
+
+On a device, cut the connection just after broadcasting an ETH payment, an ERC-1155 NFT, a WalletConnect transaction, a DOT transfer, a TON payment and a TON Connect request. Check that each shows its hash, that a changed retry is refused, that the same retry pays once, and that the next send goes through once the network settles the first. Show the unconfirmed hash in the TON Connect browser.
+
 ## Lean proof fix checks — 20 December 2026
 
 On a device, check that the send and cross-chain quick amounts send the value shown and that the cross-chain confirmation shows full fees. Sign a WalletConnect transaction, typed data and a personal message, send ETH and an NFT, and compare the signatures and addresses with the previous build. Before enabling passkey backup, define FPBKGEN2 with the account name, wallet ID and storage key out of plain text, ship the Android and iOS readers first and publish new test vectors.

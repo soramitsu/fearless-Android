@@ -1,3 +1,7 @@
+## Android retry double-pay fixes — 21 December 2026
+
+A send whose outcome cannot be learned now shows its transaction hash as unconfirmed instead of a generic error, and a retry can no longer pay twice. EVM sends from the wallet, NFT transfers and WalletConnect share one record per network and sender: the same payment is signed again with its recorded nonce, any other send is refused, and the latest nonce and receipts clear the record. Plain Substrate transfers keep the cross-chain submission record with their nonce and validity window: a used nonce reports the earlier transfer once, and an unused nonce past the window clears it. TON wallet sends and TON Connect keep the wallet's last message: until a minute after its expiry only that message goes out again, and afterwards the seqno decides. A failed lookup refuses and keeps the record. Records written by earlier versions keep their old handling, and the TON Connect browser does not show the unconfirmed hash yet.
+
 ## Android fixes from the Lean wallet proofs — 20 December 2026
 
 Amount entry: a field holding only a decimal separator sends zero, and the field accepts the asset's full precision. The 25, 50 and 75 percent buttons on the send and cross-chain screens send the five-decimal amount they show. The cross-chain confirmation shows the amount, tip and both fees with every decimal.
