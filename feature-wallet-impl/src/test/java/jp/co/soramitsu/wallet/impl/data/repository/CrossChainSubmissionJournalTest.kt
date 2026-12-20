@@ -38,6 +38,23 @@ class CrossChainSubmissionJournalTest {
     }
 
     @Test
+    fun `a transfer's nonce survives a restart in a second record version, and a first version record still reads`() {
+        val withNonce = store.journal().retain(SCOPE, DETAILS, SIGNED, INTENT, ANCHOR, VALIDITY, BigInteger.valueOf(7))
+
+        assertEquals(BigInteger.valueOf(7), store.journal().read(SCOPE)?.nonce)
+        assertEquals(withNonce, store.journal().read(SCOPE))
+        assertTrue(store.values.values.single().startsWith("2\n"))
+        store.journal().release(withNonce)
+
+        val without = store.journal().retain(SCOPE, DETAILS, SIGNED, INTENT, ANCHOR, VALIDITY)
+        assertTrue(store.values.values.single().startsWith("1\n"))
+        assertNull(store.journal().read(SCOPE)?.nonce)
+        assertEquals(without, store.journal().read(SCOPE))
+        assertFalse(without.isPlainTransfer)
+        assertTrue(without.copy(details = DETAILS.copy(destinationChainId = "0x" + SCOPE.chainId.uppercase())).isPlainTransfer)
+    }
+
+    @Test
     fun `another wallet, network or account has its own scope`() {
         val journal = store.journal()
         journal.retain(SCOPE, DETAILS, SIGNED, INTENT, ANCHOR, VALIDITY)

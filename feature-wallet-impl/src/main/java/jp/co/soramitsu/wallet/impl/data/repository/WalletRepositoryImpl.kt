@@ -55,7 +55,7 @@ import jp.co.soramitsu.fearless_utils.runtime.metadata.storageKey
 import jp.co.soramitsu.wallet.impl.data.mappers.mapCachedAssetToAsset
 import jp.co.soramitsu.wallet.impl.data.mappers.toDomainAssets
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EthereumRemoteSource
-import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmBroadcastUnknown
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.SendOutcomeUnknown
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.SubstrateRemoteSource
 import jp.co.soramitsu.wallet.impl.data.network.phishing.PhishingApi
 import jp.co.soramitsu.wallet.impl.data.repository.tranfser.EthereumTransferService
@@ -234,11 +234,12 @@ class WalletRepositoryImpl(
                 "Transfer sender is not the reviewed account"
             }
         }
-        var uncertain: EvmBroadcastUnknown? = null
+        var uncertain: SendOutcomeUnknown? = null
         val operationHash = try {
             transferService.transfer(transfer)
-        } catch (error: EvmBroadcastUnknown) {
-            if (transferService !is EthereumTransferService) throw error
+        } catch (error: SendOutcomeUnknown) {
+            // A Substrate transfer in doubt keeps a pending history row under its hash, as an EVM one does.
+            if (transferService !is EthereumTransferService && transferService !is SubstrateTransferService) throw error
             uncertain = error
             error.transactionHash
         }
@@ -261,7 +262,7 @@ class WalletRepositoryImpl(
                 operationDao.insert(operation)
             }
         } catch (_: Exception) {
-            // Only the local history row is lost. The durable EVM journal is independent.
+            // Only the local history row is lost. The durable EVM journal and Substrate record are independent.
         }
         uncertain?.let { throw it }
         return operationHash

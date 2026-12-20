@@ -34,6 +34,7 @@ import jp.co.soramitsu.wallet.api.presentation.mixin.TransferValidityChecks
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmBroadcastUnknown
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendUnresolved
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendWentThrough
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.SendOutcomeUnknown
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmFeeChanged
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmSendJournal
 import jp.co.soramitsu.wallet.impl.data.repository.tranfser.NativeSendException
@@ -378,6 +379,20 @@ class ConfirmSendViewModelCoverageTest {
         assertNull(vm.state.value.pendingEvmHash)
         vm.onNextClick()
         await { performed.size == 1 }
+    }
+
+    @Test fun `a transfer in doubt on another network shows its hash and blocks this confirmation without a status check`() {
+        val hash = "0x" + "c".repeat(64)
+        submission = Result.failure(SendOutcomeUnknown(hash))
+        val vm = viewModel()
+        vm.onNextClick()
+        await { vm.errorLiveData.value != null && !vm.state.value.isLoading }
+        verify { resources.getString(R.string.signing_transaction_unconfirmed, hash) }
+        assertNull(vm.state.value.pendingEvmHash)
+        assertTrue(!vm.state.value.buttonState.enabled)
+        vm.onNextClick()
+        assertEquals(1, performed.size)
+        verify(exactly = 0) { router.finishSendFlow() }
     }
 
     @Test fun `reopened uncertain Ethereum confirmation is still blocked`() {

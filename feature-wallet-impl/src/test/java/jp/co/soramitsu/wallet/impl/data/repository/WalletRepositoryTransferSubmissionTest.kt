@@ -17,6 +17,7 @@ import jp.co.soramitsu.fearless_utils.ss58.SS58Encoder.toAddress
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EthereumRemoteSource
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmBroadcastUnknown
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.SendOutcomeUnknown
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.SubstrateRemoteSource
 import jp.co.soramitsu.wallet.impl.data.repository.tranfser.TransferServiceProvider
 import jp.co.soramitsu.wallet.impl.domain.SendPausePolicy
@@ -156,6 +157,17 @@ class WalletRepositoryTransferSubmissionTest {
         val f = Fixture(Ecosystem.Ethereum)
         val unknown = EvmBroadcastUnknown(HASH)
         coEvery { f.ethereum.performTransfer(any(), any(), any()) } returns Result.failure(unknown)
+        coEvery { f.operations.getOperation(HASH) } answers { f.stored.firstOrNull() }
+        assertSame(unknown, failure { f.send() })
+        assertSame(unknown, failure { f.send() })
+        assertEquals(HASH, f.stored.single().hash)
+        assertEquals(OperationLocal.Status.PENDING, f.stored.single().status)
+    }
+
+    @Test fun substrateTransferInDoubtIsInHistoryAndStillReportsItsHash() = runTest {
+        val f = Fixture()
+        val unknown = SendOutcomeUnknown(HASH)
+        coEvery { f.substrate.performTransfer(any(), any(), any(), any(), any()) } throws unknown
         coEvery { f.operations.getOperation(HASH) } answers { f.stored.firstOrNull() }
         assertSame(unknown, failure { f.send() })
         assertSame(unknown, failure { f.send() })

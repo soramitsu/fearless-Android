@@ -160,6 +160,42 @@ class AuthorizedExtrinsicServiceTest {
         }
     }
 
+    @Test fun `a tracked transfer reports its nonce and window, signs with tip and app id and pins its intent`() = runBlocking<Unit> {
+        val h = Harness()
+        val wallets = mock<WalletBoundKeypairProvider>()
+        whenever(wallets.forWallet(42)).thenReturn(h.provider)
+        val nonce = java.math.BigInteger.valueOf(17)
+        whenever(h.factory.createForAuthorizedSubmit(any(), any(), any(), anyOrNull(), anyOrNull()))
+            .thenReturn(AuthorizedExtrinsicBuilder(h.builder, VALIDITY, nonce))
+        val signed = "0x01020304"
+        whenever(h.prepared.sign(any(), any())).thenReturn(signed)
+        val expectedHash = signed.fromHex().blake2b256().toHexString(withPrefix = true)
+        val order = mutableListOf<String>()
+        var lease: MutationExecutionGuard? = null
+        val tracking = mock<ExtrinsicSubmissionTracking> {
+            on { validity(any()) } doAnswer { order += "validity"; Unit }
+            on { nonce(any()) } doAnswer { assertEquals(nonce, it.getArgument<java.math.BigInteger>(0)); order += "nonce"; Unit }
+            on { guard(any(), any(), any()) } doAnswer {
+                order += "retained"
+                lease = it.getArgument(2)
+                it.getArgument<MutationExecutionGuard>(2)
+            }
+            on { finished() } doAnswer { order += "finished"; Unit }
+        }
+        whenever(h.rpc.submitAuthorizedExtrinsic(any(), any(), any(), any())).thenReturn(expectedHash)
+
+        val result = ExtrinsicService(h.rpc, wallets, h.factory).submitTrackedTransferForWallet(
+            h.chain, h.account, 42, tracking, useBatchAll = true, tip = java.math.BigInteger.TEN, appId = java.math.BigInteger.ONE
+        ) {}
+
+        assertEquals(expectedHash, result.getOrThrow())
+        assertEquals(listOf("validity", "nonce", "retained", "finished"), order)
+        verify(h.factory).createForAuthorizedSubmit(eq(h.chain), any(), eq(h.provider), eq(java.math.BigInteger.TEN), eq(java.math.BigInteger.ONE))
+        verify(h.builder).prepareSigning(true)
+        val pinned = checkNotNull(lease)
+        assertThrows(IllegalStateException::class.java) { pinned.check("another intent") }
+    }
+
     @Test fun `tracking failure prevents RPC and seals the attempt`() = runBlocking<Unit> {
         val h = Harness()
         val wallets = mock<WalletBoundKeypairProvider>()

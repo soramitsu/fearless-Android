@@ -1,5 +1,6 @@
 package jp.co.soramitsu.wallet.impl.data.repository
 
+import java.math.BigInteger
 import jp.co.soramitsu.core.extrinsic.ExtrinsicSubmissionTracking
 import jp.co.soramitsu.core.extrinsic.MutationExecutionGuard
 import jp.co.soramitsu.core.extrinsic.mortality.ExtrinsicValidity
@@ -21,6 +22,7 @@ class CrossChainSubmissionTracking(
     private var admitted = false
     private var acknowledged = false
     private var validity: ExtrinsicValidity? = null
+    private var nonce: BigInteger? = null
     private var retained: CrossChainSubmissionJournal.Submission? = null
 
     /** The record of this attempt once its bytes are retained. */
@@ -31,9 +33,14 @@ class CrossChainSubmissionTracking(
         synchronized(lock) { validity = window }
     }
 
+    override fun nonce(value: BigInteger) {
+        synchronized(lock) { nonce = value }
+    }
+
     override fun guard(signedExtrinsic: String, intent: String, authority: MutationExecutionGuard): MutationExecutionGuard {
         authority.check(intent)
-        val record = journal.retain(scope, details, signedExtrinsic, intent, anchor, synchronized(lock) { validity })
+        val (window, signedNonce) = synchronized(lock) { validity to nonce }
+        val record = journal.retain(scope, details, signedExtrinsic, intent, anchor, window, signedNonce)
         synchronized(lock) { retained = record }
         authority.check(intent)
         return object : MutationExecutionGuard {

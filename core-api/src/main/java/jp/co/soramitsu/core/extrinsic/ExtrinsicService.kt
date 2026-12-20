@@ -89,12 +89,13 @@ class ExtrinsicBuilderFactory(
         check(mortality.era is Era.Mortal) { "A mortal transaction era is unavailable" }
         val runtimeVersion = rpcCalls.getRuntimeVersion(chain.id)
         val signing = signingRuntimeSource.signingRuntime(chain, runtimeVersion)
+        val nonce = rpcCalls.getAccountNonce(chain, accountId)
         val builder = create(
             chain, accountId, DEFAULT_FEE_KEYPAIR, mapCryptoTypeToEncryption(cryptoType),
-            rpcCalls.getAccountNonce(chain, accountId), mortality, tip, appId,
+            nonce, mortality, tip, appId,
             SigningContext(signing.runtime, runtimeVersion, signing.metadataHashToSign())
         )
-        return AuthorizedExtrinsicBuilder(builder, mortality.validity)
+        return AuthorizedExtrinsicBuilder(builder, mortality.validity, nonce)
     }
 
     suspend fun createForFee(chain: IChain): ExtrinsicBuilder {
@@ -165,8 +166,8 @@ class ExtrinsicBuilderFactory(
     private class SigningContext(val runtime: RuntimeSnapshot, val runtimeVersion: RuntimeVersion, val metadataHash: ByteArray?)
 }
 
-/** A builder for a mortal mutation and the blocks its transaction can be included in, when they are known. */
-class AuthorizedExtrinsicBuilder(val builder: ExtrinsicBuilder, val validity: ExtrinsicValidity?)
+/** A builder for a mortal mutation, the blocks its transaction can be included in and its nonce, when they are known. */
+class AuthorizedExtrinsicBuilder(val builder: ExtrinsicBuilder, val validity: ExtrinsicValidity?, val nonce: BigInteger? = null)
 
 class ExtrinsicService(
     private val rpcCalls: RpcCalls,
@@ -239,6 +240,33 @@ class ExtrinsicService(
             .executeAuthorizedExtrinsic(chain, accountId, authorize, useBatchAll, null, null, tracking, formExtrinsic)
     }
 
+    /**
+     * A wallet transfer the user confirmed, with durable bytes, its nonce and validity window, and a locally verified
+     * node acknowledgement. The confirmation is the authority, so the lease only pins the signed intent.
+     */
+    suspend fun submitTrackedTransferForWallet(
+        chain: IChain,
+        accountId: ByteArray,
+        walletId: Long,
+        tracking: ExtrinsicSubmissionTracking,
+        useBatchAll: Boolean = false,
+        tip: BigInteger? = null,
+        appId: BigInteger? = null,
+        formExtrinsic: suspend ExtrinsicBuilder.() -> Unit
+    ): Result<String> = runCatching {
+        val provider = (keypairProvider as? WalletBoundKeypairProvider)
+            ?: error("This signing provider does not support wallet-bound mutations")
+        ExtrinsicService(rpcCalls, provider.forWallet(walletId), extrinsicBuilderFactory)
+            .executeAuthorizedExtrinsic(chain, accountId, ::pinnedIntent, useBatchAll, tip, appId, tracking, formExtrinsic)
+    }
+
+    private fun pinnedIntent(intent: String) = object : MutationExecutionGuard {
+        override fun <T> runIfAuthorized(intentSha256: String, operation: () -> T): T {
+            check(intentSha256 == intent) { "The confirmed transfer changed" }
+            return operation()
+        }
+    }
+
     /** New feature path: freeze intent, acquire lease, then authorize key read, sign and true send. */
     suspend fun submitAuthorizedExtrinsic(
         chain: IChain,
@@ -283,6 +311,7 @@ class ExtrinsicService(
         if (tracking == null) return rpcCalls.submitAuthorizedExtrinsic(chainId, signed, lease, intent)
         try {
             authorized.validity?.let(tracking::validity)
+            authorized.nonce?.let(tracking::nonce)
             val retainedGuard = tracking.guard(signed, intent, lease)
             val expectedHash = signed.fromHex().blake2b256().toHexString(withPrefix = true)
             val response = rpcCalls.submitAuthorizedExtrinsic(chainId, signed, retainedGuard, intent)

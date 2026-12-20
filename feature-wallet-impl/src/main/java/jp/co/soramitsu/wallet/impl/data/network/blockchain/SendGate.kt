@@ -39,3 +39,6 @@ class PriorSendUnresolved : IllegalStateException()
 
 /** An earlier payment of this sender went through, so this one was not sent. Reported once. */
 class PriorSendWentThrough(val transactionHash: String) : IllegalStateException()
+
+/** A payment may have been sent: its outcome is unknown until the network shows it. Check this hash first. */
+open class SendOutcomeUnknown(val transactionHash: String) : IllegalStateException()

@@ -54,6 +54,7 @@ import jp.co.soramitsu.wallet.impl.data.mappers.mapAssetToAssetModel
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmBroadcastUnknown
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendUnresolved
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendWentThrough
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.SendOutcomeUnknown
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmFeeChanged
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmSendJournal
 import jp.co.soramitsu.wallet.impl.presentation.send.evmStatusMessage
@@ -565,7 +566,7 @@ class ConfirmSendViewModel @Inject constructor(
             interactor.performTransfer(createTransfer(token, fee)).also {
                 // Preserve known success even if cancellation discards the dispatch-back result.
                 if (it.isSuccess) submissionState.value = SubmissionState.Complete
-                if (it.exceptionOrNull() is EvmBroadcastUnknown) submissionState.value = SubmissionState.Unknown
+                if (it.exceptionOrNull() is SendOutcomeUnknown) submissionState.value = SubmissionState.Unknown
             }
         }
         if (result.isSuccess) {
@@ -585,6 +586,11 @@ class ConfirmSendViewModel @Inject constructor(
             if (error is EvmBroadcastUnknown) {
                 // No failure cue and no second submission from this confirmation, including after recreation.
                 retainUnknown(error.transactionHash)
+                return
+            }
+            if (error is SendOutcomeUnknown) {
+                // The same for other networks; the sender's record refuses another send until this one is known.
+                showError(resourceManager.getString(R.string.signing_transaction_unconfirmed, error.transactionHash))
                 return
             }
             if (error is PriorSendWentThrough) {

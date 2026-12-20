@@ -104,6 +104,25 @@ class FinalizedExtrinsicReader(private val rpcCalls: RpcCalls) {
         return DispatchEvents(metadata, events)
     }
 
+    /**
+     * The nonce of [accountId] in the state of the finalized block [anchor]: every transaction it counts is final.
+     * Read after the anchor, never before it.
+     */
+    suspend fun accountNonceAt(anchor: Anchor, accountId: ByteArray): BigInteger {
+        require(accountId.size in ACCOUNT_ID_SIZES)
+        val socket = rpcCalls.socketFor(anchor.genesisHash.removePrefix("0x"))
+        val result = socket.read("state_call", ACCOUNT_NONCE_CALL, accountId.toHexString(withPrefix = true), anchor.blockHash)
+            as? String ?: error("Account nonce is unavailable")
+        // The runtime's Index is a u32 or a u64, little-endian.
+        require(STATE_HEX.matches(result) && (result.length == U32_HEX || result.length == U64_HEX)) {
+            "Account nonce is malformed"
+        }
+        val nonce = BigInteger(1, result.fromHex().reversedArray())
+        check(blockHash(socket, anchor.number) == anchor.blockHash) { "Finalized chain changed" }
+        check(blockHash(socket, BigInteger.ZERO) == anchor.genesisHash) { "Reconciliation network changed" }
+        return nonce
+    }
+
     class DispatchEvents(val parentMetadata: String, val events: String)
 
     data class Anchor(val genesisHash: String, val number: BigInteger, val blockHash: String) {
@@ -181,6 +200,10 @@ class FinalizedExtrinsicReader(private val rpcCalls: RpcCalls) {
         private const val SYSTEM_EVENTS = "0x26aa394eea5630e07c48ae0c9558cef780d41e5e16056765bc8461851072c9d7"
         private const val MAX_STATE_LENGTH = 4_194_306 // Up to 2 MiB of SCALE bytes as hex.
         private const val MAX_EXTRINSIC_LENGTH = 1_000_000
+        private const val ACCOUNT_NONCE_CALL = "AccountNonceApi_account_nonce"
+        private const val U32_HEX = 10
+        private const val U64_HEX = 18
+        private val ACCOUNT_ID_SIZES = 20..32
         private val STATE_HEX = Regex("0x[0-9a-fA-F]+")
         private val HEX_BYTES = Regex("0x(?:[0-9a-fA-F]{2})+")
     }

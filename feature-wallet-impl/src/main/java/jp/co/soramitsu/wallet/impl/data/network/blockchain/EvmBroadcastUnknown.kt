@@ -6,7 +6,7 @@ import org.web3j.protocol.Web3j
 import org.web3j.utils.Numeric
 
 /** A submission might have succeeded. Check this hash before considering a new transaction. */
-class EvmBroadcastUnknown(val transactionHash: String) : IllegalStateException()
+class EvmBroadcastUnknown(transactionHash: String) : SendOutcomeUnknown(transactionHash)
 
 /** Submit once or reconcile the exact signed bytes on the intended chain, including pending transactions. */
 fun Web3j.broadcastEvmTransaction(chainId: String, signedTransaction: String, lookupOnly: Boolean = false): String {

@@ -62,7 +62,9 @@ import jp.co.soramitsu.wallet.impl.domain.model.Transfer
 class WssSubstrateSource(
     private val rpcCalls: RpcCalls,
     private val remoteStorageSource: StorageDataSource,
-    private val extrinsicService: ExtrinsicService
+    private val extrinsicService: ExtrinsicService,
+    /** Sends a transfer once and keeps it until its outcome is known; without it the transfer is sent untracked. */
+    private val transferSubmitter: SubstrateTransferSubmitter? = null
 ) : SubstrateRemoteSource {
 
     override suspend fun getAccountFreeBalance(chainAsset: Asset, accountId: AccountId): BigInteger {
@@ -221,6 +223,13 @@ class WssSubstrateSource(
         batchAll: Boolean
     ): String {
         val transferParams = requireNotNull(transfer.additionalParams as? SubstrateTransferParams)
+        val formExtrinsic: suspend ExtrinsicBuilder.() -> Unit = {
+            transfer(chain, transfer, this.runtime.typeRegistry)
+            additional?.invoke(this)
+        }
+        transferSubmitter?.let { submitter ->
+            return submitter.submit(accountId, chain, transfer, batchAll, transferParams.tipInPlanks, transferParams.appId, formExtrinsic)
+        }
 
         return extrinsicService.submitExtrinsic(
             chain = chain,
@@ -228,10 +237,7 @@ class WssSubstrateSource(
             useBatchAll = batchAll,
             tip = transferParams.tipInPlanks,
             appId = transferParams.appId,
-            formExtrinsic = {
-                transfer(chain, transfer, this.runtime.typeRegistry)
-                additional?.invoke(this)
-            }
+            formExtrinsic = formExtrinsic
         ).getOrThrow()
     }
 

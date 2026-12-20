@@ -79,6 +79,7 @@ import jp.co.soramitsu.wallet.impl.data.buyToken.RampProvider
 import jp.co.soramitsu.wallet.impl.data.historySource.HistorySourceProvider
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EthereumRemoteSource
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmSendJournal
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.GatedSubstrateTransfers
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.SubstrateRemoteSource
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.WssSubstrateSource
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.balance.BalanceLoaderProvider
@@ -224,11 +225,14 @@ class WalletFeatureModule {
     fun provideSubstrateSource(
         rpcCalls: RpcCalls,
         @Named(REMOTE_STORAGE_SOURCE) remoteStorageSource: StorageDataSource,
-        extrinsicService: ExtrinsicService
+        extrinsicService: ExtrinsicService,
+        crossChainSubmissions: CrossChainSubmissions,
+        accountRepository: AccountRepository
     ): SubstrateRemoteSource = WssSubstrateSource(
         rpcCalls,
         remoteStorageSource,
-        extrinsicService
+        extrinsicService,
+        GatedSubstrateTransfers(crossChainSubmissions, extrinsicService, GatedSubstrateTransfers.selectedWallet(accountRepository))
     )
 
     @Provides

@@ -50,7 +50,8 @@ class CrossChainSubmissionJournal(private val preferences: Preferences) {
         signed: String,
         intent: String,
         anchor: FinalizedExtrinsicReader.Anchor,
-        validity: ExtrinsicValidity?
+        validity: ExtrinsicValidity?,
+        nonce: BigInteger? = null
     ): Submission = synchronized(storageLock) {
         requireAvailable(scope)
         val submission = Submission(
@@ -62,7 +63,8 @@ class CrossChainSubmissionJournal(private val preferences: Preferences) {
             attemptId = UUID.randomUUID().toString(),
             acknowledged = false,
             anchor = anchor,
-            validity = validity
+            validity = validity,
+            nonce = nonce
         )
         // A new transfer of the scope supersedes the record of the last included one.
         persist(scope, null, submission, clearIncluded = true)
@@ -78,7 +80,10 @@ class CrossChainSubmissionJournal(private val preferences: Preferences) {
         persist(expected.scope, expected, null)
     }
 
-    /** Frees the scope once the reconciler has proven that exactly this attempt can never be included. */
+    /**
+     * Frees the scope once exactly this attempt is settled: the reconciler or the send gate proved that it can never be
+     * included or that its nonce was used, or a node acknowledged the plain transfer the user was told was sent.
+     */
     internal fun release(expected: Submission) = synchronized(storageLock) {
         persist(expected.scope, expected, null)
     }
@@ -134,8 +139,8 @@ class CrossChainSubmissionJournal(private val preferences: Preferences) {
     private fun encode(submission: Submission): String {
         validate(submission)
         val details = submission.details
-        return listOf(
-            VERSION,
+        return listOfNotNull(
+            if (submission.nonce == null) VERSION else VERSION_WITH_NONCE,
             submission.scope.walletId.toString(),
             submission.scope.chainId,
             submission.scope.accountId,
@@ -153,14 +158,18 @@ class CrossChainSubmissionJournal(private val preferences: Preferences) {
             submission.anchor.number.toString(),
             submission.anchor.blockHash,
             submission.validity?.birthBlock?.toString().orEmpty(),
-            submission.validity?.period?.toString().orEmpty()
+            submission.validity?.period?.toString().orEmpty(),
+            submission.nonce?.toString()
         ).joinToString("\n")
     }
 
     private fun decode(encoded: String): Submission {
         require(encoded.length <= MAX_RECORD_LENGTH) { "Cross-chain transfer record is too large" }
         val fields = encoded.split('\n')
-        require(fields.size == FIELD_COUNT && fields[0] == VERSION) { "Unknown cross-chain transfer record" }
+        require(
+            (fields.size == FIELD_COUNT && fields[0] == VERSION) ||
+                (fields.size == FIELD_COUNT + 1 && fields[0] == VERSION_WITH_NONCE)
+        ) { "Unknown cross-chain transfer record" }
         require(fields[14] == "true" || fields[14] == "false") { "Invalid cross-chain transfer record" }
         val scope = Scope(fields[1].toLong(), fields[2], fields[3])
         val validity = if (fields[17].isEmpty() && fields[18].isEmpty()) {
@@ -184,7 +193,8 @@ class CrossChainSubmissionJournal(private val preferences: Preferences) {
             attemptId = fields[13],
             acknowledged = fields[14].toBooleanStrict(),
             anchor = FinalizedExtrinsicReader.Anchor("0x" + scope.chainId, fields[15].toBigInteger(), fields[16]),
-            validity = validity
+            validity = validity,
+            nonce = fields.getOrNull(FIELD_COUNT)?.toBigInteger()
         ).also(::validate)
     }
 
@@ -197,6 +207,9 @@ class CrossChainSubmissionJournal(private val preferences: Preferences) {
             "Cross-chain transfer hash does not match its bytes"
         }
         require(UUID.fromString(submission.attemptId).toString() == submission.attemptId) { "Invalid cross-chain attempt" }
+        require(submission.nonce == null || submission.nonce.signum() >= 0 && submission.nonce.bitLength() <= 64) {
+            "Invalid cross-chain transfer nonce"
+        }
         require(submission.anchor.genesisHash == "0x" + submission.scope.chainId) { "Cross-chain anchor is for another network" }
         submission.validity?.let {
             require(it.birthBlock > submission.anchor.number - it.period.toBigInteger()) {
@@ -252,11 +265,18 @@ class CrossChainSubmissionJournal(private val preferences: Preferences) {
         val attemptId: String,
         val acknowledged: Boolean,
         val anchor: FinalizedExtrinsicReader.Anchor,
-        val validity: ExtrinsicValidity?
-    )
+        val validity: ExtrinsicValidity?,
+        /** The nonce the bytes are signed with; null in a record kept before nonces were. */
+        val nonce: BigInteger? = null
+    ) {
+        /** A transfer to an account on its own network, not a cross-chain one. */
+        val isPlainTransfer: Boolean
+            get() = details.destinationChainId.removePrefix("0x").lowercase() == scope.chainId
+    }
 
     private companion object {
         const val VERSION = "1"
+        const val VERSION_WITH_NONCE = "2"
         const val FIELD_COUNT = 19
         const val PREFIX = "wallet.crosschain.pending.v1."
         const val INCLUDED_PREFIX = "wallet.crosschain.included.v1."

@@ -222,6 +222,36 @@ class FinalizedExtrinsicReaderTest {
         assertTrue(runCatching { f.reader.dispatchEvents(CHAIN, match.copy(genesisHash = hash(1))) }.isFailure)
     }
 
+    @Test fun `the account nonce is read in the state of the finalized anchor, u32 or u64`() = runBlocking {
+        val f = Fixture()
+        val anchor = f.reader.anchor(CHAIN)
+        val calls = mutableListOf<List<Any?>>()
+        f.override = { method, params, result ->
+            if (method == "state_call") calls += params
+            result
+        }
+        val account = ByteArray(32) { 7 }
+        assertEquals(BigInteger.valueOf(0x0605), f.reader.accountNonceAt(anchor, account))
+        assertEquals(listOf(listOf<Any?>("AccountNonceApi_account_nonce", account.toHexString(withPrefix = true), hash(10))), calls)
+        f.override = { method, _, result -> if (method == "state_call") "0x0100000000000001" else result }
+        assertEquals(BigInteger("72057594037927937"), f.reader.accountNonceAt(anchor, ByteArray(20) { 7 }))
+    }
+
+    @Test fun `a malformed nonce, a changed anchor or a bad account never yields a nonce`() {
+        val f = Fixture()
+        val anchor = runBlocking { f.reader.anchor(CHAIN) }
+        for (reply in listOf(null, "0x05", "0x0506", "0xzz000000", "0x050600000000")) {
+            f.override = { method, _, result -> if (method == "state_call") reply else result }
+            assertTrue(reply.toString(), runCatching { runBlocking { f.reader.accountNonceAt(anchor, ByteArray(32)) } }.isFailure)
+        }
+        f.override = { _, _, result -> result }
+        val moved = anchor.copy(blockHash = hash(9))
+        assertTrue(runCatching { runBlocking { f.reader.accountNonceAt(moved, ByteArray(32)) } }.isFailure)
+        assertTrue(runCatching { runBlocking { f.reader.accountNonceAt(anchor, ByteArray(19)) } }.isFailure)
+        f.rpcError = RpcError(1, "unknown method")
+        assertTrue(runCatching { runBlocking { f.reader.accountNonceAt(anchor, ByteArray(32)) } }.isFailure)
+    }
+
     @Test fun `independent polkadot js fixture includes scale digest logs in header hash`() = runBlocking {
         val f = Fixture()
         f.bodies[5] = listOf(SIGNED)
@@ -291,6 +321,7 @@ class FinalizedExtrinsicReaderTest {
                         }
                         "state_getStorage" -> "0x0400"
                         "state_getMetadata" -> "0x6d6574610e"
+                        "state_call" -> "0x05060000"
                         else -> error("Unexpected mutating RPC ${request.method}")
                     }
                     callback.onNext(RpcResponse("2.0", override(request.method, params, result), request.id, rpcError))
