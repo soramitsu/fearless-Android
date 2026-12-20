@@ -52,6 +52,7 @@ import jp.co.soramitsu.wallet.api.domain.fromValidationResult
 import jp.co.soramitsu.wallet.api.presentation.mixin.TransferValidityChecks
 import jp.co.soramitsu.wallet.impl.data.mappers.mapAssetToAssetModel
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmBroadcastUnknown
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendCancelled
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendUnresolved
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendWentThrough
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.SendOutcomeUnknown
@@ -72,6 +73,7 @@ import jp.co.soramitsu.wallet.impl.domain.model.TransferValidityLevel
 import jp.co.soramitsu.wallet.impl.domain.model.TransferValidityStatus
 import jp.co.soramitsu.wallet.impl.domain.model.planksFromAmount
 import jp.co.soramitsu.wallet.impl.presentation.WalletRouter
+import jp.co.soramitsu.wallet.impl.presentation.send.EvmCancelPrompt
 import jp.co.soramitsu.wallet.impl.presentation.send.NativeSendError
 import jp.co.soramitsu.wallet.impl.presentation.send.NativeSendFormat
 import jp.co.soramitsu.wallet.impl.presentation.send.TransferDraft
@@ -116,7 +118,8 @@ class ConfirmSendViewModel @Inject constructor(
     private val currentAccountAddress: CurrentAccountAddressUseCase,
     private val validateTransferUseCase: ValidateTransferUseCase,
     private val nativeQuotes: NativeSendQuoteStore = NativeSendQuoteStore(),
-    private val evmJournal: EvmSendJournal? = null
+    private val evmJournal: EvmSendJournal? = null,
+    private val evmCancel: EvmCancelPrompt? = null
 ) : BaseViewModel(),
     ExternalAccountActions by externalAccountActions,
     TransferValidityChecks by transferValidityChecks,
@@ -600,9 +603,15 @@ class ConfirmSendViewModel @Inject constructor(
                 router.finishSendFlow()
                 return
             }
+            if (error is PriorSendCancelled) {
+                // Reported once: the user's cancel was included instead of the earlier payment; this one was not sent.
+                TransferSeal.failed(TransferSeal.nowMs())
+                showError(resourceManager.getString(R.string.send_prior_cancelled))
+                return
+            }
             if (error is PriorSendUnresolved) {
                 TransferSeal.failed(TransferSeal.nowMs())
-                showError(resourceManager.getString(R.string.send_prior_unresolved))
+                showPriorUnresolved()
                 return
             }
             if (error is EvmFeeChanged) {
@@ -638,6 +647,37 @@ class ConfirmSendViewModel @Inject constructor(
     ): AddressModel {
         return addressIconGenerator.createAddressModel(address, ICON_IN_DP, accountName)
     }
+
+    /**
+     * The refusal of a send behind an unresolved earlier payment. On an EVM network it offers to cancel that payment
+     * of the reviewed wallet's account here ([EvmCancelPrompt]); elsewhere, or without the reviewed wallet, it only says so.
+     */
+    private suspend fun showPriorUnresolved() {
+        val chain = chainFlow.first()
+        val prompt = evmCancel?.takeIf { chain.ecosystem == Ecosystem.Ethereum }
+        val account = prompt?.let {
+            try {
+                requireDraftWallet()
+                currentAccountAddress(transferDraft.assetPayload.chainId)?.let { sender ->
+                    EvmCancelPrompt.Account(chain, interactor.getSelectedMetaAccount().id, sender)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+        }
+        if (prompt == null || account == null) return showError(resourceManager.getString(R.string.send_prior_unresolved))
+        showCancelDialog(prompt.refusal(viewModelScope, account, ::showCancelDialog))
+    }
+
+    private fun showCancelDialog(dialog: EvmCancelPrompt.Dialog) = showError(
+        title = dialog.title,
+        message = dialog.message,
+        positiveButtonText = dialog.positive,
+        negativeButtonText = dialog.negative,
+        positiveClick = dialog.onPositive
+    )
 
     private suspend fun requireDraftWallet() {
         jp.co.soramitsu.wallet.impl.presentation.send.NativeSendDraftGuard.requireCurrent(transferDraft, interactor.getSelectedMetaAccount().id)

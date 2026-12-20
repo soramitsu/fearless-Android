@@ -400,7 +400,7 @@ class WalletConnectInteractorImpl internal constructor(
 
     // One unresolved EVM send per sender and network: the same call is signed again with the recorded nonce, a
     // different one (for example new calldata with a later deadline, or another nonce) is refused, and a send that
-    // went through is reported once. Returns the nonce to sign with, or null for a new send.
+    // went through, or the user's cancel of it, is reported once. Returns the nonce to sign with, or null for a new send.
     private suspend fun admitDappSend(
         chainId: ChainId,
         ticket: EvmGateTicket,
@@ -410,9 +410,13 @@ class WalletConnectInteractorImpl internal constructor(
         val decision = gate.admit(chainId, ticket.sender, ticket.intent)
         val recorded = decision.nonce?.takeIf { decision.action == SendGateDecision.Action.RESEND_SAME }
         val otherNonce = recorded != null && dappNonce != null && dappNonce != recorded
-        val refused = decision.action == SendGateDecision.Action.REFUSE || otherNonce
-        if (refused) throw EvmSendRefused()
-        if (decision.action == SendGateDecision.Action.ALREADY_SENT) throw EvmSendWentThrough(requireNotNull(decision.hash))
+        val refusal = when {
+            decision.action == SendGateDecision.Action.REFUSE || otherNonce -> EvmSendRefused()
+            decision.action == SendGateDecision.Action.ALREADY_SENT -> EvmSendWentThrough(requireNotNull(decision.hash))
+            decision.action == SendGateDecision.Action.CANCELLED -> EvmSendCancelled()
+            else -> null
+        }
+        if (refusal != null) throw refusal
         return recorded
     }
 

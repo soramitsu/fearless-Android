@@ -1595,6 +1595,15 @@
     <string name="send_existing_pending">A previous payment needs a status check. Open Recent payment on the balance screen to review its original amount and retry the same payment. This new quote will not be sent.</string>
     <string name="send_prior_unresolved">An earlier payment from this account has not settled yet, so this one was not sent. Wait for it to settle, then try again.</string>
     <string name="send_prior_went_through">Your earlier payment from this account went through, so this one was not sent. Check your balance before sending again.\n\n%1$s</string>
+    <string name="send_prior_cancelled">The earlier payment from this account was cancelled, so it did not go through. This payment was not sent; you can send it again now.</string>
+    <string name="send_prior_cancel_action">Cancel earlier payment</string>
+    <string name="send_prior_cancel_title">Cancel earlier payment?</string>
+    <string name="send_prior_cancel_confirm">This sends a cancel for the earlier payment from this account. It costs a network fee of up to %1$s, and it works only if the earlier payment has not gone through yet.</string>
+    <string name="send_prior_cancel_button">Cancel payment</string>
+    <string name="send_prior_cancel_sent">The cancel was sent. Once the network includes it or the earlier payment, you can send from this account again.</string>
+    <string name="send_prior_cancel_nothing">There is no earlier payment from this account to cancel.</string>
+    <string name="send_prior_cancel_unknown">The cancel may have been sent, but the network did not confirm it. The cancel or the earlier payment will settle; try again later.</string>
+    <string name="send_prior_cancel_refused">The network refused the cancel, so nothing was sent. Check that the account can pay the network fee, then try again.</string>
     <string name="send_review_changed">The wallet, fee, balance or quote changed. Return to the amount screen and review the payment again.</string>
     <string name="send_pending_network_unavailable">The original network for this saved payment cannot be verified. The payment is kept on this device. Status checks and retries are unavailable.</string>
     <string name="send_unsupported_account">This account or token cannot send with this wallet.</string>

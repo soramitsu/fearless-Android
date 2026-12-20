@@ -1587,6 +1587,15 @@
     <string name="send_existing_pending">Нужно проверить предыдущий платёж. Откройте «Последний платёж» на экране баланса, чтобы увидеть исходную сумму и повторить тот же платёж. Новая расчётная транзакция не будет отправлена.</string>
     <string name="send_prior_unresolved">Предыдущий платёж с этого счёта ещё не завершён, поэтому этот платёж не отправлен. Дождитесь завершения и повторите попытку.</string>
     <string name="send_prior_went_through">Предыдущий платёж с этого счёта прошёл, поэтому этот платёж не отправлен. Проверьте баланс перед повторной отправкой.\n\n%1$s</string>
+    <string name="send_prior_cancelled">The earlier payment from this account was cancelled, so it did not go through. This payment was not sent; you can send it again now.</string>
+    <string name="send_prior_cancel_action">Cancel earlier payment</string>
+    <string name="send_prior_cancel_title">Cancel earlier payment?</string>
+    <string name="send_prior_cancel_confirm">This sends a cancel for the earlier payment from this account. It costs a network fee of up to %1$s, and it works only if the earlier payment has not gone through yet.</string>
+    <string name="send_prior_cancel_button">Cancel payment</string>
+    <string name="send_prior_cancel_sent">The cancel was sent. Once the network includes it or the earlier payment, you can send from this account again.</string>
+    <string name="send_prior_cancel_nothing">There is no earlier payment from this account to cancel.</string>
+    <string name="send_prior_cancel_unknown">The cancel may have been sent, but the network did not confirm it. The cancel or the earlier payment will settle; try again later.</string>
+    <string name="send_prior_cancel_refused">The network refused the cancel, so nothing was sent. Check that the account can pay the network fee, then try again.</string>
     <string name="send_review_changed">Кошелёк, комиссия, баланс или расчёт изменились. Вернитесь к вводу суммы и проверьте платёж заново.</string>
     <string name="send_pending_network_unavailable">Не удаётся проверить исходную сеть сохранённого платежа. Запись платежа сохранена на этом устройстве. Проверка статуса и повторная отправка недоступны.</string>
     <string name="send_unsupported_account">Этот счёт или токен не поддерживает отправку из данного кошелька.</string>

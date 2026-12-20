@@ -173,12 +173,32 @@ class EvmSendJournalTest {
         candidate.input = "0x1234"
         unresolved()
         candidate.input = "0x"
-        candidate.setGas("0x5209")
+        candidate.setGas("0x5207")
         unresolved()
         candidate.setGas("0x5208")
         candidate.type = "0x4"
         unresolved()
         verify(exactly = 1) { web3.ethSendRawTransaction(any()) }
+    }
+
+    @Test fun aCancelWithTheGasARollupEstimatedIsRecognisedWhenItLands() = runBlocking {
+        unknown()
+        // A cancel signed with 20% above a rollup's estimate of 400001, which used all of that estimate.
+        val candidate = replacement("0x1")
+        candidate.setGas("0x75302")
+        gasUsed("0x61a81")
+        assertEquals(EvmSendJournal.Status.Replaced, journal.checkStatus("1", sender, "ETH", hash))
+        assertNull(journal.pending(transfer))
+    }
+
+    @Test fun aSelfSendThatUsedMoreGasThanItsLimitOrLessThanATransferIsNoCancel() = runBlocking {
+        unknown()
+        val candidate = replacement("0x1")
+        candidate.setGas("0x75302")
+        gasUsed("0x75303")
+        unresolved()
+        gasUsed("0x5207")
+        unresolved()
     }
 
     @Test fun nonceAdvanceAloneOrAConflictingReplacementDoesNotReleaseAnAttempt() = runBlocking {
@@ -504,6 +524,12 @@ class EvmSendJournalTest {
         journal.record("1", sender, dapp, nonce, hash)
         journal.settle("1", sender, hash.uppercase().replace("0X", "0x"), accepted = true)
         assertEquals(SendGateDecision.SEND, journal.admit("1", sender, "f".repeat(64)))
+    }
+
+    /** The gas the mined replacement of [replacement] used. */
+    private fun gasUsed(value: String) {
+        val receipt = web3.ethGetTransactionReceipt(otherHash).send().result
+        receipt.setGasUsed(value)
     }
 
     private fun latestNonce(value: String) {

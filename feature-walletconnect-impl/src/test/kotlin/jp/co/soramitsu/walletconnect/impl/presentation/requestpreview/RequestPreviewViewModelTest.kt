@@ -12,6 +12,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
 import io.mockk.verify
 import jp.co.soramitsu.account.api.domain.interfaces.AccountRepository
 import jp.co.soramitsu.account.api.domain.model.MetaAccount
@@ -22,9 +23,11 @@ import jp.co.soramitsu.common.data.network.config.ProductFeatureToggleStore
 import jp.co.soramitsu.common.data.storage.pin.WalletSessionLock
 import jp.co.soramitsu.common.resources.ResourceManager
 import jp.co.soramitsu.fearless_utils.extensions.fromHex
+import jp.co.soramitsu.wallet.impl.presentation.send.EvmCancelPrompt
 import jp.co.soramitsu.walletconnect.impl.presentation.DappSigningPausedException
 import jp.co.soramitsu.walletconnect.impl.presentation.EvmBroadcastUnknown
 import jp.co.soramitsu.walletconnect.impl.presentation.EvmFeeExpired
+import jp.co.soramitsu.walletconnect.impl.presentation.EvmSendCancelled
 import jp.co.soramitsu.walletconnect.impl.presentation.EvmSendRefused
 import jp.co.soramitsu.walletconnect.impl.presentation.EvmSendWentThrough
 import jp.co.soramitsu.walletconnect.impl.presentation.PreparedEvmTransaction
@@ -363,6 +366,47 @@ class RequestPreviewViewModelTest {
     }
 
     @Test
+    fun `an unresolved earlier send offers to cancel it for the account that signs here`() {
+        val request = transfer()
+        val review = estimate(4)
+        coEvery { interactor.prepareEvmTransaction(ethereumChain, request) } returns review
+        coEvery { interactor.handleSignAction(any(), any(), any(), any(), any(), any(), review) } coAnswers {
+            arg<(Exception) -> Unit>(3).invoke(EvmSendRefused())
+        }
+        val prompt = mockk<EvmCancelPrompt>()
+        val account = slot<EvmCancelPrompt.Account>()
+        var cancelAsked = false
+        every { prompt.refusal(any(), capture(account), any()) } returns
+            EvmCancelPrompt.Dialog("title", "unresolved", "cancel action", "close") { cancelAsked = true }
+        val model = viewModel(request.request.id, evmCancel = prompt)
+        model.onSignClick()
+        val dialog = model.awaitErrorDialog { it.message == "unresolved" }
+        assertEquals("cancel action", dialog.positiveButtonText)
+        assertEquals(evmAddress, account.captured.sender)
+        assertEquals(1L, account.captured.walletId)
+        assertEquals(ethereumChain, account.captured.chain)
+        dialog.positiveClick()
+        assertTrue(cancelAsked)
+        verify(exactly = 0) { router.back() }
+        dialog.negativeClick()
+        verify { router.back() }
+    }
+
+    @Test
+    fun `a cancel that was included instead of the earlier send is shown with a fixed message`() {
+        val request = transfer()
+        val review = estimate(4)
+        coEvery { interactor.prepareEvmTransaction(ethereumChain, request) } returns review
+        coEvery { interactor.handleSignAction(any(), any(), any(), any(), any(), any(), review) } coAnswers {
+            arg<(Exception) -> Unit>(3).invoke(EvmSendCancelled())
+        }
+        val model = viewModel(request.request.id)
+        model.onSignClick()
+        model.awaitErrorDialog { it.message == "string:${R.string.send_prior_cancelled}" }.positiveClick()
+        verify { router.back() }
+    }
+
+    @Test
     fun `confirmed replacement displays the original hash and closes without success`() {
         val request = transfer()
         val review = estimate(4)
@@ -569,7 +613,8 @@ class RequestPreviewViewModelTest {
         summaries: WalletConnectRequestSummaries = WalletConnectRequestSummaries(
             WalletConnectRequestDecoder { null }, WalletConnectSummaryPresenter(resourceManager), featureToggles
         ),
-        awaitSummary: Boolean = true
+        awaitSummary: Boolean = true,
+        evmCancel: EvmCancelPrompt? = null
     ) = RequestPreviewViewModel(
         savedStateHandle = SavedStateHandle(
             mapOf(
@@ -582,7 +627,8 @@ class RequestPreviewViewModelTest {
         resourceManager = resourceManager,
         accountRepository = accountRepository,
         addressIconGenerator = mockk<AddressIconGenerator>(relaxed = true),
-        requestSummaries = summaries
+        requestSummaries = summaries,
+        evmCancel = evmCancel
     ).also { model ->
         if (requestId != null && awaitSummary) runBlocking { withTimeout(10_000) { model.state.first { it.summary != null } } }
     }

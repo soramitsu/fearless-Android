@@ -241,7 +241,8 @@ class TonTransferService(
             }
             when (decision.action) {
                 SendGateDecision.Action.ALREADY_SENT -> throw PriorSendWentThrough(requireNotNull(decision.hash))
-                SendGateDecision.Action.REFUSE -> throw PriorSendUnresolved()
+                // A TON record is never cancelled: CANCELLED is an EVM decision.
+                SendGateDecision.Action.REFUSE, SendGateDecision.Action.CANCELLED -> throw PriorSendUnresolved()
                 SendGateDecision.Action.RESEND_SAME -> broadcast(journal, requireNotNull(record))
                 SendGateDecision.Action.SEND -> {
                     val signed = signTransfer(transfer, tonPublicKey, senderAccountId)

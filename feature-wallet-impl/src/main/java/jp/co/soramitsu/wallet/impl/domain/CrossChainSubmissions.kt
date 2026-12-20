@@ -109,7 +109,9 @@ class CrossChainSubmissions(
         if (decision.clear) journal.release(record)
         when (decision.action) {
             SendGateDecision.Action.ALREADY_SENT -> throw PriorSendWentThrough(record.transactionHash)
-            SendGateDecision.Action.REFUSE, SendGateDecision.Action.RESEND_SAME -> throw PriorSendUnresolved()
+            // CANCELLED is an EVM decision; a Substrate record is never cancelled.
+            SendGateDecision.Action.REFUSE, SendGateDecision.Action.RESEND_SAME, SendGateDecision.Action.CANCELLED ->
+                throw PriorSendUnresolved()
             SendGateDecision.Action.SEND -> Unit
         }
     }

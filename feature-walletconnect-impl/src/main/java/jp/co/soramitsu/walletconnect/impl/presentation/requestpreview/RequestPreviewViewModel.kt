@@ -9,6 +9,7 @@ import co.jp.soramitsu.walletconnect.model.WalletConnectRequest
 import co.jp.soramitsu.walletconnect.model.WalletConnectVerifyContext
 import dagger.hilt.android.lifecycle.HiltViewModel
 import jp.co.soramitsu.account.api.domain.interfaces.AccountRepository
+import jp.co.soramitsu.account.api.domain.model.accountId
 import jp.co.soramitsu.common.address.AddressIconGenerator
 import jp.co.soramitsu.common.base.BaseViewModel
 import jp.co.soramitsu.common.compose.component.GradientIconState
@@ -17,11 +18,15 @@ import jp.co.soramitsu.common.compose.component.WalletNameItemViewState
 import jp.co.soramitsu.common.data.storage.pin.WalletSessionLock
 import jp.co.soramitsu.common.resources.ResourceManager
 import jp.co.soramitsu.common.utils.inBackground
+import jp.co.soramitsu.core.models.Ecosystem
+import jp.co.soramitsu.fearless_utils.extensions.toHexString
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.ChainId
+import jp.co.soramitsu.wallet.impl.presentation.send.EvmCancelPrompt
 import jp.co.soramitsu.walletconnect.impl.presentation.DappSigningPausedException
 import jp.co.soramitsu.walletconnect.impl.presentation.EvmBroadcastUnknown
 import jp.co.soramitsu.walletconnect.impl.presentation.EvmFeeExpired
+import jp.co.soramitsu.walletconnect.impl.presentation.EvmSendCancelled
 import jp.co.soramitsu.walletconnect.impl.presentation.EvmSendRefused
 import jp.co.soramitsu.walletconnect.impl.presentation.EvmSendWentThrough
 import jp.co.soramitsu.walletconnect.impl.presentation.PreparedEvmTransaction
@@ -67,7 +72,8 @@ class RequestPreviewViewModel @Inject constructor(
     private val resourceManager: ResourceManager,
     private val accountRepository: AccountRepository,
     private val addressIconGenerator: AddressIconGenerator,
-    private val requestSummaries: WalletConnectRequestSummaries
+    private val requestSummaries: WalletConnectRequestSummaries,
+    private val evmCancel: EvmCancelPrompt? = null
 ) : RequestPreviewScreenInterface, BaseViewModel() {
 
     private val topic: String = savedStateHandle[RequestPreviewFragment.PAYLOAD_TOPIC_KEY] ?: error("No topic provided for request preview screen")
@@ -324,6 +330,7 @@ class RequestPreviewViewModel @Inject constructor(
     private fun earlierSubmissionText(e: Exception): String? = when (e) {
         is EvmSendWentThrough -> resourceManager.getString(R.string.send_prior_went_through, e.hash)
         is EvmSendRefused -> resourceManager.getString(R.string.send_prior_unresolved)
+        is EvmSendCancelled -> resourceManager.getString(R.string.send_prior_cancelled)
         is ReplacedEvmSubmission -> resourceManager.getString(R.string.send_evm_replaced) + "\n" + e.hash
         is PreviousEvmSubmission -> resourceManager.getString(R.string.signing_prior_submission_found, e.hash)
         else -> null
@@ -335,6 +342,10 @@ class RequestPreviewViewModel @Inject constructor(
         isLoading.value = false
         if (e is EvmFeeExpired) {
             approvalFlow.value = requestSummaries.expiredFee(resourceManager)
+            return
+        }
+        if (e is EvmSendRefused && evmCancel != null) {
+            viewModelScope.launch(Dispatchers.Main) { showUnresolved(evmCancel) }
             return
         }
         val text = earlierSubmissionText(e)
@@ -379,6 +390,43 @@ class RequestPreviewViewModel @Inject constructor(
             )
         }
     }
+
+    // The refusal of a request behind an unresolved earlier send of its account. On an EVM network it offers to cancel
+    // that send of the account that signs here (EvmCancelPrompt); otherwise it only says so.
+    private suspend fun showUnresolved(prompt: EvmCancelPrompt) {
+        val chain = requestChainFlow.value?.takeIf { it.ecosystem == Ecosystem.Ethereum }
+        val wallet = chain?.let { accountRepository.allMetaAccounts().walletFor(it, recentSession?.request?.address) }
+        val sender = chain?.let { wallet?.accountId(it) }?.toHexString(withPrefix = true)
+        if (chain == null || wallet == null || sender == null) {
+            showError(
+                title = resourceManager.getString(R.string.signing_check_transaction),
+                message = resourceManager.getString(R.string.send_prior_unresolved),
+                positiveButtonText = resourceManager.getString(R.string.common_close),
+                positiveClick = walletConnectRouter::back,
+                onBackClick = walletConnectRouter::back
+            )
+            return
+        }
+        val refusal = prompt.refusal(viewModelScope, EvmCancelPrompt.Account(chain, wallet.id, sender), ::showCancelDialog)
+        // Closing the refusal leaves the request, as before; the cancel's own dialogs stay on it.
+        showError(
+            title = refusal.title,
+            message = refusal.message,
+            positiveButtonText = refusal.positive,
+            negativeButtonText = refusal.negative,
+            positiveClick = refusal.onPositive,
+            negativeClick = walletConnectRouter::back,
+            onBackClick = walletConnectRouter::back
+        )
+    }
+
+    private fun showCancelDialog(dialog: EvmCancelPrompt.Dialog) = showError(
+        title = dialog.title,
+        message = dialog.message,
+        positiveButtonText = dialog.positive,
+        negativeButtonText = dialog.negative,
+        positiveClick = dialog.onPositive
+    )
 
     private fun showRequestClosedError() {
         showError(

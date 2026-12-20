@@ -29,6 +29,10 @@ internal class EvmSendRefused :
 internal class EvmSendWentThrough(val hash: String) :
     WalletConnectRequestRejectedException("A previous transaction from this account went through. This request was not submitted.")
 
+/** The user's cancel of an earlier send of this account was included instead of it, reported once. The dApp learns no hash. */
+internal class EvmSendCancelled :
+    WalletConnectRequestRejectedException("A previous transaction from this account was cancelled. This request was not submitted.")
+
 /** The original request owns the result. Never forward its hash to another session or request. */
 internal class PreviousEvmSubmission(val hash: String) :
     WalletConnectRequestRejectedException("A previous transaction was located. This request was not submitted.")

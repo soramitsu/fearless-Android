@@ -97,6 +97,8 @@ class EthereumRemoteSource(
             val gate = journal.admit(chain.id, transfer.sender, journal.intentOf(transfer))
             val replacementNonce = when (gate.action) {
                 SendGateDecision.Action.ALREADY_SENT -> return@withContext Result.failure(PriorSendWentThrough(requireNotNull(gate.hash)))
+                // The user's cancel was included instead of the earlier payment: reported once, this one is not sent.
+                SendGateDecision.Action.CANCELLED -> return@withContext Result.failure(PriorSendCancelled())
                 // The same payment keeps its own uncertain display; any other one is refused with a fixed message.
                 SendGateDecision.Action.REFUSE ->
                     return@withContext Result.failure(journal.pending(transfer)?.let(::EvmBroadcastUnknown) ?: PriorSendUnresolved())

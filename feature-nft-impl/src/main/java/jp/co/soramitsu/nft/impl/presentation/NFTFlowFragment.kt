@@ -131,6 +131,15 @@ class NFTFlowFragment : BaseComposeBottomSheetDialogFragment<NFTFlowViewModel>()
                             onBackClick = viewModel::onNavigationClick
                         )
 
+                    is NavAction.ShowDialog ->
+                        showErrorDialog(
+                            title = it.title ?: resources.getString(R.string.common_error_general_title),
+                            message = it.message,
+                            positiveButtonText = it.positiveText,
+                            negativeButtonText = it.negativeText,
+                            positiveClick = it.onPositive
+                        )
+
                     is NavAction.ShowToast ->
                         showMessage(it.toastMessage)
 

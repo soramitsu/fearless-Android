@@ -19,9 +19,7 @@ import jp.co.soramitsu.runtime.multiNetwork.chain.model.ChainId
 import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumChainConnection
 import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumConnectionPool
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmSendJournal
-import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendUnresolved
-import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendWentThrough
-import jp.co.soramitsu.wallet.impl.data.network.blockchain.SendGateDecision
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.evmReplacementNonce
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.subscribeBaseFeePerGas
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -124,13 +122,8 @@ class NFTTransferInteractorImpl(
                 // The same token to the same receiver is signed again with the recorded nonce; nothing else is sent
                 // while an earlier send of the sender is unresolved.
                 val intent = nftIntent(chain.id, token, receiver)
-                val gate = sendJournal.admit(chain.id, sender, intent)
-                val replacementNonce = when (gate.action) {
-                    SendGateDecision.Action.ALREADY_SENT -> throw PriorSendWentThrough(requireNotNull(gate.hash))
-                    SendGateDecision.Action.REFUSE -> throw PriorSendUnresolved()
-                    SendGateDecision.Action.RESEND_SAME -> requireNotNull(gate.nonce)
-                    SendGateDecision.Action.SEND -> null
-                }
+                // A send that went through or was cancelled is reported once instead (evmReplacementNonce throws).
+                val replacementNonce = sendJournal.admit(chain.id, sender, intent).evmReplacementNonce()
 
                 val nftTransfer = NFTTransferAdapter(
                     web3j = connection.nonNullWeb3j,

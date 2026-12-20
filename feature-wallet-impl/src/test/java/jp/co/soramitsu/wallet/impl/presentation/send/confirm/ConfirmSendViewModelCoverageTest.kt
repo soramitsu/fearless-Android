@@ -32,6 +32,7 @@ import jp.co.soramitsu.wallet.api.domain.TransferValidationResult
 import jp.co.soramitsu.wallet.api.domain.ValidateTransferUseCase
 import jp.co.soramitsu.wallet.api.presentation.mixin.TransferValidityChecks
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmBroadcastUnknown
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendCancelled
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendUnresolved
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendWentThrough
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.SendOutcomeUnknown
@@ -53,6 +54,7 @@ import jp.co.soramitsu.wallet.impl.domain.model.Transfer
 import jp.co.soramitsu.wallet.impl.domain.model.TransferValidityLevel
 import jp.co.soramitsu.wallet.impl.presentation.AssetPayload
 import jp.co.soramitsu.wallet.impl.presentation.WalletRouter
+import jp.co.soramitsu.wallet.impl.presentation.send.EvmCancelPrompt
 import jp.co.soramitsu.wallet.impl.presentation.send.TransferDraft
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -370,6 +372,49 @@ class ConfirmSendViewModelCoverageTest {
         verify(exactly = 0) { router.finishSendFlow() }
     }
 
+    @Test fun `an unresolved earlier EVM send offers to cancel it for the reviewed account`() {
+        every { chain.ecosystem } returns Ecosystem.Ethereum
+        submission = Result.failure(PriorSendUnresolved())
+        val prompt = mockk<EvmCancelPrompt>()
+        val account = slot<EvmCancelPrompt.Account>()
+        var cancelAsked = false
+        every { prompt.refusal(any(), capture(account), any()) } returns
+            EvmCancelPrompt.Dialog("title", "unresolved", "cancel action", "close") { cancelAsked = true }
+        val vm = viewModel(evmCancel = prompt)
+        vm.onNextClick()
+        await { vm.errorDialogStateLiveData.value != null && !vm.state.value.isLoading }
+        val dialog = vm.errorDialogStateLiveData.value!!.peekContent()
+        assertEquals("unresolved", dialog.message)
+        assertEquals("cancel action", dialog.positiveButtonText)
+        assertEquals("close", dialog.negativeButtonText)
+        assertEquals(SENDER, account.captured.sender)
+        assertEquals(chain, account.captured.chain)
+        dialog.positiveClick()
+        assertTrue(cancelAsked)
+        assertNull(vm.errorLiveData.value)
+        verify(exactly = 0) { router.finishSendFlow() }
+    }
+
+    @Test fun `an unresolved earlier send on another network has no cancel action`() {
+        submission = Result.failure(PriorSendUnresolved())
+        val prompt = mockk<EvmCancelPrompt>()
+        val vm = viewModel(evmCancel = prompt)
+        vm.onNextClick()
+        await { vm.errorLiveData.value != null && !vm.state.value.isLoading }
+        verify { resources.getString(R.string.send_prior_unresolved) }
+        verify(exactly = 0) { prompt.refusal(any(), any(), any()) }
+    }
+
+    @Test fun `a cancel that was included instead of the earlier payment is reported with a fixed message`() {
+        every { chain.ecosystem } returns Ecosystem.Ethereum
+        submission = Result.failure(PriorSendCancelled())
+        val vm = viewModel()
+        vm.onNextClick()
+        await { vm.errorLiveData.value != null && !vm.state.value.isLoading }
+        verify { resources.getString(R.string.send_prior_cancelled) }
+        verify(exactly = 0) { router.finishSendFlow() }
+    }
+
     @Test fun `the payment of an unresolved send can be confirmed again to sign it with its nonce`() {
         every { chain.ecosystem } returns Ecosystem.Ethereum
         val journal = mockk<EvmSendJournal>()
@@ -530,6 +575,7 @@ class ConfirmSendViewModelCoverageTest {
         extras: Map<String, Any?> = emptyMap(),
         nativeQuotes: NativeSendQuoteStore = NativeSendQuoteStore(),
         journal: EvmSendJournal? = null,
+        evmCancel: EvmCancelPrompt? = null,
         waitForReady: Boolean = true
     ): ConfirmSendViewModel {
         val arguments = mutableMapOf<String, Any?>(ConfirmSendFragment.KEY_DRAFT to transferDraft, QUOTE_KEY to QUOTE_ID)
@@ -547,7 +593,8 @@ class ConfirmSendViewModelCoverageTest {
             currentAccountAddress = currentAddress,
             validateTransferUseCase = validator,
             nativeQuotes = nativeQuotes,
-            evmJournal = journal
+            evmJournal = journal,
+            evmCancel = evmCancel
         ).also { vm ->
             owned += vm
             if (waitForReady) await { vm.state.value.buttonState.enabled }

@@ -1633,6 +1633,15 @@
     <string name="send_existing_pending">Um pagamento anterior precisa ser verificado. Abra Pagamento recente na tela de saldo para conferir o valor original e reenviar o mesmo pagamento. Esta nova cotação não será enviada.</string>
     <string name="send_prior_unresolved">Um pagamento anterior desta conta ainda não foi concluído, então este não foi enviado. Aguarde a conclusão e tente novamente.</string>
     <string name="send_prior_went_through">Seu pagamento anterior desta conta foi concluído, então este não foi enviado. Confira seu saldo antes de enviar novamente.\n\n%1$s</string>
+    <string name="send_prior_cancelled">The earlier payment from this account was cancelled, so it did not go through. This payment was not sent; you can send it again now.</string>
+    <string name="send_prior_cancel_action">Cancel earlier payment</string>
+    <string name="send_prior_cancel_title">Cancel earlier payment?</string>
+    <string name="send_prior_cancel_confirm">This sends a cancel for the earlier payment from this account. It costs a network fee of up to %1$s, and it works only if the earlier payment has not gone through yet.</string>
+    <string name="send_prior_cancel_button">Cancel payment</string>
+    <string name="send_prior_cancel_sent">The cancel was sent. Once the network includes it or the earlier payment, you can send from this account again.</string>
+    <string name="send_prior_cancel_nothing">There is no earlier payment from this account to cancel.</string>
+    <string name="send_prior_cancel_unknown">The cancel may have been sent, but the network did not confirm it. The cancel or the earlier payment will settle; try again later.</string>
+    <string name="send_prior_cancel_refused">The network refused the cancel, so nothing was sent. Check that the account can pay the network fee, then try again.</string>
     <string name="send_review_changed">A carteira, a taxa, o saldo ou a cotação mudou. Volte à tela de valor e revise o pagamento novamente.</string>
     <string name="send_pending_network_unavailable">Não é possível verificar a rede original deste pagamento salvo. O pagamento é mantido neste dispositivo. A consulta de status e o reenvio estão indisponíveis.</string>
     <string name="send_unsupported_account">Esta conta ou este token não pode enviar com esta carteira.</string>

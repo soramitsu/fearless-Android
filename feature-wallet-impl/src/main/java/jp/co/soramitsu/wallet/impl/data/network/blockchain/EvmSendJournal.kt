@@ -27,7 +27,8 @@ import org.web3j.utils.Numeric
  *
  * Every EVM send of a sender on a network also goes through one gate record ([EvmPendingSend]) from before it is
  * handed to a node until it settles: meanwhile only the same payment may be signed again, with the recorded nonce,
- * and any other send of that sender is refused ([decideEvmSend]).
+ * and any other send of that sender is refused ([decideEvmSend]). The user can cancel it ([openCancel],
+ * [recordCancel], [EvmSendCanceller]): a cancel joins the record and the payment is not signed again.
  */
 @Singleton
 class EvmSendJournal @Inject constructor(
@@ -62,27 +63,39 @@ class EvmSendJournal @Inject constructor(
         return records
     }
 
+    /**
+     * A gate record is stored in one of two strict layouts: v1, "intent nonce asset copies", for a record without a
+     * cancel (as written before cancels existed), or v2, "v2 intent nonce asset copies cancel", for one with its cancel.
+     */
     private fun readGate(key: String): EvmPendingSend? {
         check(key !in failedWrites)
         val encoded = preferences.getString(key) ?: return null
-        val (intent, nonce, asset, hashes) = checkNotNull(GATE_RECORD.matchEntire(encoded)).destructured
+        val fields = (GATE_RECORD_V2.matchEntire(encoded) ?: checkNotNull(GATE_RECORD.matchEntire(encoded))).groupValues.drop(1)
+        val (intent, nonce, asset, hashes) = fields
+        val cancel = fields.getOrNull(CANCEL_FIELD)
         val copies = hashes.split(',')
-        check(copies.size == copies.toSet().size)
+        check(copies.size == copies.toSet().size && cancel !in copies)
         return EvmPendingSend(
             intent = intent,
             nonce = nonce.toBigInteger().also { check(it < EXHAUSTED_NONCE) },
-            hashes = copies,
+            hashes = copies + listOfNotNull(cancel),
             assetId = asset.takeIf { it != NO_ASSET }?.let {
                 Numeric.hexStringToByteArray(it).decodeToString(throwOnInvalidSequence = true)
-            }
+            },
+            cancel = cancel
         )
     }
 
     private fun encodeGate(record: EvmPendingSend): String {
+        // The copies first, then the cancel: the order the record reads back in.
+        check(record.hashes == record.copies + listOfNotNull(record.cancel))
         val asset = record.assetId?.let { Numeric.toHexStringNoPrefix(it.encodeToByteArray()) } ?: NO_ASSET
-        return listOf(record.intent, record.nonce.toString(), asset, record.hashes.joinToString(","))
-            .joinToString(" ")
-            .also { check(GATE_RECORD.matches(it)) }
+        val fields = listOf(record.intent, record.nonce.toString(), asset, record.copies.joinToString(","))
+        return if (record.cancel == null) {
+            fields.joinToString(" ").also { check(GATE_RECORD.matches(it)) }
+        } else {
+            (listOf(GATE_V2) + fields + record.cancel).joinToString(" ").also { check(GATE_RECORD_V2.matches(it)) }
+        }
     }
 
     private fun encodeRecords(records: Map<String, String>): String? =
@@ -126,7 +139,8 @@ class EvmSendJournal @Inject constructor(
     fun replaceable(transfer: Transfer): Boolean {
         val hash = pending(transfer) ?: return false
         val record = readGate(gateKey(transfer.chainAsset.chainId, transfer.sender)) ?: return false
-        return record.intent == intentOf(transfer) && hash in record.hashes && record.hashes.size < EVM_MAX_COPIES
+        return record.intent == intentOf(transfer) && hash in record.copies && record.cancel == null &&
+            record.copies.size < EVM_MAX_COPIES
     }
 
     /** Status checks stay accessible from the asset even if the original balance is now spent. */
@@ -146,14 +160,42 @@ class EvmSendJournal @Inject constructor(
      * resolves is dropped here, with its wallet status records and history rows.
      */
     suspend fun admit(chainId: String, sender: String, intent: String): SendGateDecision = withContext(Dispatchers.IO) {
-        val key = gateKey(chainId, sender)
-        val record = synchronized(this@EvmSendJournal) { readGate(key) } ?: return@withContext SendGateDecision.SEND
+        val record = synchronized(this@EvmSendJournal) { readGate(gateKey(chainId, sender)) }
+            ?: return@withContext SendGateDecision.SEND
         val decision = decideEvmSend(record, intent, lookup(chainId, sender, record))
         currentCoroutineContext().ensureActive()
         if (!decision.clear) return@withContext decision
-        synchronized(this@EvmSendJournal) {
-            // Another send may have changed the record meanwhile; only this exact record is resolved.
-            if (readGate(key) != record) return@withContext SendGateDecision.REFUSE
+        val wentThrough = decision.hash.takeIf { decision.action == SendGateDecision.Action.ALREADY_SENT }
+        if (!resolve(chainId, sender, record, wentThrough)) return@withContext SendGateDecision.REFUSE
+        decision
+    }
+
+    /**
+     * Decides the user's cancel of the sender's unresolved send on [chainId] ([decideEvmCancel]) from the same lookup
+     * as [admit], and returns it with the record it was made on. A record the decision resolves is dropped here, as
+     * [admit] drops it, and null is returned for it.
+     */
+    suspend fun openCancel(chainId: String, sender: String): Pair<EvmCancelDecision, EvmPendingSend?> = withContext(Dispatchers.IO) {
+        val record = synchronized(this@EvmSendJournal) { readGate(gateKey(chainId, sender)) }
+        val decision = decideEvmCancel(record, record?.let { lookup(chainId, sender, it) })
+        currentCoroutineContext().ensureActive()
+        if (record == null || !decision.clear) return@withContext decision to record
+        val wentThrough = decision.hash.takeIf { decision.action == EvmCancelDecision.Action.ALREADY_SENT }
+        if (!resolve(chainId, sender, record, wentThrough)) {
+            return@withContext EvmCancelDecision(EvmCancelDecision.Action.REFUSE) to record
+        }
+        decision to null
+    }
+
+    /**
+     * Drops [record], which the network settled, with its wallet status records, and closes the history rows of its
+     * copies: [wentThrough] completed, the others failed. False, with nothing dropped, when another send changed the
+     * record meanwhile: only this exact record is resolved.
+     */
+    private suspend fun resolve(chainId: String, sender: String, record: EvmPendingSend, wentThrough: String?): Boolean {
+        val key = gateKey(chainId, sender)
+        synchronized(this) {
+            if (readGate(key) != record) return false
             val fields = mutableMapOf<String, String?>(key to null)
             record.assetId?.let { asset ->
                 val scope = key(chainId, sender, asset)
@@ -162,15 +204,15 @@ class EvmSendJournal @Inject constructor(
             }
             write(fields)
         }
-        if (record.assetId != null) {
-            val went = decision.action == SendGateDecision.Action.ALREADY_SENT
-            record.hashes.forEach { hash ->
-                val status = if (went && hash == decision.hash) OperationLocal.Status.COMPLETED else OperationLocal.Status.FAILED
-                runCatching { closeHistoryRow(chainId, sender, record.assetId, hash, status) }
+        record.assetId?.let { asset ->
+            // A cancel has no history row of its own.
+            record.copies.forEach { hash ->
+                val status = if (hash == wentThrough) OperationLocal.Status.COMPLETED else OperationLocal.Status.FAILED
+                runCatching { closeHistoryRow(chainId, sender, asset, hash, status) }
                     .onFailure { if (it is CancellationException) throw it }
             }
         }
-        decision
+        return true
     }
 
     private suspend fun lookup(chainId: String, sender: String, record: EvmPendingSend): EvmGateLookup = try {
@@ -207,8 +249,9 @@ class EvmSendJournal @Inject constructor(
     private fun gateCopy(record: EvmPendingSend?, intent: String, nonce: BigInteger, hash: String, assetId: String?): EvmPendingSend {
         if (record == null) return EvmPendingSend(intent, nonce, listOf(hash), assetId)
         check(record.intent == intent && record.nonce == nonce && record.assetId == assetId)
-        if (hash in record.hashes) return record
-        check(record.hashes.size < EVM_MAX_COPIES)
+        if (hash in record.copies) return record
+        // A cancelled payment is never signed again.
+        check(record.cancel == null && hash !in record.hashes && record.copies.size < EVM_MAX_COPIES)
         return record.copy(hashes = record.hashes + hash)
     }
 
@@ -225,13 +268,43 @@ class EvmSendJournal @Inject constructor(
         write(mapOf(key to encodeGate(gateCopy(record, intent, nonce, hash.lowercase(), null))))
     }
 
-    /** After a node answered for [hash]: an acceptance resolves the record, a definite refusal drops only that copy. */
+    /**
+     * After a node answered for the copy [hash]: an acceptance resolves the record, a definite refusal drops only that
+     * copy. With a cancel recorded, an acceptance does not say which of them lands: the record waits for a receipt.
+     */
     @Synchronized
     fun settle(chainId: String, sender: String, hash: String, accepted: Boolean) {
         val key = gateKey(chainId, sender)
-        val record = readGate(key)?.takeIf { hash.lowercase() in it.hashes } ?: return
-        val left = record.hashes - hash.lowercase()
-        write(mapOf(key to if (accepted || left.isEmpty()) null else encodeGate(record.copy(hashes = left))))
+        val copy = hash.lowercase()
+        val record = readGate(key)?.takeIf { copy in it.copies } ?: return
+        if (accepted && record.cancel != null) return
+        val left = record.copy(hashes = record.hashes - copy)
+        // A record left with only its cancel guards nothing: a cancel moves no funds.
+        write(mapOf(key to if (accepted || left.copies.isEmpty()) null else encodeGate(left)))
+    }
+
+    /**
+     * Records the cancel [hash] of [record], signed with its nonce, before any node sees it. It replaces the record's
+     * earlier cancel, so a record holds at most one, and it does not count against [EVM_MAX_COPIES]. Fails with
+     * [PriorSendUnresolved] when the record changed since the cancel was decided ([openCancel]).
+     */
+    @Synchronized
+    fun recordCancel(chainId: String, sender: String, record: EvmPendingSend, hash: String) {
+        require(EVM_HASH.matches(hash))
+        val key = gateKey(chainId, sender)
+        if (readGate(key) != record) throw PriorSendUnresolved()
+        val cancel = hash.lowercase()
+        if (cancel == record.cancel) return
+        check(cancel !in record.copies)
+        write(mapOf(key to encodeGate(record.copy(hashes = record.copies + cancel, cancel = cancel))))
+    }
+
+    /** After a node definitely refused the cancel [hash]: the record's cancel is again [previous], the one it replaced. */
+    @Synchronized
+    fun dropCancel(chainId: String, sender: String, hash: String, previous: String?) {
+        val key = gateKey(chainId, sender)
+        val record = readGate(key)?.takeIf { it.cancel == hash.lowercase() && previous !in it.copies } ?: return
+        write(mapOf(key to encodeGate(record.copy(hashes = record.copies + listOfNotNull(previous), cancel = previous))))
     }
 
     /**
@@ -256,9 +329,9 @@ class EvmSendJournal @Inject constructor(
 
     private fun requireAdmissible(record: EvmPendingSend?, intent: String, nonce: BigInteger, assetId: String?, hash: String?) {
         if (record == null) return
-        val known = hash != null && hash in record.hashes
+        val known = hash != null && hash in record.copies
         if (record.intent != intent || record.nonce != nonce || record.assetId != assetId ||
-            (!known && record.hashes.size >= EVM_MAX_COPIES)
+            (!known && (record.cancel != null || record.copies.size >= EVM_MAX_COPIES))
         ) {
             throw PriorSendUnresolved()
         }
@@ -277,12 +350,14 @@ class EvmSendJournal @Inject constructor(
             val record = readGate(gate)
             // Only the recorded payment, signed again with its nonce, may follow an uncertain submission.
             val replacing = prior[intent]?.let { previous ->
-                if (record?.intent != gateIntent || record.nonce != nonce || previous !in record.hashes) {
+                if (record?.intent != gateIntent || record.nonce != nonce || previous !in record.copies) {
                     throw EvmBroadcastUnknown(previous)
                 }
                 true
             } ?: false
-            if (record != null && (record.intent != gateIntent || record.nonce != nonce || record.hashes.size >= EVM_MAX_COPIES)) {
+            if (record != null &&
+                (record.intent != gateIntent || record.nonce != nonce || record.cancel != null || record.copies.size >= EVM_MAX_COPIES)
+            ) {
                 throw PriorSendUnresolved()
             }
             val bytes = sign()
@@ -311,12 +386,14 @@ class EvmSendJournal @Inject constructor(
     }
 
     /**
-     * Drops [hash] from its asset's status records. A node that took it, or a settled status, resolves the whole gate
-     * record with every copy; a definite refusal drops only that copy.
+     * Drops [hash] from its asset's status records. A node that took it, or a [settled] status, resolves the whole gate
+     * record with every copy; a definite refusal drops only that copy. With a cancel recorded, a node that took a copy
+     * does not say which of them lands: everything stays until a receipt or a settled status does.
      */
     @Synchronized
-    private fun release(key: String, gate: String, hash: String, accepted: Boolean) {
-        val record = readGate(gate)?.takeIf { hash in it.hashes }
+    private fun release(key: String, gate: String, hash: String, accepted: Boolean, settled: Boolean = false) {
+        val record = readGate(gate)?.takeIf { hash in it.copies }
+        if (accepted && !settled && record?.cancel != null) return
         val copies = if (accepted && record != null) record.hashes.toSet() else setOf(hash)
         val records = read(key)
         val fields = mutableMapOf<String, String?>()
@@ -326,8 +403,9 @@ class EvmSendJournal @Inject constructor(
             records.values.filter { it in copies }.forEach { fields["$key.nonce.$it"] = null }
         }
         record?.let {
-            val left = it.hashes - hash
-            fields[gate] = if (accepted || left.isEmpty()) null else encodeGate(it.copy(hashes = left))
+            val left = it.copy(hashes = it.hashes - hash)
+            // A record left with only its cancel guards nothing: a cancel moves no funds.
+            fields[gate] = if (accepted || left.copies.isEmpty()) null else encodeGate(left)
         }
         if (fields.isNotEmpty()) write(fields)
     }
@@ -369,7 +447,7 @@ class EvmSendJournal @Inject constructor(
             chainId, sender, assetId, hash,
             if (status == Status.Confirmed) OperationLocal.Status.COMPLETED else OperationLocal.Status.FAILED
         )
-        release(key, gateKey(chainId, sender), hash, accepted = true)
+        release(key, gateKey(chainId, sender), hash, accepted = true, settled = true)
         status
     }
 
@@ -384,8 +462,16 @@ class EvmSendJournal @Inject constructor(
         // EIP-2681 allows this account nonce, but a transaction may not consume it.
         private val EXHAUSTED_NONCE: BigInteger = BigInteger.ONE.shiftLeft(64) - BigInteger.ONE
         private val RECORD = Regex("[0-9a-f]{64} 0x[0-9a-f]{64}")
-        private val GATE_RECORD =
-            Regex("([0-9a-f]{64}) (0|[1-9][0-9]{0,19}) (-|(?:[0-9a-f]{2}){1,256}) (0x[0-9a-f]{64}(?:,0x[0-9a-f]{64}){0,7})")
+        private const val GATE_FIELDS =
+            "([0-9a-f]{64}) (0|[1-9][0-9]{0,19}) (-|(?:[0-9a-f]{2}){1,256}) (0x[0-9a-f]{64}(?:,0x[0-9a-f]{64}){0,7})"
+
+        /** A record without a cancel: the layout written before cancels existed, still read and written. */
+        private val GATE_RECORD = Regex(GATE_FIELDS)
+        private const val GATE_V2 = "v2"
+
+        /** A record with its cancel. */
+        private val GATE_RECORD_V2 = Regex("$GATE_V2 $GATE_FIELDS (0x[0-9a-f]{64})")
+        private const val CANCEL_FIELD = 4
         private const val NO_ASSET = "-"
         private const val WALLET = "wallet"
         private const val LOOKUP_TIMEOUT_MS = 20_000L

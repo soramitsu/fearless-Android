@@ -1,3 +1,7 @@
+## EVM send cancel checks — 21 December 2026
+
+On a device, make an ETH payment's first broadcast fail to reach any node, then check that the next send is refused with "Cancel earlier payment". Cancel it, check that the confirmation shows the fee, and that once the cancel lands the next send says the earlier payment was cancelled and then goes through. Repeat on Arbitrum and for an NFT transfer and a WalletConnect request.
+
 ## Retry double-pay checks — 21 December 2026
 
 On a device, cut the connection just after broadcasting an ETH payment, an ERC-1155 NFT, a WalletConnect transaction, a DOT transfer, a TON payment and a TON Connect request. Check that each shows its hash, that a changed retry is refused, that the same retry pays once, and that the next send goes through once the network settles the first. Show the unconfirmed hash in the TON Connect browser.

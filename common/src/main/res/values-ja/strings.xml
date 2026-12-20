@@ -1557,6 +1557,15 @@
     <string name="send_existing_pending">以前の送金の状態を確認する必要があります。残高画面の「最近の送金」で元の金額を確認し、同じ送金を再送できます。この新しい見積もりは送信されません。</string>
     <string name="send_prior_unresolved">このアカウントからの以前の送金がまだ確定していないため、今回の送金は送信されませんでした。確定してから再度お試しください。</string>
     <string name="send_prior_went_through">このアカウントからの以前の送金は完了しているため、今回の送金は送信されませんでした。再送信する前に残高を確認してください。\n\n%1$s</string>
+    <string name="send_prior_cancelled">The earlier payment from this account was cancelled, so it did not go through. This payment was not sent; you can send it again now.</string>
+    <string name="send_prior_cancel_action">Cancel earlier payment</string>
+    <string name="send_prior_cancel_title">Cancel earlier payment?</string>
+    <string name="send_prior_cancel_confirm">This sends a cancel for the earlier payment from this account. It costs a network fee of up to %1$s, and it works only if the earlier payment has not gone through yet.</string>
+    <string name="send_prior_cancel_button">Cancel payment</string>
+    <string name="send_prior_cancel_sent">The cancel was sent. Once the network includes it or the earlier payment, you can send from this account again.</string>
+    <string name="send_prior_cancel_nothing">There is no earlier payment from this account to cancel.</string>
+    <string name="send_prior_cancel_unknown">The cancel may have been sent, but the network did not confirm it. The cancel or the earlier payment will settle; try again later.</string>
+    <string name="send_prior_cancel_refused">The network refused the cancel, so nothing was sent. Check that the account can pay the network fee, then try again.</string>
     <string name="send_review_changed">ウォレット、手数料、残高、または見積もりが変わりました。金額画面に戻り、送金内容を再確認してください。</string>
     <string name="send_pending_network_unavailable">この保存済みの送金の元のネットワークを確認できません。送金の記録はこの端末に保持されます。状態の確認や再送はできません。</string>
     <string name="send_unsupported_account">このアカウントまたはトークンはこのウォレットから送金できません。</string>

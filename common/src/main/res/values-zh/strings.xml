@@ -1557,6 +1557,15 @@
     <string name="send_existing_pending">需要检查之前的付款。请打开余额页面的“最近付款”，查看原始金额并重新提交同一笔付款。此新报价不会被发送。</string>
     <string name="send_prior_unresolved">此账户之前的一笔付款尚未完成，因此本次付款未发送。请等待其完成后再试。</string>
     <string name="send_prior_went_through">此账户之前的一笔付款已经成功，因此本次付款未发送。再次发送前请先查看余额。\n\n%1$s</string>
+    <string name="send_prior_cancelled">The earlier payment from this account was cancelled, so it did not go through. This payment was not sent; you can send it again now.</string>
+    <string name="send_prior_cancel_action">Cancel earlier payment</string>
+    <string name="send_prior_cancel_title">Cancel earlier payment?</string>
+    <string name="send_prior_cancel_confirm">This sends a cancel for the earlier payment from this account. It costs a network fee of up to %1$s, and it works only if the earlier payment has not gone through yet.</string>
+    <string name="send_prior_cancel_button">Cancel payment</string>
+    <string name="send_prior_cancel_sent">The cancel was sent. Once the network includes it or the earlier payment, you can send from this account again.</string>
+    <string name="send_prior_cancel_nothing">There is no earlier payment from this account to cancel.</string>
+    <string name="send_prior_cancel_unknown">The cancel may have been sent, but the network did not confirm it. The cancel or the earlier payment will settle; try again later.</string>
+    <string name="send_prior_cancel_refused">The network refused the cancel, so nothing was sent. Check that the account can pay the network fee, then try again.</string>
     <string name="send_review_changed">钱包、费用、余额或报价已更改。请返回金额页面，重新核对付款。</string>
     <string name="send_pending_network_unavailable">无法验证这笔已保存付款的原始网络。付款记录仍保留在此设备上，暂时无法查询状态或重试。</string>
     <string name="send_unsupported_account">此账户或代币无法使用此钱包发送。</string>

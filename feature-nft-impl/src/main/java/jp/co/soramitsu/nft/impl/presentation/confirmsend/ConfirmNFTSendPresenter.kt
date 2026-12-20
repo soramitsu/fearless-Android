@@ -18,11 +18,13 @@ import jp.co.soramitsu.common.utils.formatFiat
 import jp.co.soramitsu.common.utils.formatting.shortenAddress
 import jp.co.soramitsu.common.utils.requireValue
 import jp.co.soramitsu.common.utils.zipWithPrevious
+import jp.co.soramitsu.core.models.Ecosystem
 import jp.co.soramitsu.core.utils.utilityAsset
 import jp.co.soramitsu.feature_nft_impl.R
 import jp.co.soramitsu.nft.domain.NFTTransferInteractor
 import jp.co.soramitsu.nft.impl.domain.usecase.transfer.ValidateNFTTransferUseCase
 import jp.co.soramitsu.nft.impl.navigation.InternalNFTRouter
+import jp.co.soramitsu.nft.impl.navigation.NavAction
 import jp.co.soramitsu.nft.impl.presentation.CoroutinesStore
 import jp.co.soramitsu.nft.impl.presentation.confirmsend.contract.ConfirmNFTSendCallback
 import jp.co.soramitsu.nft.impl.presentation.confirmsend.contract.ConfirmNFTSendScreenState
@@ -30,9 +32,11 @@ import jp.co.soramitsu.nft.navigation.NFTNavGraphRoute
 import jp.co.soramitsu.runtime.multiNetwork.chain.ChainsRepository
 import jp.co.soramitsu.wallet.api.domain.fromValidationResult
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmBroadcastUnknown
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendCancelled
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendUnresolved
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendWentThrough
 import jp.co.soramitsu.wallet.impl.domain.interfaces.WalletInteractor
+import jp.co.soramitsu.wallet.impl.presentation.send.EvmCancelPrompt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -61,7 +65,8 @@ class ConfirmNFTSendPresenter @Inject constructor(
     private val chainsRepository: ChainsRepository,
     private val nftTransferInteractor: NFTTransferInteractor,
     private val validateNFTTransferUseCase: ValidateNFTTransferUseCase,
-    private val internalNFTRouter: InternalNFTRouter
+    private val internalNFTRouter: InternalNFTRouter,
+    private val evmCancel: EvmCancelPrompt? = null
 ) : ConfirmNFTSendCallback {
 
     private val screenArgsFlow = internalNFTRouter.createNavGraphRoutesFlow()
@@ -169,8 +174,8 @@ class ConfirmNFTSendPresenter @Inject constructor(
             val utilityAssetId = chain.utilityAsset?.id ?: return@launch
             val utilityAsset = walletInteractor.getCurrentAsset(chain.id, utilityAssetId)
 
-            val selectedAccountAddress =
-                accountInteractor.selectedMetaAccount().address(chain) ?: return@launch
+            val selectedAccount = accountInteractor.selectedMetaAccount()
+            val selectedAccountAddress = selectedAccount.address(chain) ?: return@launch
 
             val tokenBalance = nftTransferInteractor.balance(destination.token).getOrElse { BigInteger.ZERO }
 
@@ -215,7 +220,14 @@ class ConfirmNFTSendPresenter @Inject constructor(
                 },
                 onFailure = { error ->
                     if (error is PriorSendWentThrough) earlierSendWentThrough = true
-                    sendFailureMessage(error)?.let { internalNFTRouter.openErrorsScreen(message = it) }
+                    val prompt = evmCancel?.takeIf { error is PriorSendUnresolved && chain.ecosystem == Ecosystem.Ethereum }
+                    if (prompt != null) {
+                        // The refusal offers to cancel the earlier payment of this wallet's account on this network.
+                        val account = EvmCancelPrompt.Account(chain, selectedAccount.id, selectedAccountAddress)
+                        openDialog(prompt.refusal(coroutinesStore.uiScope, account, ::openDialog))
+                    } else {
+                        sendFailureMessage(error)?.let { internalNFTRouter.openErrorsScreen(message = it) }
+                    }
                 }
             )
         }.invokeOnCompletion {
@@ -227,9 +239,14 @@ class ConfirmNFTSendPresenter @Inject constructor(
     private fun sendFailureMessage(error: Throwable): String? = when (error) {
         is PriorSendWentThrough -> resourceManager.getString(R.string.send_prior_went_through, error.transactionHash)
         is PriorSendUnresolved -> resourceManager.getString(R.string.send_prior_unresolved)
+        is PriorSendCancelled -> resourceManager.getString(R.string.send_prior_cancelled)
         is EvmBroadcastUnknown -> resourceManager.getString(R.string.signing_transaction_unconfirmed, error.transactionHash)
         else -> error.message
     }
+
+    private fun openDialog(dialog: EvmCancelPrompt.Dialog) = internalNFTRouter.openDialog(
+        NavAction.ShowDialog(dialog.title, dialog.message, dialog.positive, dialog.negative, dialog.onPositive)
+    )
 
     private fun showError(throwable: Throwable) {
         when (throwable) {

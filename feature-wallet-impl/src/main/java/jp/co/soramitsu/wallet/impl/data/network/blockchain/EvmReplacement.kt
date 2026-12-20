@@ -53,11 +53,14 @@ private suspend fun Web3j.consumedAt(sender: String, nonce: BigInteger, head: Bi
     return null
 }
 
-/** Only recognize a plain, empty zero-value self-transfer with no gas for contract execution. */
+/**
+ * Only recognize a plain, empty zero-value self-transfer that emitted nothing. Its gas limit is at least 21000, and
+ * more on a rollup that counts its L1 data in gas ([evmCancelGasLimit]), so the gas used lies between the two.
+ */
 private fun Transaction.isCancellation(sender: String, receipt: TransactionReceipt): Boolean =
     type in setOf("0x0", "0x1", "0x2") && sender.equals(to, true) && sender.equals(receipt.to, true) &&
-        input == "0x" && value == BigInteger.ZERO && gas == BigInteger.valueOf(21_000) &&
-        receipt.gasUsed == gas && receipt.logs?.isEmpty() == true
+        input == "0x" && value == BigInteger.ZERO && gas >= EVM_CANCEL_MIN_GAS &&
+        receipt.gasUsed in EVM_CANCEL_MIN_GAS..gas && receipt.logs?.isEmpty() == true
 
 /** A successful speed-up can itself be the payment. Never treat it as permission to retry. */
 internal suspend fun Web3j.hasFinalizedReplacement(sender: String, nonce: BigInteger, original: String): Boolean {

@@ -75,6 +75,10 @@ class InternalNFTRouterImpl(
         mutableActionsFlow.tryEmit(NavAction.ShowError(title, message))
     }
 
+    override fun openDialog(dialog: NavAction.ShowDialog) {
+        mutableActionsFlow.tryEmit(dialog)
+    }
+
     override fun showToast(message: String) {
         mutableActionsFlow.tryEmit(NavAction.ShowToast(message))
     }

@@ -5,6 +5,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
+import io.mockk.slot
 import io.mockk.unmockkObject
 import io.mockk.verify
 import jp.co.soramitsu.account.api.domain.interfaces.AccountInteractor
@@ -18,6 +19,7 @@ import jp.co.soramitsu.nft.domain.NFTTransferInteractor
 import jp.co.soramitsu.nft.domain.models.NFT
 import jp.co.soramitsu.nft.impl.domain.usecase.transfer.ValidateNFTTransferUseCase
 import jp.co.soramitsu.nft.impl.navigation.InternalNFTRouter
+import jp.co.soramitsu.nft.impl.navigation.NavAction
 import jp.co.soramitsu.nft.impl.presentation.CoroutinesStore
 import jp.co.soramitsu.nft.navigation.NFTNavGraphRoute
 import jp.co.soramitsu.runtime.multiNetwork.chain.ChainsRepository
@@ -25,10 +27,12 @@ import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.ethereumChainId
 import jp.co.soramitsu.wallet.api.domain.TransferValidationResult
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmBroadcastUnknown
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendCancelled
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendUnresolved
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendWentThrough
 import jp.co.soramitsu.wallet.impl.domain.interfaces.WalletInteractor
 import jp.co.soramitsu.wallet.impl.domain.model.Asset
+import jp.co.soramitsu.wallet.impl.presentation.send.EvmCancelPrompt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.collect
@@ -163,6 +167,45 @@ class ConfirmNFTSendPresenterTest {
         verify { fixture.router.openErrorsScreen(message = "invalid recipient") }
     }
 
+    @Test
+    fun anUnresolvedEarlierSendOffersToCancelItForThisWalletsAccount() = runTest {
+        val fixture = Fixture(backgroundScope)
+        val prompt = mockk<EvmCancelPrompt>()
+        val account = slot<EvmCancelPrompt.Account>()
+        var cancelAsked = false
+        every { prompt.refusal(any(), capture(account), any()) } returns
+            EvmCancelPrompt.Dialog("title", "unresolved", "cancel action", "close") { cancelAsked = true }
+        fixture.evmCancel = prompt
+        coEvery { fixture.transfers.send(any(), any(), any()) } returns Result.failure(PriorSendUnresolved())
+        val shown = slot<NavAction.ShowDialog>()
+        every { fixture.router.openDialog(capture(shown)) } returns Unit
+        val presenter = fixture.presenter
+        runCurrent()
+        presenter.onConfirmClick()
+        runCurrent()
+        assertEquals("unresolved", shown.captured.message)
+        assertEquals("cancel action", shown.captured.positiveText)
+        assertEquals("close", shown.captured.negativeText)
+        assertEquals(11L, account.captured.walletId)
+        assertEquals("0x" + "01".repeat(20), account.captured.sender)
+        assertEquals(ethereumChainId, account.captured.chain.id)
+        shown.captured.onPositive()
+        assertTrue(cancelAsked)
+        verify(exactly = 0) { fixture.router.openErrorsScreen(any(), any()) }
+    }
+
+    @Test
+    fun aCancelThatWasIncludedInsteadIsShownWithAFixedMessage() = runTest {
+        val fixture = Fixture(backgroundScope)
+        every { fixture.resources.getString(any()) } answers { "string:${firstArg<Int>()}" }
+        coEvery { fixture.transfers.send(any(), any(), any()) } returns Result.failure(PriorSendCancelled())
+        val presenter = fixture.presenter
+        runCurrent()
+        presenter.onConfirmClick()
+        runCurrent()
+        verify { fixture.router.openErrorsScreen(message = "string:${R.string.send_prior_cancelled}") }
+    }
+
     private class Fixture(scope: CoroutineScope) {
         val token = mockk<NFT> {
             every { chainId } returns ethereumChainId
@@ -194,6 +237,7 @@ class ConfirmNFTSendPresenterTest {
             every { externalApi } returns null
         }
         private val selected = mockk<MetaAccount> {
+            every { id } returns 11L
             every { name } returns "Sending wallet"
             every { chainAccounts } returns emptyMap()
             every { ethereumAddress } returns ByteArray(20) { 1 }
@@ -222,8 +266,9 @@ class ConfirmNFTSendPresenterTest {
         private val store = mockk<CoroutinesStore> {
             every { uiScope } returns scope
         }
+        var evmCancel: EvmCancelPrompt? = null
         val presenter by lazy {
-            ConfirmNFTSendPresenter(account, resources, store, wallet, chains, transfers, validation, router)
+            ConfirmNFTSendPresenter(account, resources, store, wallet, chains, transfers, validation, router, evmCancel)
         }
     }
 }

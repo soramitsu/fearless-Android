@@ -11,7 +11,7 @@ import jp.co.soramitsu.feature_wallet_impl.R
 data class SendGateDecision(
     val action: Action,
     val clear: Boolean = false,
-    /** The earlier send, for [Action.ALREADY_SENT]. */
+    /** The earlier send, for [Action.ALREADY_SENT]; the included cancel, for [Action.CANCELLED]. */
     val hash: String? = null,
     /** For an EVM [Action.RESEND_SAME]: the nonce the replacement is signed with. */
     val nonce: BigInteger? = null
@@ -27,7 +27,10 @@ data class SendGateDecision(
         REFUSE,
 
         /** The earlier payment went through: it is reported once and this one is not sent. */
-        ALREADY_SENT
+        ALREADY_SENT,
+
+        /** EVM only: the user's cancel of the earlier payment was included instead. Reported once; this one is not sent. */
+        CANCELLED
     }
 
     companion object {
@@ -36,11 +39,30 @@ data class SendGateDecision(
     }
 }
 
+/**
+ * The nonce an EVM send is signed with after [decideEvmSend]: null for a new send, the recorded one to sign the same
+ * payment again. Throws when nothing may be signed: [PriorSendWentThrough] and [PriorSendCancelled] report the
+ * earlier payment once, [PriorSendUnresolved] refuses while it can still land.
+ */
+fun SendGateDecision.evmReplacementNonce(): BigInteger? = when (action) {
+    SendGateDecision.Action.SEND -> null
+    SendGateDecision.Action.RESEND_SAME -> requireNotNull(nonce)
+    SendGateDecision.Action.ALREADY_SENT -> throw PriorSendWentThrough(requireNotNull(hash))
+    SendGateDecision.Action.CANCELLED -> throw PriorSendCancelled()
+    SendGateDecision.Action.REFUSE -> throw PriorSendUnresolved()
+}
+
 /** An earlier payment of this sender has not settled, so this one was not signed. Names nothing private. */
 class PriorSendUnresolved : IllegalStateException()
 
 /** An earlier payment of this sender went through, so this one was not sent. Reported once. */
 class PriorSendWentThrough(val transactionHash: String) : IllegalStateException()
+
+/** The user's cancel of the sender's earlier EVM payment was included, so that payment did not go through. Reported once. */
+class PriorSendCancelled : IllegalStateException()
+
+/** A cancel was asked while the sender has no earlier EVM payment that can still land. Nothing was signed. */
+class NoPriorSendToCancel : IllegalStateException()
 
 /** A payment may have been sent: its outcome is unknown until the network shows it. Check this hash first. */
 open class SendOutcomeUnknown(val transactionHash: String) : IllegalStateException()
@@ -49,6 +71,7 @@ open class SendOutcomeUnknown(val transactionHash: String) : IllegalStateExcepti
 fun ResourceManager.sendGateMessage(error: Throwable): String? = when (error) {
     is PriorSendWentThrough -> getString(R.string.send_prior_went_through, error.transactionHash)
     is PriorSendUnresolved -> getString(R.string.send_prior_unresolved)
+    is PriorSendCancelled -> getString(R.string.send_prior_cancelled)
     is SendOutcomeUnknown -> getString(R.string.signing_transaction_unconfirmed, error.transactionHash)
     else -> null
 }
