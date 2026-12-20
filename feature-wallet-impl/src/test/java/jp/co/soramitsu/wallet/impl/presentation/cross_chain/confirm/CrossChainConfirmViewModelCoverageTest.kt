@@ -226,6 +226,24 @@ class CrossChainConfirmViewModelCoverageTest {
     }
 
     @Test
+    fun `the tip and fee lines show every decimal`() = runTest {
+        val harness = harness(
+            transferDraft = draftOf(
+                originFee = BigDecimal("0.0123456789"),
+                destinationFee = BigDecimal("0.0000000012"),
+                tip = BigDecimal("0.0000000001")
+            )
+        )
+        settle(harness) { harness.viewModel.state.value.destinationFeeInfoItem != null }
+        val state = harness.viewModel.state.value
+
+        assertEquals(
+            listOf("0.0000000001 DOT", "0.0123456789 DOT", "0.0000000012 DOT"),
+            listOf(state.tipInfoItem?.value, state.originFeeInfoItem?.value, state.destinationFeeInfoItem?.value)
+        )
+    }
+
+    @Test
     fun `a destination fee finer than the asset precision is refused before validation`() = runTest {
         val harness = harness(transferDraft = draftOf(destinationFee = BigDecimal("0.00000000001")))
 
@@ -492,7 +510,9 @@ class CrossChainConfirmViewModelCoverageTest {
     @Suppress("LongParameterList")
     private fun draftOf(
         amount: BigDecimal = BigDecimal("1"),
+        originFee: BigDecimal = BigDecimal("0.01"),
         destinationFee: BigDecimal = BigDecimal.ZERO,
+        tip: BigDecimal? = null,
         providerId: String? = null,
         routeId: String? = null,
         runtimeFingerprint: String? = null,
@@ -504,11 +524,11 @@ class CrossChainConfirmViewModelCoverageTest {
         amount = amount,
         originChainId = "origin",
         destinationChainId = "dest",
-        originFee = BigDecimal("0.01"),
+        originFee = originFee,
         destinationFee = destinationFee,
         chainAssetId = "dot",
         recipientAddress = SENDER,
-        tip = null,
+        tip = tip,
         transferableTokenSymbol = "DOT",
         metaAccountId = 1L,
         providerId = providerId,

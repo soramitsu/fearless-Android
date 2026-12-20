@@ -6,6 +6,7 @@ import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.math.BigDecimal
 import java.math.BigInteger
 import javax.inject.Inject
 import jp.co.soramitsu.account.api.domain.interfaces.AccountInteractor
@@ -27,7 +28,6 @@ import jp.co.soramitsu.common.resources.ResourceManager
 import jp.co.soramitsu.common.utils.Event
 import jp.co.soramitsu.common.utils.combine
 import jp.co.soramitsu.common.utils.flowOf
-import jp.co.soramitsu.common.utils.formatCryptoDetail
 import jp.co.soramitsu.common.utils.formatCryptoFull
 import jp.co.soramitsu.common.utils.formatting.shortenAddress
 import jp.co.soramitsu.common.utils.requireException
@@ -73,6 +73,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val ICON_IN_DP = 24
+
+/**
+ * The person approves these amounts and fees, so each shows every decimal it has. Eight places
+ * would show amounts that differ only in the last digits as the same number.
+ */
+private fun BigDecimal.formatExact(symbol: String): String =
+    stripTrailingZeros().formatCryptoFull() + " " + symbol.uppercase()
 
 @HiltViewModel
 class CrossChainConfirmViewModel @Inject constructor(
@@ -216,10 +223,7 @@ class CrossChainConfirmViewModel @Inject constructor(
             val assetModel = mapAssetToAssetModel(originAsset)
             TitleValueViewState(
                 title = resourceManager.getString(R.string.common_amount),
-                // This is the amount the person approves, so it shows every decimal that will be
-                // sent: eight places would show amounts that differ in the last digits as the same.
-                value = transferDraft.amount.stripTrailingZeros().formatCryptoFull() + " " +
-                    assetModel.token.configuration.symbol.uppercase(),
+                value = transferDraft.amount.formatExact(assetModel.token.configuration.symbol),
                 additionalValue = assetModel.getAsFiatWithCurrency(transferDraft.amount)
             )
         } else {
@@ -229,14 +233,14 @@ class CrossChainConfirmViewModel @Inject constructor(
         val tipInfoItem = transferDraft.tip?.let {
             TitleValueViewState(
                 title = resourceManager.getString(R.string.choose_amount_tip),
-                value = transferDraft.tip.formatCryptoDetail(utilityAsset.token.configuration.symbol),
+                value = transferDraft.tip.formatExact(utilityAsset.token.configuration.symbol),
                 additionalValue = utilityAsset.getAsFiatWithCurrency(transferDraft.tip)
             )
         }
 
         val originFeeInfoItem = TitleValueViewState(
             title = resourceManager.getString(R.string.common_origin_network_fee),
-            value = transferDraft.originFee.formatCryptoDetail(utilityAsset.token.configuration.symbol),
+            value = transferDraft.originFee.formatExact(utilityAsset.token.configuration.symbol),
             additionalValue = utilityAsset.getAsFiatWithCurrency(transferDraft.originFee)
         )
 
@@ -249,7 +253,7 @@ class CrossChainConfirmViewModel @Inject constructor(
         } else {
             TitleValueViewState(
                 title = resourceManager.getString(R.string.common_destination_network_fee),
-                value = transferDraft.destinationFee.formatCryptoDetail(transferableAsset.token.configuration.symbol),
+                value = transferDraft.destinationFee.formatExact(transferableAsset.token.configuration.symbol),
                 additionalValue = transferableAsset.getAsFiatWithCurrency(transferDraft.destinationFee)
             )
         }
