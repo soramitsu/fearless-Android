@@ -32,6 +32,8 @@ import jp.co.soramitsu.wallet.api.domain.TransferValidationResult
 import jp.co.soramitsu.wallet.api.domain.ValidateTransferUseCase
 import jp.co.soramitsu.wallet.api.presentation.mixin.TransferValidityChecks
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmBroadcastUnknown
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendUnresolved
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendWentThrough
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmFeeChanged
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmSendJournal
 import jp.co.soramitsu.wallet.impl.data.repository.tranfser.NativeSendException
@@ -345,6 +347,39 @@ class ConfirmSendViewModelCoverageTest {
         verify(exactly = 0) { router.finishSendFlow() }
     }
 
+    @Test fun `an earlier send that went through is reported once with its hash and this send stops`() {
+        every { chain.ecosystem } returns Ecosystem.Ethereum
+        val hash = "0x" + "c".repeat(64)
+        submission = Result.failure(PriorSendWentThrough(hash))
+        val vm = viewModel()
+        vm.onNextClick()
+        verify(timeout = 5_000) { router.finishSendFlow() }
+        verify { resources.getString(R.string.send_prior_went_through, hash) }
+        vm.onNextClick()
+        assertEquals(1, performed.size)
+    }
+
+    @Test fun `an unresolved earlier send refuses this one with a fixed message`() {
+        every { chain.ecosystem } returns Ecosystem.Ethereum
+        submission = Result.failure(PriorSendUnresolved())
+        val vm = viewModel()
+        vm.onNextClick()
+        await { vm.errorLiveData.value != null && !vm.state.value.isLoading }
+        verify { resources.getString(R.string.send_prior_unresolved) }
+        verify(exactly = 0) { router.finishSendFlow() }
+    }
+
+    @Test fun `the payment of an unresolved send can be confirmed again to sign it with its nonce`() {
+        every { chain.ecosystem } returns Ecosystem.Ethereum
+        val journal = mockk<EvmSendJournal>()
+        every { journal.pending(any()) } returns "0x" + "d".repeat(64)
+        every { journal.replaceable(any()) } returns true
+        val vm = viewModel(journal = journal)
+        assertNull(vm.state.value.pendingEvmHash)
+        vm.onNextClick()
+        await { performed.size == 1 }
+    }
+
     @Test fun `reopened uncertain Ethereum confirmation is still blocked`() {
         val hash = "0x" + "b".repeat(64)
         val vm = viewModel(extras = mapOf("unknown_evm_hash" to hash), waitForReady = false)
@@ -360,6 +395,7 @@ class ConfirmSendViewModelCoverageTest {
         val hash = "0x" + "3".repeat(64)
         val journal = mockk<EvmSendJournal>()
         every { journal.pending(any()) } returns hash
+        every { journal.replaceable(any()) } returns false
         coEvery { journal.checkStatus(CHAIN, SENDER, "native", hash) } returnsMany listOf(
             EvmSendJournal.Status.Unknown, EvmSendJournal.Status.Pending, EvmSendJournal.Status.Confirmed
         )
@@ -382,6 +418,7 @@ class ConfirmSendViewModelCoverageTest {
         val hash = "0x" + "4".repeat(64)
         val journal = mockk<EvmSendJournal>()
         every { journal.pending(any()) } returns hash
+        every { journal.replaceable(any()) } returns false
         coEvery { journal.checkStatus(CHAIN, SENDER, "native", hash) } returns EvmSendJournal.Status.Replaced
         val vm = viewModel(waitForReady = false, journal = journal)
         await { vm.state.value.pendingEvmHash == hash }

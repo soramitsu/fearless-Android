@@ -1514,6 +1514,8 @@
     <string name="send_submitted_title">Trạng thái thanh toán</string>
     <string name="send_submitted_message">Kiểm tra xác nhận trong Thanh toán gần đây trên màn hình số dư hoặc trình khám phá. Không tạo lại thanh toán này khi chưa biết kết quả.</string>
     <string name="send_existing_pending">Cần kiểm tra thanh toán trước đó. Mở Thanh toán gần đây trên màn hình số dư để xem số tiền gốc và gửi lại đúng thanh toán đó. Báo giá mới này sẽ không được gửi.</string>
+    <string name="send_prior_unresolved">Thanh toán trước đó từ tài khoản này chưa hoàn tất nên thanh toán này chưa được gửi. Hãy chờ hoàn tất rồi thử lại.</string>
+    <string name="send_prior_went_through">Thanh toán trước đó từ tài khoản này đã thành công nên thanh toán này chưa được gửi. Hãy kiểm tra số dư trước khi gửi lại.\n\n%1$s</string>
     <string name="send_review_changed">Ví, phí, số dư hoặc báo giá đã thay đổi. Quay lại màn hình số tiền và kiểm tra lại thanh toán.</string>
     <string name="send_pending_network_unavailable">Không thể xác minh mạng ban đầu của khoản thanh toán đã lưu này. Khoản thanh toán vẫn được giữ trên thiết bị này. Hiện không thể kiểm tra trạng thái hoặc gửi lại.</string>
     <string name="send_unsupported_account">Tài khoản hoặc token này không thể gửi bằng ví này.</string>

@@ -1593,6 +1593,8 @@
     <string name="send_submitted_title">Payment status</string>
     <string name="send_submitted_message">Check Recent payment on the balance screen or the explorer for confirmation status. Do not send this payment again while its outcome is unknown.</string>
     <string name="send_existing_pending">A previous payment needs a status check. Open Recent payment on the balance screen to review its original amount and retry the same payment. This new quote will not be sent.</string>
+    <string name="send_prior_unresolved">An earlier payment from this account has not settled yet, so this one was not sent. Wait for it to settle, then try again.</string>
+    <string name="send_prior_went_through">Your earlier payment from this account went through, so this one was not sent. Check your balance before sending again.\n\n%1$s</string>
     <string name="send_review_changed">The wallet, fee, balance or quote changed. Return to the amount screen and review the payment again.</string>
     <string name="send_pending_network_unavailable">The original network for this saved payment cannot be verified. The payment is kept on this device. Status checks and retries are unavailable.</string>
     <string name="send_unsupported_account">This account or token cannot send with this wallet.</string>

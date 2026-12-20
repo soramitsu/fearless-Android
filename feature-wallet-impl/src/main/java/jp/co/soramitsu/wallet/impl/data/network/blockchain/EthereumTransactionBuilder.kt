@@ -144,12 +144,12 @@ class EthereumTransactionBuilder(ethereumWebSocketConnection: EthereumChainConne
             ChainAssetType.BEP20 to erc20LegacyRawTransferCallBuilder
         )
 
-    fun build(transfer: Transfer): Result<RawTransaction> {
+    /** [nonce] signs the transfer again in place of a recorded one; otherwise the sender's pending nonce is used. */
+    fun build(transfer: Transfer, nonce: BigInteger? = null): Result<RawTransaction> {
         val (baseFeePerGas, maxPriorityFeePerGas) = getFees()
         val chainAsset = transfer.chainAsset
 
-        val nonce =
-            kotlin.runCatching {
+        val nonce = nonce ?: kotlin.runCatching {
                 web3j.ethGetTransactionCount(transfer.sender, DefaultBlockParameterName.PENDING)
                     .send().transactionCount
             }

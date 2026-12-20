@@ -26,6 +26,7 @@ import org.junit.Test
 import org.web3j.crypto.Hash
 import org.web3j.protocol.Web3j
 import org.web3j.protocol.core.DefaultBlockParameter
+import org.web3j.protocol.core.DefaultBlockParameterName
 import org.web3j.protocol.core.Request
 import org.web3j.protocol.core.Response
 import org.web3j.protocol.core.methods.response.EthBlock
@@ -380,6 +381,96 @@ class EvmSendJournalTest {
             }
         })
         return candidate
+    }
+
+    @Test fun anotherPaymentOfTheSenderIsRefusedWhileOneIsUnknownAndTheSameOneIsSignedAgainWithItsNonce() = runBlocking {
+        unknown()
+        latestNonce("0x9")
+        val other = transfer.copy(amount = BigDecimal("1.5"))
+        assertEquals(SendGateDecision.REFUSE, journal.admit("1", sender, journal.intentOf(other)))
+        assertEquals(SendGateDecision.REFUSE, journal.admit("1", sender, EvmSendJournal.intentOf("nft", "contract", "1")))
+        assertThrows(PriorSendUnresolved::class.java) { journal.submit(other, web3, nonce + BigInteger.ONE) { error("must not sign") } }
+        assertFalse(journal.replaceable(other))
+        assertTrue(journal.replaceable(transfer))
+
+        val same = journal.admit("1", sender, journal.intentOf(transfer))
+        assertEquals(SendGateDecision(SendGateDecision.Action.RESEND_SAME, nonce = nonce), same)
+        assertThrows(EvmBroadcastUnknown::class.java) { journal.submit(transfer, web3, nonce + BigInteger.ONE) { error("must not sign") } }
+        val copy = "0xabcdef"
+        every { web3.ethSendRawTransaction(copy) } returns request(EthSendTransaction().apply { result = Hash.sha3(copy) })
+        assertEquals(Hash.sha3(copy), journal.submit(transfer, web3, nonce) { copy })
+
+        // The node took a copy: the payment is no longer unknown and the sender may send again.
+        assertNull(journal.pending(transfer))
+        assertEquals(SendGateDecision.SEND, journal.admit("1", sender, journal.intentOf(other)))
+        verify(exactly = 1) { web3.ethSendRawTransaction(signed) }
+    }
+
+    @Test fun aCopyThatWentThroughIsReportedOnceThenTheSenderMaySendAgain() = runBlocking {
+        unknown()
+        latestNonce("0xa")
+        receipt(hash, "0x1")
+        val pending = OperationLocal.manualTransfer(hash, sender, "1", "ETH", BigInteger.TEN, sender, recipient,
+            null, OperationLocal.Status.PENDING, OperationLocal.Source.APP)
+        coEvery { operations.getOperation(hash) } returns pending
+        val other = transfer.copy(amount = BigDecimal("2"))
+
+        val decision = journal.admit("1", sender, journal.intentOf(other))
+
+        assertEquals(SendGateDecision(SendGateDecision.Action.ALREADY_SENT, clear = true, hash = hash), decision)
+        coVerify { operations.insert(pending.copy(status = OperationLocal.Status.COMPLETED)) }
+        assertNull(journal.pending(transfer))
+        assertTrue(journal.hashes("1", sender, "ETH").isEmpty())
+        assertEquals(SendGateDecision.SEND, journal.admit("1", sender, journal.intentOf(other)))
+    }
+
+    @Test fun aRevertedCopyOrAPassedNonceLetsTheNextSendGoOn() = runBlocking {
+        unknown()
+        latestNonce("0x9")
+        receipt(hash, "0x0")
+        assertEquals(SendGateDecision(SendGateDecision.Action.SEND, clear = true), journal.admit("1", sender, "f".repeat(64)))
+        assertNull(journal.pending(transfer))
+
+        every { web3.ethSendRawTransaction(signed) } throws java.io.IOException("no reply")
+        every { web3.ethGetTransactionReceipt(hash) } returns request(EthGetTransactionReceipt())
+        assertThrows(EvmBroadcastUnknown::class.java) { journal.submit(transfer, web3, nonce) { signed } }
+        latestNonce("0xa")
+        assertEquals(SendGateDecision(SendGateDecision.Action.SEND, clear = true), journal.admit("1", sender, "f".repeat(64)))
+    }
+
+    @Test fun aLookupFailureOrAnotherNetworkRefusesAndKeepsTheRecord() = runBlocking {
+        unknown()
+        every { web3.ethGetTransactionCount(sender, DefaultBlockParameterName.LATEST) } throws java.io.IOException("offline")
+        assertEquals(SendGateDecision.REFUSE, journal.admit("1", sender, "f".repeat(64)))
+        latestNonce("0xa")
+        every { web3.ethChainId() } returns request(EthChainId().apply { result = "0x38" })
+        assertEquals(SendGateDecision.REFUSE, journal.admit("1", sender, "f".repeat(64)))
+        assertEquals(hash, journal.pending(transfer))
+        // Other senders and networks are not held.
+        assertEquals(SendGateDecision.SEND, journal.admit("1", recipient, "f".repeat(64)))
+        assertEquals(SendGateDecision.SEND, journal.admit("2", sender, "f".repeat(64)))
+    }
+
+    @Test fun aDefiniteRefusalDropsTheRecord() {
+        every { web3.ethSendRawTransaction(signed) } returns request(
+            EthSendTransaction().apply { error = Response.Error(-32_000, "insufficient funds") }
+        )
+        assertThrows(EthereumRequestError::class.java) { journal.submit(transfer, web3, nonce) { signed } }
+        assertEquals(SendGateDecision.SEND, runBlocking { journal.admit("1", sender, "f".repeat(64)) })
+        assertNull(journal.pending(transfer))
+    }
+
+    @Test fun aSettledStatusCheckAlsoReleasesTheGate() = runBlocking {
+        unknown()
+        receipt(hash, "0x1")
+        assertEquals(EvmSendJournal.Status.Confirmed, journal.checkStatus("1", sender, "ETH", hash))
+        assertEquals(SendGateDecision.SEND, journal.admit("1", sender, "f".repeat(64)))
+    }
+
+    private fun latestNonce(value: String) {
+        every { web3.ethGetTransactionCount(sender, DefaultBlockParameterName.LATEST) } returns request(
+            EthGetTransactionCount().apply { result = value }
+        )
     }
 
     private fun unknown() {

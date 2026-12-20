@@ -52,6 +52,8 @@ import jp.co.soramitsu.wallet.api.domain.fromValidationResult
 import jp.co.soramitsu.wallet.api.presentation.mixin.TransferValidityChecks
 import jp.co.soramitsu.wallet.impl.data.mappers.mapAssetToAssetModel
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmBroadcastUnknown
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendUnresolved
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendWentThrough
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmFeeChanged
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmSendJournal
 import jp.co.soramitsu.wallet.impl.presentation.send.evmStatusMessage
@@ -206,7 +208,8 @@ class ConfirmSendViewModel @Inject constructor(
                     requireDraftWallet()
                     val sender = requireNotNull(currentAccountAddress(transferDraft.assetPayload.chainId))
                     val draft = Transfer(sender, transferDraft.recipientAddress, transferDraft.amount, asset.token.configuration)
-                    val pending = withContext(Dispatchers.IO) { evmJournal.pending(draft) }
+                    // The payment of the sender's unresolved send is signed again with its nonce, so it may be confirmed.
+                    val pending = withContext(Dispatchers.IO) { evmJournal.pending(draft)?.takeUnless { evmJournal.replaceable(draft) } }
                     if (pending != null && submissionState.compareAndSet(SubmissionState.Ready, SubmissionState.Unknown)) {
                         retainUnknown(pending)
                     }
@@ -582,6 +585,18 @@ class ConfirmSendViewModel @Inject constructor(
             if (error is EvmBroadcastUnknown) {
                 // No failure cue and no second submission from this confirmation, including after recreation.
                 retainUnknown(error.transactionHash)
+                return
+            }
+            if (error is PriorSendWentThrough) {
+                // Reported once: the earlier send went through, so this one stops here and is not sent.
+                submissionState.value = SubmissionState.Complete
+                showMessage(resourceManager.getString(R.string.send_prior_went_through, error.transactionHash))
+                router.finishSendFlow()
+                return
+            }
+            if (error is PriorSendUnresolved) {
+                TransferSeal.failed(TransferSeal.nowMs())
+                showError(resourceManager.getString(R.string.send_prior_unresolved))
                 return
             }
             if (error is EvmFeeChanged) {

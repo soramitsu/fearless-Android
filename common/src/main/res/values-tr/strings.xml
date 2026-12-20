@@ -1566,6 +1566,8 @@
     <string name="send_submitted_title">Ödeme durumu</string>
     <string name="send_submitted_message">Onay durumunu bakiye ekranındaki Son ödeme bölümünden veya gezginden kontrol edin. Sonuç bilinmiyorken bu ödemeyi yeniden oluşturmayın.</string>
     <string name="send_existing_pending">Önceki bir ödemenin durumu kontrol edilmeli. Orijinal tutarı incelemek ve aynı ödemeyi yeniden göndermek için bakiye ekranında Son ödeme bölümünü açın. Bu yeni hesaplama gönderilmeyecek.</string>
+    <string name="send_prior_unresolved">Bu hesaptan yapılan önceki ödeme henüz kesinleşmedi, bu yüzden bu ödeme gönderilmedi. Kesinleşmesini bekleyip tekrar deneyin.</string>
+    <string name="send_prior_went_through">Bu hesaptan yapılan önceki ödemeniz gerçekleşti, bu yüzden bu ödeme gönderilmedi. Tekrar göndermeden önce bakiyenizi kontrol edin.\n\n%1$s</string>
     <string name="send_review_changed">Cüzdan, ücret, bakiye veya hesaplama değişti. Tutar ekranına dönüp ödemeyi yeniden inceleyin.</string>
     <string name="send_pending_network_unavailable">Kaydedilen bu ödemenin asıl ağı doğrulanamıyor. Ödeme bu cihazda saklanır. Durum kontrolü ve yeniden gönderme kullanılamıyor.</string>
     <string name="send_unsupported_account">Bu hesap veya token bu cüzdanla gönderim yapamaz.</string>

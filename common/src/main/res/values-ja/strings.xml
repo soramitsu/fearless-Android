@@ -1555,6 +1555,8 @@
     <string name="send_submitted_title">送金の状態</string>
     <string name="send_submitted_message">残高画面の「最近の送金」またはエクスプローラーで承認状態を確認してください。結果が不明な間、この送金を再作成しないでください。</string>
     <string name="send_existing_pending">以前の送金の状態を確認する必要があります。残高画面の「最近の送金」で元の金額を確認し、同じ送金を再送できます。この新しい見積もりは送信されません。</string>
+    <string name="send_prior_unresolved">このアカウントからの以前の送金がまだ確定していないため、今回の送金は送信されませんでした。確定してから再度お試しください。</string>
+    <string name="send_prior_went_through">このアカウントからの以前の送金は完了しているため、今回の送金は送信されませんでした。再送信する前に残高を確認してください。\n\n%1$s</string>
     <string name="send_review_changed">ウォレット、手数料、残高、または見積もりが変わりました。金額画面に戻り、送金内容を再確認してください。</string>
     <string name="send_pending_network_unavailable">この保存済みの送金の元のネットワークを確認できません。送金の記録はこの端末に保持されます。状態の確認や再送はできません。</string>
     <string name="send_unsupported_account">このアカウントまたはトークンはこのウォレットから送金できません。</string>

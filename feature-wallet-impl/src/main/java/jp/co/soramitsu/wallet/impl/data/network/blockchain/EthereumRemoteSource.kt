@@ -93,7 +93,18 @@ class EthereumRemoteSource(
         withContext(Dispatchers.IO) {
             val journal = requireNotNull(sendJournal)
             if (chain.id != transfer.chainAsset.chainId) return@withContext Result.failure("Payment network changed")
-            journal.pending(transfer)?.let { return@withContext Result.failure(EvmBroadcastUnknown(it)) }
+            // One unresolved send per sender and network: only the same payment, with its nonce, may follow it.
+            val gate = journal.admit(chain.id, transfer.sender, journal.intentOf(transfer))
+            val replacementNonce = when (gate.action) {
+                SendGateDecision.Action.ALREADY_SENT -> return@withContext Result.failure(PriorSendWentThrough(requireNotNull(gate.hash)))
+                // The same payment keeps its own uncertain display; any other one is refused with a fixed message.
+                SendGateDecision.Action.REFUSE ->
+                    return@withContext Result.failure(journal.pending(transfer)?.let(::EvmBroadcastUnknown) ?: PriorSendUnresolved())
+                SendGateDecision.Action.RESEND_SAME -> requireNotNull(gate.nonce)
+                SendGateDecision.Action.SEND -> null
+            }
+            // A status record without a gate record is from before the gate: it still blocks the same payment.
+            if (replacementNonce == null) journal.pending(transfer)?.let { return@withContext Result.failure(EvmBroadcastUnknown(it)) }
             val connection = ethereumConnectionPool.await(chain.id)
                 ?: return@withContext Result.failure("There is no connection created for chain ${chain.name}, ${chain.id}")
 
@@ -104,7 +115,7 @@ class EthereumRemoteSource(
 
             val builder = EthereumTransactionBuilder(connection)
             val rawTransaction =
-                builder.build(transfer).onFailure { return@withContext Result.failure(it) }
+                builder.build(transfer, replacementNonce).onFailure { return@withContext Result.failure(it) }
                     .requireValue()
 
             // A token can use a different precision from the network currency used to pay for gas.
@@ -122,7 +133,7 @@ class EthereumRemoteSource(
                 }
             }
                 .getOrElse {
-                    if (it is EvmBroadcastUnknown) return@withContext Result.failure(it)
+                    if (it is EvmBroadcastUnknown || it is PriorSendUnresolved) return@withContext Result.failure(it)
                     if (it is kotlinx.coroutines.CancellationException) throw it
                     return@withContext Result.failure("Error ethSendRawTransaction for chain ${chain.name}, ${chain.id}, error: ${it.message ?: it}")
                 }

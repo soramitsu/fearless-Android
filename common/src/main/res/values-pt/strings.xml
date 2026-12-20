@@ -1631,6 +1631,8 @@
     <string name="send_submitted_title">Estado do pagamento</string>
     <string name="send_submitted_message">Verifique Pagamento recente na tela de saldo ou o explorador para saber se houve confirmação. Não envie este pagamento novamente enquanto o resultado for desconhecido.</string>
     <string name="send_existing_pending">Um pagamento anterior precisa ser verificado. Abra Pagamento recente na tela de saldo para conferir o valor original e reenviar o mesmo pagamento. Esta nova cotação não será enviada.</string>
+    <string name="send_prior_unresolved">Um pagamento anterior desta conta ainda não foi concluído, então este não foi enviado. Aguarde a conclusão e tente novamente.</string>
+    <string name="send_prior_went_through">Seu pagamento anterior desta conta foi concluído, então este não foi enviado. Confira seu saldo antes de enviar novamente.\n\n%1$s</string>
     <string name="send_review_changed">A carteira, a taxa, o saldo ou a cotação mudou. Volte à tela de valor e revise o pagamento novamente.</string>
     <string name="send_pending_network_unavailable">Não é possível verificar a rede original deste pagamento salvo. O pagamento é mantido neste dispositivo. A consulta de status e o reenvio estão indisponíveis.</string>
     <string name="send_unsupported_account">Esta conta ou este token não pode enviar com esta carteira.</string>

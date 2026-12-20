@@ -1,6 +1,7 @@
 package jp.co.soramitsu.wallet.impl.data.network.blockchain
 
 import java.math.BigInteger
+import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
 import jp.co.soramitsu.common.data.network.send.WalletSendJournal.Companion.scopeHash
@@ -17,11 +18,16 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.web3j.crypto.Hash
 import org.web3j.protocol.Web3j
+import org.web3j.protocol.core.DefaultBlockParameterName
 import org.web3j.utils.Numeric
 
 /**
  * Keeps public transaction hashes, nonces and digests of payment details, never signed bytes.
  * A new fee, nonce, draft ID or address casing must not bypass a previous uncertain submission.
+ *
+ * Every EVM send of a sender on a network also goes through one gate record ([EvmPendingSend]) from before it is
+ * handed to a node until it settles: meanwhile only the same payment may be signed again, with the recorded nonce,
+ * and any other send of that sender is refused ([decideEvmSend]).
  */
 @Singleton
 class EvmSendJournal @Inject constructor(
@@ -38,6 +44,9 @@ class EvmSendJournal @Inject constructor(
     private fun key(chainId: String, sender: String, assetId: String): String =
         "evm.pending.v1." + scopeHash(listOf(chainId, sender.lowercase(), assetId.lowercase()).joinToString("\n"))
 
+    private fun gateKey(chainId: String, sender: String): String =
+        "evm.gate.v1." + scopeHash(chainId + "\n" + sender.lowercase())
+
     private fun Transfer.scope() = key(chainAsset.chainId, sender, chainAsset.id)
     private fun Transfer.intent() = scopeHash(recipient.lowercase() + "\n" + amountInPlanks)
 
@@ -53,11 +62,36 @@ class EvmSendJournal @Inject constructor(
         return records
     }
 
-    // Write the nonce alongside the original v1 record. Old hash-only payments remain readable.
-    private fun persist(key: String, records: Map<String, String>, hash: String, nonce: BigInteger?) {
-        val value = records.takeUnless { it.isEmpty() }?.entries?.joinToString("\n") { it.key + " " + it.value }
-        val nonceKey = "$key.nonce.$hash"
-        val fields = mapOf(key to value, nonceKey to nonce?.let { "$it " + scopeHash("$nonceKey $it") })
+    private fun readGate(key: String): EvmPendingSend? {
+        check(key !in failedWrites)
+        val encoded = preferences.getString(key) ?: return null
+        val (intent, nonce, asset, hashes) = checkNotNull(GATE_RECORD.matchEntire(encoded)).destructured
+        val copies = hashes.split(',')
+        check(copies.size == copies.toSet().size)
+        return EvmPendingSend(
+            intent = intent,
+            nonce = nonce.toBigInteger().also { check(it < EXHAUSTED_NONCE) },
+            hashes = copies,
+            assetId = asset.takeIf { it != NO_ASSET }?.let {
+                Numeric.hexStringToByteArray(it).decodeToString(throwOnInvalidSequence = true)
+            }
+        )
+    }
+
+    private fun encodeGate(record: EvmPendingSend): String {
+        val asset = record.assetId?.let { Numeric.toHexStringNoPrefix(it.encodeToByteArray()) } ?: NO_ASSET
+        return listOf(record.intent, record.nonce.toString(), asset, record.hashes.joinToString(","))
+            .joinToString(" ")
+            .also { check(GATE_RECORD.matches(it)) }
+    }
+
+    private fun encodeRecords(records: Map<String, String>): String? =
+        records.takeUnless { it.isEmpty() }?.entries?.joinToString("\n") { it.key + " " + it.value }
+
+    private fun nonceValue(nonceKey: String, nonce: BigInteger) = "$nonce " + scopeHash("$nonceKey $nonce")
+
+    /** One durable write of every field; null removes a key. A failed write blocks its keys until restart. */
+    private fun write(fields: Map<String, String?>) {
         val success = try {
             val updates = fields.mapNotNull { (k, v) -> v?.let { k to it } }.toMap()
             preferences.replaceStringsDurably(updates, fields.keys - updates.keys) &&
@@ -66,7 +100,7 @@ class EvmSendJournal @Inject constructor(
             false
         }
         if (!success) {
-            failedWrites += key
+            failedWrites += fields.keys
             error("Could not save the transaction status")
         }
     }
@@ -77,46 +111,173 @@ class EvmSendJournal @Inject constructor(
         val nonceKey = "$key.nonce.$hash"
         val metadata = preferences.getString(nonceKey) ?: return null
         val nonce = metadata.substringBefore(' ').toBigIntegerOrNull() ?: return null
-        return nonce.takeIf { it.signum() >= 0 && it < EXHAUSTED_NONCE && metadata == "$it " + scopeHash("$nonceKey $it") }
+        return nonce.takeIf { it.signum() >= 0 && it < EXHAUSTED_NONCE && metadata == nonceValue(nonceKey, it) }
     }
 
     /** Another draft for the same transfer must check this hash before signing. */
     @Synchronized
     fun pending(transfer: Transfer): String? = read(transfer.scope())[transfer.intent()]
 
+    /**
+     * True when [transfer] is the payment of the sender's unresolved send, so that a new review signs it again with
+     * the recorded nonce and at most one of the copies can land.
+     */
+    @Synchronized
+    fun replaceable(transfer: Transfer): Boolean {
+        val hash = pending(transfer) ?: return false
+        val record = readGate(gateKey(transfer.chainAsset.chainId, transfer.sender)) ?: return false
+        return record.intent == intentOf(transfer) && hash in record.hashes && record.hashes.size < EVM_MAX_COPIES
+    }
+
     /** Status checks stay accessible from the asset even if the original balance is now spent. */
     @Synchronized
     fun hashes(chainId: String, sender: String, assetId: String): List<String> =
         read(key(chainId, sender, assetId)).values.toList()
+
+    /** The gate identity of a wallet payment: its network, asset, recipient and amount. */
+    fun intentOf(transfer: Transfer): String = intentOf(
+        WALLET, transfer.chainAsset.chainId, transfer.chainAsset.id.lowercase(), transfer.recipient.lowercase(),
+        transfer.amountInPlanks.toString()
+    )
+
+    /**
+     * Decides whether [intent] may be signed now for [sender] on [chainId] ([decideEvmSend]). With a record, a node
+     * is asked for the sender's latest nonce and then for the receipt of each recorded copy. A record the decision
+     * resolves is dropped here, with its wallet status records and history rows.
+     */
+    suspend fun admit(chainId: String, sender: String, intent: String): SendGateDecision = withContext(Dispatchers.IO) {
+        val key = gateKey(chainId, sender)
+        val record = synchronized(this@EvmSendJournal) { readGate(key) } ?: return@withContext SendGateDecision.SEND
+        val decision = decideEvmSend(record, intent, lookup(chainId, sender, record))
+        currentCoroutineContext().ensureActive()
+        if (!decision.clear) return@withContext decision
+        synchronized(this@EvmSendJournal) {
+            // Another send may have changed the record meanwhile; only this exact record is resolved.
+            if (readGate(key) != record) return@withContext SendGateDecision.REFUSE
+            val fields = mutableMapOf<String, String?>(key to null)
+            record.assetId?.let { asset ->
+                val scope = key(chainId, sender, asset)
+                fields[scope] = encodeRecords(read(scope).filterValues { it !in record.hashes })
+                record.hashes.forEach { fields["$scope.nonce.$it"] = null }
+            }
+            write(fields)
+        }
+        if (record.assetId != null) {
+            val went = decision.action == SendGateDecision.Action.ALREADY_SENT
+            record.hashes.forEach { hash ->
+                val status = if (went && hash == decision.hash) OperationLocal.Status.COMPLETED else OperationLocal.Status.FAILED
+                runCatching { closeHistoryRow(chainId, sender, record.assetId, hash, status) }
+                    .onFailure { if (it is CancellationException) throw it }
+            }
+        }
+        decision
+    }
+
+    private suspend fun lookup(chainId: String, sender: String, record: EvmPendingSend): EvmGateLookup = try {
+        withTimeoutOrNull(LOOKUP_TIMEOUT_MS) {
+            val web3 = pool.awaitTransactionNode(chainId)?.first ?: return@withTimeoutOrNull null
+            val network = chainId.toBigInteger()
+            if (Numeric.decodeQuantity(web3.ethChainId().send().resultOrThrow()) != network) return@withTimeoutOrNull null
+            // The nonce first: a copy included after this read still shows its receipt below.
+            val latest = Numeric.decodeQuantity(
+                web3.ethGetTransactionCount(sender, DefaultBlockParameterName.LATEST).send().resultOrThrow()
+            )
+            val receipts = record.hashes.map { web3.receiptOf(sender, it) ?: return@withTimeoutOrNull null }
+            if (Numeric.decodeQuantity(web3.ethChainId().send().resultOrThrow()) != network) return@withTimeoutOrNull null
+            EvmGateLookup.Read(latest, receipts)
+        } ?: EvmGateLookup.Failed
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        EvmGateLookup.Failed
+    }
+
+    /** Null when the answer cannot be trusted: a receipt of another transaction or sender, or an unknown status. */
+    private fun Web3j.receiptOf(sender: String, hash: String): EvmReceipt? {
+        val receipt = ethGetTransactionReceipt(hash).send().resultOrThrow() ?: return EvmReceipt.NONE
+        if (!isCanonicalReceipt(receipt, sender, hash)) return null
+        return when (receipt.status) {
+            "0x1" -> EvmReceipt.SUCCEEDED
+            "0x0" -> EvmReceipt.REVERTED
+            else -> null
+        }
+    }
+
+    /** The record after [hash] is added: the first copy of a send, or another copy of the recorded one. */
+    private fun gateCopy(record: EvmPendingSend?, intent: String, nonce: BigInteger, hash: String, assetId: String?): EvmPendingSend {
+        if (record == null) return EvmPendingSend(intent, nonce, listOf(hash), assetId)
+        check(record.intent == intent && record.nonce == nonce && record.assetId == assetId)
+        if (hash in record.hashes) return record
+        check(record.hashes.size < EVM_MAX_COPIES)
+        return record.copy(hashes = record.hashes + hash)
+    }
 
     /** Atomically test, sign and retain the hash before handing the transaction to the node. */
     internal fun submit(transfer: Transfer, node: Web3j, nonce: BigInteger, sign: () -> String): String {
         require(nonce.signum() >= 0 && nonce < EXHAUSTED_NONCE)
         val key = transfer.scope()
         val intent = transfer.intent()
+        val gateIntent = intentOf(transfer)
+        val chainId = transfer.chainAsset.chainId
+        val gate = gateKey(chainId, transfer.sender)
         val (signed, hash) = synchronized(this) {
             val prior = read(key)
-            prior[intent]?.let { throw EvmBroadcastUnknown(it) }
+            val record = readGate(gate)
+            // Only the recorded payment, signed again with its nonce, may follow an uncertain submission.
+            val replacing = prior[intent]?.let { previous ->
+                if (record?.intent != gateIntent || record.nonce != nonce || previous !in record.hashes) {
+                    throw EvmBroadcastUnknown(previous)
+                }
+                true
+            } ?: false
+            if (record != null && (record.intent != gateIntent || record.nonce != nonce || record.hashes.size >= EVM_MAX_COPIES)) {
+                throw PriorSendUnresolved()
+            }
             val bytes = sign()
             val hash = Hash.sha3(bytes)
-            persist(key, prior + (intent to hash), hash, nonce)
+            val fields = mutableMapOf<String, String?>(
+                gate to encodeGate(gateCopy(record, gateIntent, nonce, hash, transfer.chainAsset.id))
+            )
+            // The status record keeps the first copy: a check of it also covers the copies signed after it.
+            if (!replacing) {
+                val nonceKey = "$key.nonce.$hash"
+                fields[key] = encodeRecords(prior + (intent to hash))
+                fields[nonceKey] = nonceValue(nonceKey, nonce)
+            }
+            write(fields)
             bytes to hash
         }
         val result = try {
-            node.broadcastEvmTransaction(transfer.chainAsset.chainId, signed)
+            node.broadcastEvmTransaction(chainId, signed)
         } catch (refusal: EthereumRequestError) {
-            release(key, hash)
+            release(key, gate, hash, accepted = false)
             throw refusal
         }
         // A cleanup failure cannot turn a known acceptance into an invitation to send again.
-        runCatching { release(key, hash) }
+        runCatching { release(key, gate, hash, accepted = true) }
         return result
     }
 
+    /**
+     * Drops [hash] from its asset's status records. A node that took it, or a settled status, resolves the whole gate
+     * record with every copy; a definite refusal drops only that copy.
+     */
     @Synchronized
-    private fun release(key: String, hash: String) {
+    private fun release(key: String, gate: String, hash: String, accepted: Boolean) {
+        val record = readGate(gate)?.takeIf { hash in it.hashes }
+        val copies = if (accepted && record != null) record.hashes.toSet() else setOf(hash)
         val records = read(key)
-        if (hash in records.values) persist(key, records.filterValues { it != hash }, hash, null)
+        val fields = mutableMapOf<String, String?>()
+        val remaining = records.filterValues { it !in copies }
+        if (remaining.size != records.size) {
+            fields[key] = encodeRecords(remaining)
+            records.values.filter { it in copies }.forEach { fields["$key.nonce.$it"] = null }
+        }
+        record?.let {
+            val left = it.hashes - hash
+            fields[gate] = if (accepted || left.isEmpty()) null else encodeGate(it.copy(hashes = left))
+        }
+        if (fields.isNotEmpty()) write(fields)
     }
 
     /** Read only. Never use a missing lookup, nonce advance or timeout as proof of non-execution. */
@@ -152,19 +313,34 @@ class EvmSendJournal @Inject constructor(
         } catch (_: Exception) {
             return@withContext Status.Unknown
         }
-        operations.getOperation(hash)?.takeIf {
-            it.chainId == chainId && it.chainAssetId.equals(assetId, true) && it.address.equals(sender, true) &&
-                it.source == OperationLocal.Source.APP && it.status == OperationLocal.Status.PENDING
-        }?.let { row ->
-            operations.insert(row.copy(status = if (status == Status.Confirmed) OperationLocal.Status.COMPLETED else OperationLocal.Status.FAILED))
-        }
-        release(key, hash)
+        closeHistoryRow(
+            chainId, sender, assetId, hash,
+            if (status == Status.Confirmed) OperationLocal.Status.COMPLETED else OperationLocal.Status.FAILED
+        )
+        release(key, gateKey(chainId, sender), hash, accepted = true)
         status
     }
 
-    private companion object {
+    private suspend fun closeHistoryRow(chainId: String, sender: String, assetId: String, hash: String, status: OperationLocal.Status) {
+        operations.getOperation(hash)?.takeIf {
+            it.chainId == chainId && it.chainAssetId.equals(assetId, true) && it.address.equals(sender, true) &&
+                it.source == OperationLocal.Source.APP && it.status == OperationLocal.Status.PENDING
+        }?.let { row -> operations.insert(row.copy(status = status)) }
+    }
+
+    companion object {
         // EIP-2681 allows this account nonce, but a transaction may not consume it.
-        val EXHAUSTED_NONCE: BigInteger = BigInteger.ONE.shiftLeft(64) - BigInteger.ONE
-        val RECORD = Regex("[0-9a-f]{64} 0x[0-9a-f]{64}")
+        private val EXHAUSTED_NONCE: BigInteger = BigInteger.ONE.shiftLeft(64) - BigInteger.ONE
+        private val RECORD = Regex("[0-9a-f]{64} 0x[0-9a-f]{64}")
+        private val GATE_RECORD =
+            Regex("([0-9a-f]{64}) (0|[1-9][0-9]{0,19}) (-|(?:[0-9a-f]{2}){1,256}) (0x[0-9a-f]{64}(?:,0x[0-9a-f]{64}){0,7})")
+        private const val NO_ASSET = "-"
+        private const val WALLET = "wallet"
+        private const val LOOKUP_TIMEOUT_MS = 20_000L
+
+        /** A digest of the fields that make two sends the same payment; no address is kept in the clear. */
+        fun intentOf(vararg fields: String): String = MessageDigest.getInstance("SHA-256")
+            .digest(fields.joinToString("\n") { "${it.length}:$it" }.encodeToByteArray())
+            .joinToString("") { "%02x".format(it) }
     }
 }

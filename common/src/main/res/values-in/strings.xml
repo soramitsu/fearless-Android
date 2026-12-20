@@ -1596,6 +1596,8 @@
     <string name="send_submitted_title">Status pembayaran</string>
     <string name="send_submitted_message">Periksa Pembayaran terakhir di layar saldo atau penjelajah untuk status konfirmasi. Jangan kirim pembayaran ini lagi selama hasilnya belum diketahui.</string>
     <string name="send_existing_pending">Pembayaran sebelumnya perlu diperiksa. Buka Pembayaran terakhir di layar saldo untuk melihat jumlah asli dan mengirim ulang pembayaran yang sama. Penawaran baru ini tidak akan dikirim.</string>
+    <string name="send_prior_unresolved">Pembayaran sebelumnya dari akun ini belum selesai, jadi pembayaran ini tidak dikirim. Tunggu hingga selesai, lalu coba lagi.</string>
+    <string name="send_prior_went_through">Pembayaran sebelumnya dari akun ini sudah berhasil, jadi pembayaran ini tidak dikirim. Periksa saldo Anda sebelum mengirim lagi.\n\n%1$s</string>
     <string name="send_review_changed">Dompet, biaya, saldo, atau penawaran berubah. Kembali ke layar jumlah dan tinjau pembayaran lagi.</string>
     <string name="send_pending_network_unavailable">Jaringan asal pembayaran tersimpan ini tidak dapat diverifikasi. Pembayaran tetap disimpan di perangkat ini. Pemeriksaan status dan pengiriman ulang tidak tersedia.</string>
     <string name="send_unsupported_account">Akun atau token ini tidak dapat mengirim dengan dompet ini.</string>
