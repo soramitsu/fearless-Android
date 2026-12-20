@@ -19,6 +19,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import java.math.BigDecimal
+import java.math.RoundingMode
 
 @Composable
 fun BasicNumberInput(
@@ -48,8 +49,9 @@ fun BasicNumberInput(
         value = text,
         onValueChange = { candidate ->
             val normalized = candidate.replace(',', '.').ifBlank { "" }
-            val amount = numberInputValue(normalized, precision, previous = text) ?: return@TextField
-            text = normalized
+            val accepted = numberInputEdit(normalized, precision, previous = text) ?: return@TextField
+            val amount = numberInputValue(accepted, precision) ?: return@TextField
+            text = accepted
             onValueChanged(amount)
         },
         enabled = enabled,
@@ -72,18 +74,34 @@ fun BasicNumberInput(
 }
 
 /**
- * The amount for the field's [text], or null when the edit must be refused. A blank field or a
+ * The text the field takes for an edit to [candidate], or null when the edit must be refused.
+ *
+ * Typing never goes past [precision] decimals. Deleting from the end of the [previous] text is
+ * always taken, cut to [precision] decimals, so a longer amount put in by the screen can still be
+ * shortened and the field never shows a digit that the amount it reports leaves out.
+ */
+internal fun numberInputEdit(candidate: String, precision: Int, previous: String = ""): String? {
+    val deletingFromEnd = candidate.length < previous.length && previous.startsWith(candidate)
+    val text = if (deletingFromEnd) withinPrecision(candidate, precision) else candidate
+    return text.takeIf { numberInputValue(it, precision) != null }
+}
+
+/**
+ * The amount for the field's [text], or null for text the field does not take. A blank field or a
  * lone separator is zero: every accepted edit reports an amount, so the amount sent can never be
  * an earlier one that the field no longer shows.
- *
- * Typing never goes past [precision] decimals. Only deleting from the end of the [previous] text
- * may leave more, so a longer amount put in by the screen can still be shortened.
  */
-internal fun numberInputValue(text: String, precision: Int, previous: String = ""): BigDecimal? {
+internal fun numberInputValue(text: String, precision: Int): BigDecimal? {
     if (text.isEmpty() || text == ".") return BigDecimal.ZERO
-    val deletingFromEnd = text.length < previous.length && previous.startsWith(text)
-    if (!deletingFromEnd && !text.matches(Regex("""\d*(\.\d{0,$precision})?"""))) return null
+    if (!text.matches(Regex("""\d*(\.\d{0,$precision})?"""))) return null
     return text.toBigDecimalOrNull()
+}
+
+/** [text] without the decimals past [precision]. */
+private fun withinPrecision(text: String, precision: Int): String {
+    val separator = text.indexOf('.')
+    if (separator < 0) return text
+    return text.substring(0, minOf(text.length, separator + 1 + maxOf(precision, 0)))
 }
 
 /**
@@ -94,6 +112,8 @@ internal fun numberInputText(text: String, initial: BigDecimal, precision: Int):
     return if (numberInputValue(text, precision)?.compareTo(initial) == 0) {
         text
     } else {
-        initial.stripTrailingZeros().toPlainString()
+        // An amount with more decimals than the asset is sent cut down to the asset's precision,
+        // so that is what the field shows.
+        initial.setScale(maxOf(precision, 0), RoundingMode.DOWN).stripTrailingZeros().toPlainString()
     }
 }
