@@ -16,6 +16,9 @@ class PasskeyBackupHeadDescriptor(
         // The owner authority stores revisions and key epochs as JavaScript safe integers, so it never commits a
         // head above 2^53 - 1.
         require(headRevision <= MAX_SAFE_INTEGER && keyEpoch <= MAX_SAFE_INTEGER) { "Invalid backup head range" }
+        // The authority commits the first head at key epoch 1 and raises the epoch by at most one per commit, so no
+        // head's key epoch exceeds its revision.
+        require(keyEpoch <= headRevision) { "Backup head history mismatch" }
         PasskeyBackupGenerationFormat.requireSha256(bundleSha256)
         GoogleDriveGenerationResponse.requireFileId(driveFileId)
         // The FPBKGEN1 context validator owns generation, parent, epoch and account rules.

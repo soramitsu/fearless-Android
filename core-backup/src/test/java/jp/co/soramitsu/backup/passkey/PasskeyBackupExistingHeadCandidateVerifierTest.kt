@@ -60,11 +60,11 @@ class PasskeyBackupExistingHeadCandidateVerifierTest {
         val head = PasskeyBackupAuthenticatedHead(
             context.ownerSubject, context.backupNamespace,
             PasskeyBackupHeadDescriptor(
-                6, 5, "d".repeat(64), identifier(5), "a".repeat(64), 7,
+                6, 5, "d".repeat(64), identifier(5), "a".repeat(64), 6,
                 "old-drive-current", context.storageAccountBinding
             ),
             PasskeyBackupHeadDescriptor(
-                5, 4, "c".repeat(64), identifier(4), "d".repeat(64), 7,
+                5, 4, "c".repeat(64), identifier(4), "d".repeat(64), 5,
                 "old-drive-previous", context.storageAccountBinding
             ),
             context.ownerSubject, context.backupNamespace, context.storageAccountBinding
@@ -138,7 +138,7 @@ class PasskeyBackupExistingHeadCandidateVerifierTest {
                     fixture.context.ownerSubject, fixture.context.backupNamespace,
                     PasskeyBackupHeadDescriptor(
                         6, 5, "d".repeat(64), identifier(8), "e".repeat(64),
-                        7, "rival-drive", fixture.context.storageAccountBinding
+                        6, "rival-drive", fixture.context.storageAccountBinding
                     ),
                     fixture.head.previous,
                     fixture.context.ownerSubject, fixture.context.backupNamespace, fixture.context.storageAccountBinding

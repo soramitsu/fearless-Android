@@ -11,13 +11,13 @@ class PasskeyBackupAuthenticatedHeadTest {
     fun `the key epoch may stay or rise by one`() {
         pair(previousEpoch = 7, headEpoch = 7)
         pair(previousEpoch = 7, headEpoch = 8)
-        pair(previousEpoch = MAX_SAFE - 1, headEpoch = MAX_SAFE)
+        pair(previousEpoch = MAX_SAFE - 1, headEpoch = MAX_SAFE, revision = MAX_SAFE)
     }
 
     @Test
     fun `an epoch jump or drop is not a real history`() {
         for ((previousEpoch, headEpoch) in listOf(7L to 9L, 1L to MAX_SAFE, 8L to 7L)) {
-            assertBrokenHistory { pair(previousEpoch, headEpoch) }
+            assertBrokenHistory { pair(previousEpoch, headEpoch, revision = MAX_SAFE) }
         }
     }
 
@@ -35,6 +35,16 @@ class PasskeyBackupAuthenticatedHeadTest {
             val error = runCatching { descriptor(revision, parent, "d".repeat(64), epoch, "Q") }.exceptionOrNull()
             assertTrue(error is IllegalArgumentException)
             assertEquals("Invalid backup head range", error?.message)
+        }
+    }
+
+    @Test
+    fun `a key epoch never exceeds its revision`() {
+        // The epoch starts at 1 and rises at most one per commit.
+        descriptor(7, "a".repeat(64), "d".repeat(64), 7, "Q")
+        for ((revision, epoch) in listOf(1L to 2L, 6L to 7L, MAX_SAFE - 1 to MAX_SAFE)) {
+            val parent = if (revision == 1L) null else "a".repeat(64)
+            assertBrokenHistory { descriptor(revision, parent, "d".repeat(64), epoch, "Q") }
         }
     }
 
@@ -61,10 +71,15 @@ class PasskeyBackupAuthenticatedHeadTest {
         return PasskeyBackupAuthenticatedHead(OWNER, NAMESPACE, head, null, OWNER, NAMESPACE, BINDING)
     }
 
-    private fun pair(previousEpoch: Long, headEpoch: Long, sameDigest: Boolean = false): PasskeyBackupAuthenticatedHead {
+    private fun pair(
+        previousEpoch: Long,
+        headEpoch: Long,
+        revision: Long = 9,
+        sameDigest: Boolean = false
+    ): PasskeyBackupAuthenticatedHead {
         val previousDigest = "a".repeat(64)
-        val previous = descriptor(6, "b".repeat(64), previousDigest, previousEpoch, "E")
-        val head = descriptor(7, previousDigest, if (sameDigest) previousDigest else "d".repeat(64), headEpoch, "Q")
+        val previous = descriptor(revision - 1, "b".repeat(64), previousDigest, previousEpoch, "E")
+        val head = descriptor(revision, previousDigest, if (sameDigest) previousDigest else "d".repeat(64), headEpoch, "Q")
         return PasskeyBackupAuthenticatedHead(OWNER, NAMESPACE, head, previous, OWNER, NAMESPACE, BINDING)
     }
 

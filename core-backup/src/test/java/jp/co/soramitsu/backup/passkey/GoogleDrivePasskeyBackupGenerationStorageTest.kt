@@ -101,7 +101,7 @@ class GoogleDrivePasskeyBackupGenerationStorageTest {
         }
         val wrongParent = PasskeyBackupHeadDescriptor(
             6, 5, "b".repeat(64), "E".repeat(43), "d".repeat(64),
-            candidate.context.keyEpoch, "previous-drive-id", candidate.context.storageAccountBinding
+            candidate.context.keyEpoch - 1, "previous-drive-id", candidate.context.storageAccountBinding
         )
         fails {
             PasskeyBackupAuthenticatedHead(
@@ -486,7 +486,7 @@ class GoogleDrivePasskeyBackupGenerationStorageTest {
         val context = candidate.context
         val previous = PasskeyBackupHeadDescriptor(
             6, 5, "b".repeat(64), "E".repeat(43), "a".repeat(64),
-            context.keyEpoch, "previous-drive-id", context.storageAccountBinding
+            context.keyEpoch - 1, "previous-drive-id", context.storageAccountBinding
         )
         val current = PasskeyBackupHeadDescriptor(
             7, 6, context.parentHeadSha256, context.generationId, candidate.sha256,

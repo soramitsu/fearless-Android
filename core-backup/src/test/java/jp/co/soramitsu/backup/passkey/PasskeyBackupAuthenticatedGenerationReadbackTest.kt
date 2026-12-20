@@ -203,7 +203,7 @@ class PasskeyBackupAuthenticatedGenerationReadbackTest {
         private fun head(digest: String): PasskeyBackupAuthenticatedHead {
             val previous = PasskeyBackupHeadDescriptor(
                 6, 5, "b".repeat(64), "E".repeat(43), "a".repeat(64),
-                context.keyEpoch, "previous-drive-id", context.storageAccountBinding
+                context.keyEpoch - 1, "previous-drive-id", context.storageAccountBinding
             )
             val current = PasskeyBackupHeadDescriptor(
                 7, 6, context.parentHeadSha256, context.generationId, digest,
