@@ -214,6 +214,18 @@ class CrossChainConfirmViewModelCoverageTest {
     }
 
     @Test
+    fun `the amount line shows every decimal of the amount that will be sent`() = runTest {
+        // The first three differ from a neighbour only past the eighth decimal; DOT has ten.
+        val shown = listOf("1.000000009", "1.0000000001", "999.9999999999", "2.50").map { amount ->
+            val harness = harness(transferDraft = draftOf(amount = BigDecimal(amount)))
+            settle(harness) { harness.viewModel.state.value.amountInfoItem != null }
+            harness.viewModel.state.value.amountInfoItem?.value
+        }
+
+        assertEquals(listOf("1.000000009 DOT", "1.0000000001 DOT", "999.9999999999 DOT", "2.5 DOT"), shown)
+    }
+
+    @Test
     fun `a destination fee finer than the asset precision is refused before validation`() = runTest {
         val harness = harness(transferDraft = draftOf(destinationFee = BigDecimal("0.00000000001")))
 
@@ -479,6 +491,7 @@ class CrossChainConfirmViewModelCoverageTest {
 
     @Suppress("LongParameterList")
     private fun draftOf(
+        amount: BigDecimal = BigDecimal("1"),
         destinationFee: BigDecimal = BigDecimal.ZERO,
         providerId: String? = null,
         routeId: String? = null,
@@ -488,7 +501,7 @@ class CrossChainConfirmViewModelCoverageTest {
         destinationFeeInPlanks: String? = null,
         effectiveMinimumInPlanks: String? = null
     ) = CrossChainTransferDraft(
-        amount = BigDecimal("1"),
+        amount = amount,
         originChainId = "origin",
         destinationChainId = "dest",
         originFee = BigDecimal("0.01"),

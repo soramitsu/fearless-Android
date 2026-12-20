@@ -28,6 +28,7 @@ import jp.co.soramitsu.common.utils.Event
 import jp.co.soramitsu.common.utils.combine
 import jp.co.soramitsu.common.utils.flowOf
 import jp.co.soramitsu.common.utils.formatCryptoDetail
+import jp.co.soramitsu.common.utils.formatCryptoFull
 import jp.co.soramitsu.common.utils.formatting.shortenAddress
 import jp.co.soramitsu.common.utils.requireException
 import jp.co.soramitsu.common.utils.requireValue
@@ -215,7 +216,10 @@ class CrossChainConfirmViewModel @Inject constructor(
             val assetModel = mapAssetToAssetModel(originAsset)
             TitleValueViewState(
                 title = resourceManager.getString(R.string.common_amount),
-                value = transferDraft.amount.formatCryptoDetail(assetModel.token.configuration.symbol),
+                // This is the amount the person approves, so it shows every decimal that will be
+                // sent: eight places would show amounts that differ in the last digits as the same.
+                value = transferDraft.amount.stripTrailingZeros().formatCryptoFull() + " " +
+                    assetModel.token.configuration.symbol.uppercase(),
                 additionalValue = assetModel.getAsFiatWithCurrency(transferDraft.amount)
             )
         } else {
