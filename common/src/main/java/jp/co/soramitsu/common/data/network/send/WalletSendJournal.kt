@@ -18,10 +18,36 @@ class WalletSendJournal(private val preferences: Preferences) {
     suspend fun <T> withWalletLock(scope: String, action: suspend () -> T): T =
         locks.getOrPut(scopeHash(scope)) { Mutex() }.withLock { action() }
 
-    /** Reads the last payment; unknown or malformed durable state must never mean no payment. */
-    fun read(scope: String): PendingWalletSend? {
+    /**
+     * [withWalletLock], and one sender of [account] at a time in every wallet that has it. The wallet's lock is always
+     * taken first, so two wallets of one account wait for each other and never for ever.
+     */
+    suspend fun <T> withAccountLock(scope: String, account: WalletSendAccount, action: suspend () -> T): T =
+        withWalletLock(scope) { withWalletLock(account.lockScope, action) }
+
+    /**
+     * The last payments that other wallets than the one of [scope] sent from the same [account]. They are read where
+     * they are, never moved or merged. A record names its account in what the user reviewed, which every released
+     * version stored; one that names [account] but cannot be read fails, and one that names none belongs only to its
+     * own wallet, which still refuses to pay over it.
+     */
+    fun elsewhere(scope: String, account: WalletSendAccount): List<PendingWalletSend> = synchronized(storageLock) {
         if (durabilityFailed) fail(WalletSendJournalException.Code.STORAGE_UNAVAILABLE)
-        val hash = scopeHash(scope)
+        val own = PREFIX + scopeHash(scope)
+        val payments = mutableListOf<PendingWalletSend>()
+        preferences.forEachKeyWithPrefixes(setOf(PREFIX), PREFIX.length + SCOPE_HASH_LENGTH) { key ->
+            if (key != own && accountOf(preferences.getString(key).orEmpty()) == account) {
+                payments += requireNotNull(readHash(key.removePrefix(PREFIX)))
+            }
+        }
+        payments
+    }
+
+    /** Reads the last payment; unknown or malformed durable state must never mean no payment. */
+    fun read(scope: String): PendingWalletSend? = readHash(scopeHash(scope))
+
+    private fun readHash(hash: String): PendingWalletSend? {
+        if (durabilityFailed) fail(WalletSendJournalException.Code.STORAGE_UNAVAILABLE)
         val value = try { preferences.getString(PREFIX + hash) } catch (_: Exception) {
             fail(WalletSendJournalException.Code.CORRUPT_RECORD)
         } ?: return null
@@ -45,20 +71,20 @@ class WalletSendJournal(private val preferences: Preferences) {
             }
             return prior
         }
-        persist(scope, prior, encoded)
+        persist(prior, payment.scopeHash, encoded)
         return payment
     }
 
-    /** Records only a definitive chain result while preserving the exact signed bytes. */
-    fun settle(scope: String, expected: PendingWalletSend, state: PendingWalletSend.State): PendingWalletSend = synchronized(storageLock) {
+    /** Records only a definitive chain result while preserving the exact signed bytes, in the record of [expected]. */
+    fun settle(expected: PendingWalletSend, state: PendingWalletSend.State): PendingWalletSend = synchronized(storageLock) {
         require(state != PendingWalletSend.State.Pending)
         require(expected.kind != PendingWalletSend.Kind.Solana || expected.solanaNetwork != null)
-        val current = read(scope)
+        val current = readHash(expected.scopeHash)
         if (current != expected || (current.state != PendingWalletSend.State.Pending && current.state != state)) {
             fail(WalletSendJournalException.Code.CHANGED_RECORD)
         }
         val updated = current.copy(state = state)
-        persist(scope, current, encode(updated))
+        persist(current, current.scopeHash, encode(updated))
         return updated
     }
 
@@ -66,10 +92,10 @@ class WalletSendJournal(private val preferences: Preferences) {
      * Removes a pending payment proven never to land: no node received it, a node refused it before relaying it,
      * or its blockhash expired with no trace on a node final past that point. Nothing else may remove one.
      */
-    fun discard(scope: String, expected: PendingWalletSend) = synchronized(storageLock) {
+    fun discard(expected: PendingWalletSend) = synchronized(storageLock) {
         require(expected.state == PendingWalletSend.State.Pending)
-        if (read(scope) != expected) fail(WalletSendJournalException.Code.CHANGED_RECORD)
-        val key = PREFIX + scopeHash(scope)
+        if (readHash(expected.scopeHash) != expected) fail(WalletSendJournalException.Code.CHANGED_RECORD)
+        val key = PREFIX + expected.scopeHash
         val durable = try {
             preferences.replaceStringsDurably(emptyMap(), setOf(key)) && preferences.getString(key) == null
         } catch (_: Exception) { false }
@@ -79,9 +105,9 @@ class WalletSendJournal(private val preferences: Preferences) {
         }
     }
 
-    private fun persist(scope: String, expected: PendingWalletSend?, encoded: String) {
-        if (read(scope) != expected) fail(WalletSendJournalException.Code.CHANGED_RECORD)
-        val key = PREFIX + scopeHash(scope)
+    private fun persist(expected: PendingWalletSend?, hash: String, encoded: String) {
+        if (readHash(hash) != expected) fail(WalletSendJournalException.Code.CHANGED_RECORD)
+        val key = PREFIX + hash
         val durable = try {
             preferences.replaceStringsDurably(mapOf(key to encoded), emptySet()) && preferences.getString(key) == encoded
         } catch (_: Exception) { false }
@@ -106,9 +132,18 @@ class WalletSendJournal(private val preferences: Preferences) {
         return fields.joinToString("\n")
     }
 
+    /** The account a record names, readable even when the rest of it is not; null for one that names none. */
+    private fun accountOf(value: String): WalletSendAccount? {
+        val fields = value.split('\n', limit = MAX_FIELDS)
+        val review = fields.size - REVIEW_FIELDS
+        if (review !in listOf(12, 14)) return null
+        fun text(index: Int) = String(java.util.Base64.getUrlDecoder().decode(fields[review + index]), Charsets.UTF_8)
+        return try { WalletSendAccount(text(0), text(6)) } catch (_: IllegalArgumentException) { null }
+    }
+
     private fun decode(value: String): PendingWalletSend {
         require(value.length <= MAX_RECORD_LENGTH)
-        val fields = value.split('\n', limit = 24)
+        val fields = value.split('\n', limit = MAX_FIELDS)
         require(fields.size == 12 && fields[0] == "1" || fields.size == 21 && fields[0] == "2" ||
             fields[0] == "3" && fields.size in listOf(14, 23))
         val network = if (fields[0] == "3") SolanaSendNetworkIdentity(fields[12], fields[13]) else null
@@ -150,6 +185,9 @@ class WalletSendJournal(private val preferences: Preferences) {
     companion object {
         private const val PREFIX = "wallet.send.pending.v1."
         private const val MAX_RECORD_LENGTH = 1_005_000
+        private const val MAX_FIELDS = 24
+        private const val REVIEW_FIELDS = 9
+        private const val SCOPE_HASH_LENGTH = 64
         private val locks = ConcurrentHashMap<String, Mutex>()
         private val storageLock = Any()
         private val HEX_HASH = Regex("^[0-9a-f]{64}$")

@@ -1,11 +1,15 @@
 package jp.co.soramitsu.common.wallet
 
 import jp.co.soramitsu.common.data.network.send.PendingWalletSend
+import jp.co.soramitsu.common.data.network.send.ReviewedWalletSend
+import jp.co.soramitsu.common.data.network.send.WalletSendAccount
 import jp.co.soramitsu.common.data.network.send.WalletSendJournal
 import jp.co.soramitsu.common.data.network.send.WalletSendJournalException
 import jp.co.soramitsu.common.data.storage.Preferences
+import jp.co.soramitsu.testshared.InMemoryKeyringPreferences
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -43,11 +47,11 @@ class WalletSendJournalTest {
         val store = Store()
         val journal = WalletSendJournal(store.preferences)
         val payment = journal.retain(SCOPE, payment())
-        assertThrows(WalletSendJournalException::class.java) { journal.settle(SCOPE, payment.copy(feeUnits = "777"), PendingWalletSend.State.Confirmed) }
-        val settled = journal.settle(SCOPE, payment, PendingWalletSend.State.Confirmed)
+        assertThrows(WalletSendJournalException::class.java) { journal.settle(payment.copy(feeUnits = "777"), PendingWalletSend.State.Confirmed) }
+        val settled = journal.settle(payment, PendingWalletSend.State.Confirmed)
         assertEquals(payment.signedPayload, settled.signedPayload)
         assertEquals(settled, journal.retain(SCOPE, payment))
-        assertThrows(WalletSendJournalException::class.java) { journal.settle(SCOPE, settled, PendingWalletSend.State.Failed) }
+        assertThrows(WalletSendJournalException::class.java) { journal.settle(settled, PendingWalletSend.State.Failed) }
         val next = payment.copy(quoteId = UUID.randomUUID().toString(), signedPayload = "00bb")
         assertEquals(next, journal.retain(SCOPE, next))
     }
@@ -105,7 +109,7 @@ class WalletSendJournalTest {
         journal.retain(SCOPE, original)
         val restarted = WalletSendJournal(store.preferences)
         assertEquals(original, restarted.read(SCOPE))
-        assertEquals(reviewed, restarted.settle(SCOPE, original, PendingWalletSend.State.Confirmed).reviewed)
+        assertEquals(reviewed, restarted.settle(original, PendingWalletSend.State.Confirmed).reviewed)
         val fresh = WalletSendJournal(store.preferences)
         assertEquals("282", fresh.read(SCOPE)?.feeUnits)
         assertEquals(reviewed, fresh.read(SCOPE)?.reviewed)
@@ -127,7 +131,7 @@ class WalletSendJournalTest {
             assertEquals(payment, journal.retain(SCOPE, payment))
             assertTrue(store.values.values.single().startsWith("3\n"))
             assertEquals(payment, WalletSendJournal(store.preferences).read(SCOPE))
-            assertEquals(network, journal.settle(SCOPE, payment, PendingWalletSend.State.Confirmed).solanaNetwork)
+            assertEquals(network, journal.settle(payment, PendingWalletSend.State.Confirmed).solanaNetwork)
             assertThrows(IllegalArgumentException::class.java) { journal.retain(SCOPE, payment.copy(solanaNetwork = null)) }
             assertThrows(IllegalArgumentException::class.java) { journal.retain(SCOPE, payment().copy(solanaNetwork = network)) }
         }
@@ -150,7 +154,7 @@ class WalletSendJournalTest {
             store.values[key] = legacy
             val read = requireNotNull(WalletSendJournal(store.preferences).read(SCOPE))
             assertEquals(payment.copy(solanaNetwork = null), read)
-            assertThrows(IllegalArgumentException::class.java) { journal.settle(SCOPE, read, PendingWalletSend.State.Confirmed) }
+            assertThrows(IllegalArgumentException::class.java) { journal.settle(read, PendingWalletSend.State.Confirmed) }
             assertThrows(WalletSendJournalException::class.java) { journal.retain(SCOPE, payment) }
             assertEquals(legacy, store.values[key])
             val settledLegacy = legacy.split('\n').toMutableList().also { it[10] = "Confirmed" }.joinToString("\n")
@@ -165,17 +169,17 @@ class WalletSendJournalTest {
         val store = Store()
         val journal = WalletSendJournal(store.preferences)
         val payment = journal.retain(SCOPE, payment())
-        val changed = assertThrows(WalletSendJournalException::class.java) { journal.discard(SCOPE, payment.copy(feeUnits = "777")) }
+        val changed = assertThrows(WalletSendJournalException::class.java) { journal.discard(payment.copy(feeUnits = "777")) }
         assertEquals(WalletSendJournalException.Code.CHANGED_RECORD, changed.code)
-        assertThrows(IllegalArgumentException::class.java) { journal.discard(SCOPE, payment.copy(state = PendingWalletSend.State.Confirmed)) }
-        journal.discard(SCOPE, payment)
+        assertThrows(IllegalArgumentException::class.java) { journal.discard(payment.copy(state = PendingWalletSend.State.Confirmed)) }
+        journal.discard(payment)
         assertEquals(null, WalletSendJournal(store.preferences).read(SCOPE))
         // Released: a new payment may be retained.
         val next = payment.copy(quoteId = UUID.randomUUID().toString(), signedPayload = "00bb")
         assertEquals(next, journal.retain(SCOPE, next))
         // A settled payment is chain evidence and is never released.
-        val settled = journal.settle(SCOPE, next, PendingWalletSend.State.Confirmed)
-        assertThrows(IllegalArgumentException::class.java) { journal.discard(SCOPE, settled) }
+        val settled = journal.settle(next, PendingWalletSend.State.Confirmed)
+        assertThrows(IllegalArgumentException::class.java) { journal.discard(settled) }
         assertEquals(settled, journal.read(SCOPE))
 
         for (failure in listOf("commit", "readback")) {
@@ -183,10 +187,61 @@ class WalletSendJournalTest {
             val failingJournal = WalletSendJournal(failing.preferences)
             val retained = failingJournal.retain(SCOPE, payment())
             if (failure == "commit") failing.commitResult = false else failing.keepRemovedKeys = true
-            val error = assertThrows(WalletSendJournalException::class.java) { failingJournal.discard(SCOPE, retained) }
+            val error = assertThrows(WalletSendJournalException::class.java) { failingJournal.discard(retained) }
             assertEquals(WalletSendJournalException.Code.STORAGE_UNAVAILABLE, error.code)
             assertEquals(retained, WalletSendJournal(failing.preferences).read(SCOPE))
         }
+    }
+
+    @Test
+    fun `another wallet's payment is found by its account and changed only in its own record`() {
+        val preferences = InMemoryKeyringPreferences()
+        val journal = WalletSendJournal(preferences)
+        fun sent(scope: String, sender: String, chain: String = "bitcoin") = payment().copy(scopeHash = WalletSendJournal.scopeHash(scope),
+            reviewed = ReviewedWalletSend(chain, "Bitcoin", "BTC", null, "BTC", 8, sender, "recipient", "42"))
+        fun records() = buildMap {
+            preferences.forEachKeyWithPrefixes(setOf("wallet.send."), 256) { put(it, preferences.getString(it)) }
+        }
+        val account = WalletSendAccount("bitcoin", "alice")
+        val first = journal.retain("wallet:1", sent("wallet:1", "alice"))
+        journal.retain("wallet:2", sent("wallet:2", "bob"))
+        journal.retain("wallet:3", sent("wallet:3", "alice", chain = "testnet"))
+        // No released version wrote a payment without its review; one belongs to its own wallet only.
+        journal.retain("wallet:4", payment().copy(scopeHash = WalletSendJournal.scopeHash("wallet:4")))
+        val before = records()
+        assertEquals(listOf(first), journal.elsewhere("wallet:9", account))
+        assertEquals(emptyList<PendingWalletSend>(), journal.elsewhere("wallet:1", account))
+        assertEquals(before, records())
+
+        val settled = journal.settle(first, PendingWalletSend.State.Confirmed)
+        assertEquals(settled, journal.read("wallet:1"))
+        assertEquals(listOf(settled), journal.elsewhere("wallet:9", account))
+        assertEquals(before.keys, records().keys)
+
+        // A record that names the account but cannot be read must never mean no payment.
+        val key = before.keys.single { it.endsWith(first.scopeHash) }
+        preferences.putString(key, before.getValue(key)!!.replace("\nPending\n", "\nLost\n"))
+        val error = assertThrows(WalletSendJournalException::class.java) { journal.elsewhere("wallet:9", account) }
+        assertEquals(WalletSendJournalException.Code.CORRUPT_RECORD, error.code)
+        assertEquals(1, journal.elsewhere("wallet:9", WalletSendAccount("bitcoin", "bob")).size)
+    }
+
+    @Test
+    fun `one account is locked across wallets while other accounts go on`() = runTest {
+        val journal = WalletSendJournal(InMemoryKeyringPreferences())
+        val account = WalletSendAccount("bitcoin", "alice")
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val order = mutableListOf<Int>()
+        val first = async { journal.withAccountLock("wallet:1", account) { order += 1; entered.complete(Unit); release.await(); order += 2 } }
+        entered.await()
+        val second = async { WalletSendJournal(InMemoryKeyringPreferences()).withAccountLock("wallet:2", account) { order += 3 } }
+        journal.withAccountLock("wallet:3", account.copy(sender = "bob")) { order += 4 }
+        runCurrent()
+        assertEquals(listOf(1, 4), order)
+        release.complete(Unit)
+        first.await(); second.await()
+        assertEquals(listOf(1, 4, 2, 3), order)
     }
 
     private class Store {

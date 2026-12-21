@@ -6,7 +6,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
-/** Saves public signed bytes before submission and never replaces a possibly submitted payment. */
+/**
+ * Saves public signed bytes before submission and never replaces a possibly submitted payment. One pending payment
+ * holds its account in every wallet with the same key, whichever of them sent it.
+ */
 class NativeSendExecutor(
     private val journal: WalletSendJournal,
     /**
@@ -30,12 +33,12 @@ class NativeSendExecutor(
         prepare: suspend () -> PendingWalletSend,
         submit: suspend (PendingWalletSend) -> Unit,
         status: suspend (PendingWalletSend) -> PendingWalletSend.State?
-    ): String = journal.withWalletLock(binding.scope) {
+    ): String = journal.withAccountLock(binding.scope, binding.account) {
         requireCurrentWallet()
         var prior = journal.read(binding.scope)
         var expired = false
         prior?.takeIf { it.state == PendingWalletSend.State.Pending }?.let { pending ->
-            val observed = observe(binding, quoteId, pending, requireCurrentWallet, status)
+            val observed = observe(quoteId, pending, requireCurrentWallet, status)
             prior = observed.payment
             expired = observed.expired
         }
@@ -51,6 +54,12 @@ class NativeSendExecutor(
             }
             else -> {
                 if (quoteId == null) throw NativeSendException(NativeSendException.Code.REVIEW_REQUIRED)
+                // The same key can be in another wallet, whose pending payment this one would repeat.
+                journal.elsewhere(binding.scope, binding.account).filter { it.state == PendingWalletSend.State.Pending }.forEach { other ->
+                    if (observe(quoteId, other, requireCurrentWallet, status).payment.state == PendingWalletSend.State.Pending) {
+                        throw NativeSendException(NativeSendException.Code.PAYMENT_PENDING, other.transactionId)
+                    }
+                }
                 val prepared = prepare()
                 require(prepared.kind == kind && prepared.quoteId == quoteId && prepared.fingerprint == binding.fingerprint)
                 currentCoroutineContext().ensureActive()
@@ -62,7 +71,7 @@ class NativeSendExecutor(
             throw NativeSendException(NativeSendException.Code.PAYMENT_FAILED, payment.transactionId)
         }
         // Expired bytes can never land, so they are not sent again while the payment waits for a second host's proof.
-        if (payment.state == PendingWalletSend.State.Confirmed || expired) return@withWalletLock payment.transactionId
+        if (payment.state == PendingWalletSend.State.Confirmed || expired) return@withAccountLock payment.transactionId
         currentCoroutineContext().ensureActive()
         requireCurrentWallet()
         // Once retained, any failure (including cancellation after submission) leaves the same bytes.
@@ -72,7 +81,7 @@ class NativeSendExecutor(
             // Only the first submission can prove that no node has the payment. A refused retry proves nothing
             // about earlier attempts, which stay pending until the chain decides.
             if (firstSubmission && proof.reason != NativeSendNeverLandedException.Reason.EXPIRED) {
-                release(binding, payment, requireCurrentWallet, verified = true)
+                release(payment, requireCurrentWallet, verified = true)
                 throw NativeSendException(
                     if (proof.reason == NativeSendNeverLandedException.Reason.NOT_SENT) NativeSendException.Code.PAYMENT_NOT_SENT
                     else NativeSendException.Code.PAYMENT_REFUSED,
@@ -80,7 +89,7 @@ class NativeSendExecutor(
                 )
             }
         }
-        if (observe(binding, quoteId, payment, requireCurrentWallet, status).payment.state == PendingWalletSend.State.Failed) {
+        if (observe(quoteId, payment, requireCurrentWallet, status).payment.state == PendingWalletSend.State.Failed) {
             throw NativeSendException(NativeSendException.Code.PAYMENT_FAILED, payment.transactionId)
         }
         payment.transactionId
@@ -95,7 +104,6 @@ class NativeSendExecutor(
      * knows, confirms it again.
      */
     private suspend fun observe(
-        binding: NativeSendBinding,
         quoteId: String?,
         pending: PendingWalletSend,
         requireCurrentWallet: suspend () -> Unit,
@@ -110,7 +118,7 @@ class NativeSendExecutor(
                 return Observed(pending, expired = true)
             }
             val verified = decision == ExpiryDecision.RELEASE_EXPIRED
-            release(binding, pending, requireCurrentWallet, verified)
+            release(pending, requireCurrentWallet, verified)
             throw NativeSendException(
                 when {
                     pending.quoteId == quoteId && verified -> NativeSendException.Code.PAYMENT_EXPIRED
@@ -122,16 +130,15 @@ class NativeSendExecutor(
             )
         }
         requireCurrentWallet()
-        return Observed(if (state == null || state == PendingWalletSend.State.Pending) pending else journal.settle(binding.scope, pending, state))
+        return Observed(if (state == null || state == PendingWalletSend.State.Pending) pending else journal.settle(pending, state))
     }
 
     /**
-     * Removes a payment proven never to land, only for the wallet that still owns it. Its history row is closed
+     * Removes a payment proven never to land, only while the wallet that found it is still selected. Its history row is closed
      * first and the record is removed only after that worked: if either step stops, the next check finds the
      * record and releases it again.
      */
     private suspend fun release(
-        binding: NativeSendBinding,
         payment: PendingWalletSend,
         requireCurrentWallet: suspend () -> Unit,
         verified: Boolean
@@ -139,7 +146,7 @@ class NativeSendExecutor(
         requireCurrentWallet()
         onReleased(payment, verified)
         requireCurrentWallet()
-        journal.discard(binding.scope, payment)
+        journal.discard(payment)
     }
 
     /** Provider failures stay ambiguous; cancellation and a proof that a payment can never land pass through. */

@@ -1,3 +1,7 @@
+## Android Bitcoin and Solana payments of one account in two wallets — 21 December 2026
+
+A Bitcoin or Solana payment that is still pending now holds its account in every wallet with the same key, and two such wallets cannot send at the same moment. Previously the record counted only for the wallet that wrote it, so the same words in another wallet, or a wallet deleted and imported again, signed a second payment while the first could still land. The records stay where they are and need no migration: each one already names its network and sender. Recent payment shows and checks the payment that holds the account, whichever wallet sent it. A record that names the account but cannot be read refuses the send.
+
 ## Android Solana payment that one node calls expired — 21 December 2026
 
 A Solana payment that only one host proved expired now stays pending for up to six hours after signing. Each check asks the hosts again; two that prove it release the payment as not sent, and one that finds it settles it. Until then another payment is refused and the expired bytes are not sent again. Previously the first such answer removed the payment with a warning and the next payment went out, although one node's empty lookup can come from a server without that history: if the earlier payment had landed, the user paid twice. A payment older than six hours is still released with the warning, so sending is never blocked for good.
@@ -12,7 +16,7 @@ Every Substrate transaction the app sends now goes through one gate in `Extrinsi
 
 A lost reply now shows the transaction hash as unconfirmed, and a held operation says that an earlier one is being settled. Previously a retry of add or remove liquidity, a Demeter deposit or withdrawal, bond extra, unbond, rebond, the pool versions of these or a Polkamarkt order was signed with the next nonce, and both could execute. Setting up staking no longer opens the success screen after a failed submission, and a failed controller change shows its error.
 
-The swap, pool and cross-chain records stay for their own recovery screens. Records kept by an earlier version are read where they are: an unsettled transfer or cross-chain transfer still holds its account after the update, now in every wallet. An unsettled swap or pool operation from an earlier version has no nonce, so it holds only its own kind until its screen settles it. Bitcoin, Solana, TON and EVM records are unchanged.
+The swap, pool and cross-chain records stay for their own recovery screens. Records kept by an earlier version are read where they are: an unsettled transfer or cross-chain transfer still holds its account after the update, now in every wallet. An unsettled swap or pool operation from an earlier version has no nonce, so it holds only its own kind until its screen settles it. TON and EVM records are unchanged.
 
 ## Android EVM refused re-send fix — 21 December 2026
 

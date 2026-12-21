@@ -4,6 +4,7 @@ import jp.co.soramitsu.account.api.domain.interfaces.AccountRepository
 import jp.co.soramitsu.account.api.domain.model.address
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinIndexerClient
 import jp.co.soramitsu.common.data.network.send.PendingWalletSend
+import jp.co.soramitsu.common.data.network.send.WalletSendAccount
 import jp.co.soramitsu.common.data.network.send.WalletSendJournal
 import jp.co.soramitsu.common.data.network.solana.SolanaBroadcastOptions
 import jp.co.soramitsu.common.data.network.solana.SolanaRpcClient
@@ -39,7 +40,10 @@ class NativeSendRecovery @Inject constructor(
 ) {
     private val journal = WalletSendJournal(preferences)
 
-    /** Reads only local public metadata. The UI must retain this wallet/version-bound handle. */
+    /**
+     * Reads only local public metadata. The UI must retain this wallet/version-bound handle. A pending payment that
+     * another wallet sent from the same account holds this wallet's payments too, so it is shown here as well.
+     */
     suspend fun peek(chainId: String, expectedWallet: Long): NativeSendRecoverySnapshot? {
         val epoch = WalletSelectionEpoch.snapshot()
         val chain = registry.getChain(chainId)
@@ -47,7 +51,11 @@ class NativeSendRecovery @Inject constructor(
         val wallet = accounts.getSelectedMetaAccount()
         if (wallet.id != expectedWallet) fail()
         val sender = wallet.address(chain) ?: fail()
-        val payment = journal.read(scope(wallet.id, chainId)) ?: return null
+        val scope = scope(wallet.id, chainId)
+        val own = journal.read(scope)
+        val payment = own?.takeIf { it.state == PendingWalletSend.State.Pending }
+            ?: journal.elsewhere(scope, WalletSendAccount(chainId, sender)).firstOrNull { it.state == PendingWalletSend.State.Pending }
+            ?: own ?: return null
         requireKind(chain, payment.kind)
         return NativeSendRecoverySnapshot(wallet.id, chainId, sender, epoch, payment.transactionId, payment.state, reviewed = payment.reviewed, feeUnits = payment.feeUnits,
             accountRentUnits = payment.accountRentUnits, kind = payment.kind, solanaNetwork = payment.solanaNetwork,
@@ -57,10 +65,9 @@ class NativeSendRecovery @Inject constructor(
     /** Queries chain history first; retry may resubmit only the exact retained, still-valid bytes. */
     suspend fun refresh(expected: NativeSendRecoverySnapshot, retry: Boolean): NativeSendRecoverySnapshot {
         val chain = registry.getChain(expected.chainId)
-        val scope = scope(expected.walletId, expected.chainId)
-        return journal.withWalletLock(scope) {
+        return journal.withAccountLock(scope(expected.walletId, expected.chainId), WalletSendAccount(expected.chainId, expected.sender)) {
             requireCurrent(expected, chain)
-            var payment = journal.read(scope)?.takeIf { it.transactionId == expected.transactionId } ?: fail()
+            var payment = retained(expected)
             requireKind(chain, payment.kind)
             requirePayment(expected, payment)
             val rpc = if (payment.kind == PendingWalletSend.Kind.Solana) {
@@ -91,7 +98,7 @@ class NativeSendRecovery @Inject constructor(
                     }
                 }
                 requireCurrent(expected, chain)
-                if (observed != null) payment = journal.settle(scope, payment, observed)
+                if (observed != null) payment = journal.settle(payment, observed)
                 else if (expiredUnseen) {
                     // Final past its blockhash height with no trace: it can't land any more. Until a second host proves
                     // it, or none can any longer, the payment stays pending. A release closes the row first.
@@ -101,13 +108,13 @@ class NativeSendRecovery @Inject constructor(
                     val verified = decision == ExpiryDecision.RELEASE_EXPIRED
                     closeHistoryRow(chain, expected, payment.transactionId,
                         if (verified) OperationLocal.Status.FAILED else OperationLocal.Status.UNKNOWN)
-                    journal.discard(scope, payment)
+                    journal.discard(payment)
                     released = verified
                 }
             }
             fun releasedSnapshot(verified: Boolean) = expected.copy(expired = true, notSent = verified, unverified = !verified)
             settleObserved()
-            released?.let { return@withWalletLock releasedSnapshot(it) }
+            released?.let { return@withAccountLock releasedSnapshot(it) }
             val expired = provenExpired || rpc != null && payment.state == PendingWalletSend.State.Pending &&
                 safely { rpc.blockHeight() > requireNotNull(payment.lastValidBlockHeight) } == true
             requireCurrent(expected, chain)
@@ -134,13 +141,21 @@ class NativeSendRecovery @Inject constructor(
                 settleObserved()
             }
             requireCurrent(expected, chain)
-            released?.let { return@withWalletLock releasedSnapshot(it) }
+            released?.let { return@withAccountLock releasedSnapshot(it) }
             if (payment.state != PendingWalletSend.State.Pending) {
                 val status = if (payment.state == PendingWalletSend.State.Confirmed) OperationLocal.Status.COMPLETED else OperationLocal.Status.FAILED
                 closeHistoryRow(chain, expected, payment.transactionId, status)
             }
             expected.copy(state = payment.state, expired = expired || provenExpired)
         }
+    }
+
+    /** The payment the handle was opened for: this wallet's own, or another wallet's from the same account. */
+    private fun retained(expected: NativeSendRecoverySnapshot): PendingWalletSend {
+        val scope = scope(expected.walletId, expected.chainId)
+        return journal.read(scope)?.takeIf { it.transactionId == expected.transactionId }
+            ?: journal.elsewhere(scope, WalletSendAccount(expected.chainId, expected.sender))
+                .firstOrNull { it.transactionId == expected.transactionId } ?: fail()
     }
 
     private suspend fun closeHistoryRow(chain: Chain, expected: NativeSendRecoverySnapshot, transactionId: String, status: OperationLocal.Status) {
@@ -160,7 +175,7 @@ class NativeSendRecovery @Inject constructor(
             requireKind(chain, expected.kind)
             expected.solanaNetwork
         } else {
-            val payment = journal.read(scope(expected.walletId, expected.chainId)) ?: fail()
+            val payment = retained(expected)
             requirePayment(expected, payment)
             requireKind(chain, payment.kind)
             payment.solanaNetwork

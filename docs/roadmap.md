@@ -1,3 +1,7 @@
+## Bitcoin and Solana payment of one account in two wallets — 21 December 2026
+
+On a device, import the same words into two wallets, cut the connection just after broadcasting a Solana payment from the first and send another one from the second. Check that it is refused, that Recent payment in the second wallet shows the first one and can check it, and that the second wallet sends again once it is settled. Repeat with Bitcoin, and after deleting and importing again the wallet that paid.
+
 ## Solana single-host expiry check — 21 December 2026
 
 On a device whose Solana nodes are reduced to one reachable host, let a payment's blockhash expire after a lost broadcast. Check that Recent payment shows it as expired but possibly landed, without a retry button, that another payment is refused, and that it is released once a second host is reachable again.
@@ -9,8 +13,6 @@ In the dApp browser, open a TON Connect page with the network off and check that
 ## Account transaction gate checks — 21 December 2026
 
 On a device, cut the connection just after broadcasting an add-liquidity, a Demeter deposit, a bond extra, a pool unbond and a swap. Check that each shows its hash as unconfirmed, that any other operation of the account on that network is refused, also from another wallet with the same account, and that the earlier one is reported once and the next goes through when it is finalized. Update a build that holds an unsettled DOT transfer and check that the hold remains.
-
-Bitcoin and Solana keep one unsettled payment per wallet. The same words imported twice with different Substrate and Ethereum paths share a Bitcoin and a Solana address, so key those records by address as well.
 
 ## EVM refused re-send check — 21 December 2026
 

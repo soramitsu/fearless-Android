@@ -1,5 +1,6 @@
 package jp.co.soramitsu.wallet.impl.data.repository.tranfser
 
+import jp.co.soramitsu.common.data.network.send.WalletSendAccount
 import jp.co.soramitsu.common.data.network.send.WalletSendJournal
 
 /** Exact public wallet/network/asset intent; token symbols never establish payment identity. */
@@ -19,6 +20,9 @@ data class NativeSendBinding(
 ) {
     /** Provider changes do not create another payment slot for the same wallet and chain. */
     val scope: String get() = "$metaId:${chainId.length}:$chainId"
+
+    /** The account that pays; another wallet with the same key is the same account. */
+    val account: WalletSendAccount get() = WalletSendAccount(chainId, sender)
 
     /** Length-prefixed fields avoid ambiguous string joins and omit untrusted ticker text. */
     val fingerprint: String get() = WalletSendJournal.scopeHash((listOf(metaId.toString(), chainId, assetId, currencyId.orEmpty(),

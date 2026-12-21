@@ -103,8 +103,10 @@ Tests: `SolanaPaymentPlannerTest` (`a Token-2022 mint is refused ...`),
 
 Every transfer is simulated with signature verification. The signed transaction is retained
 in `WalletSendJournal` before it leaves the device; if that write fails, nothing is sent. One
-payment per wallet and network is in flight at a time, and a retry re-sends identical bytes.
-Nothing is broadcast once the blockhash's last valid height has passed.
+payment per account and network is in flight at a time, in whichever wallets hold that account's
+key, and a retry re-sends identical bytes. A record names its network and sender, so another
+wallet's pending payment is found, checked and settled where it was recorded, and Recent payment
+shows it in both. Nothing is broadcast once the blockhash's last valid height has passed.
 
 `RetrofitSolanaRpcClient.sendRawTransaction` offers the bytes to each endpoint once and
 classifies a failure (`SolanaBroadcastException`):
@@ -161,7 +163,7 @@ and asks the user to check the balance and the explorer before sending again. Th
 host as expired but possibly landed, and keeps its explorer button after an unverified release.
 
 Tests: `SolanaBroadcastOutcomeTest`, `SolanaRpcPreflightTest`, `WalletSendJournalTest`,
-`NativeSendExecutorTest`, `ExpiryDecisionTest`, `NativeSendRecoveryTest`, `NativeSendPresentationTest`,
+`NativeSendExecutorTest`, `SharedAccountSendTest`, `ExpiryDecisionTest`, `NativeSendRecoveryTest`, `NativeSendPresentationTest`,
 `BitcoinTransferServiceProviderTest` (the send service's verdict mapping, including one run
 through the production JSON-RPC client) and `NativeSendUiInstrumentedTest`.
 

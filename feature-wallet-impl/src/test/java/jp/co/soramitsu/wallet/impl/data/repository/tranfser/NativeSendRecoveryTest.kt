@@ -32,6 +32,7 @@ import org.mockito.Mockito.*
 import org.mockito.ArgumentMatchers.anyString
 import org.mockito.ArgumentMatchers.anyMap
 import org.mockito.ArgumentMatchers.anySet
+import org.mockito.ArgumentMatchers.anyInt
 import org.mockito.ArgumentMatchers.anyLong
 
 class NativeSendRecoveryTest {
@@ -261,6 +262,48 @@ class NativeSendRecoveryTest {
         verify(f.solana, never()).sendRawTransaction(any(), any(), any()); assertEquals(durable, f.values)
     }
 
+    @Test fun `another wallet's pending payment from the same account is shown and settled where it was recorded`() = runTest {
+        for (solana in listOf(false, true)) {
+            val f = Fixture(solana); f.initialize(); val original = f.journal.retain(f.scope, f.payment())
+            val record = f.values.toMap()
+            whenever(f.accounts.getSelectedMetaAccount()).thenReturn(f.wallet.copy(id = 2))
+            val handle = requireNotNull(f.recovery.peek(f.chain.id, 2))
+            assertEquals(original.transactionId, handle.transactionId); assertEquals(2L, handle.walletId)
+            assertEquals(PendingWalletSend.State.Pending, f.recovery.refresh(handle, false).state)
+            assertEquals(f.chain.id, f.recovery.explorerChain(handle).id)
+            assertEquals(record, f.values)
+            if (solana) whenever(f.solana.signatureOutcome(any(), anyLong(), any())).thenReturn(
+                SolanaSignatureOutcome.Seen(SolanaRpcSignatureStatus(10, "finalized", null, null)))
+            else whenever(f.bitcoin.transactionStatus(any(), any(), any())).thenReturn(BitcoinEsploraTxStatus(true))
+            val settled = f.recovery.refresh(handle, false)
+            assertEquals(PendingWalletSend.State.Confirmed, settled.state)
+            assertEquals(f.chain.id, f.recovery.explorerChain(settled).id)
+            assertEquals(original.copy(state = PendingWalletSend.State.Confirmed), f.journal.read(f.scope))
+            assertEquals(record.keys, f.values.keys)
+            // Once settled it is only the recording wallet's last payment.
+            assertNull(f.recovery.peek(f.chain.id, 2))
+            whenever(f.accounts.getSelectedMetaAccount()).thenReturn(f.wallet)
+            assertEquals(original.transactionId, f.recovery.peek(f.chain.id, 1)?.transactionId)
+        }
+    }
+
+    @Test fun `a wallet's own pending payment is shown first and another account's never`() = runTest {
+        val f = Fixture(); f.initialize(); val first = f.journal.retain(f.scope, f.payment())
+        val scope = "2:${f.chain.id.length}:${f.chain.id}"
+        val own = f.payment().copy(scopeHash = WalletSendJournal.scopeHash(scope), transactionId = "c".repeat(64))
+        whenever(f.accounts.getSelectedMetaAccount()).thenReturn(f.wallet.copy(id = 2))
+        f.journal.retain(scope, own)
+        assertEquals(own.transactionId, f.recovery.peek(f.chain.id, 2)?.transactionId)
+        // Its own settled payment gives way to the pending one that holds the account.
+        val ownKey = f.values.keys.single { it.endsWith(own.scopeHash) }
+        f.values[ownKey] = f.values.getValue(ownKey).replace("\nPending\n", "\nConfirmed\n")
+        assertEquals(first.transactionId, f.recovery.peek(f.chain.id, 2)?.transactionId)
+        // The same record under another sender is another account's.
+        f.values.keys.removeAll { it.endsWith(first.scopeHash) }
+        f.journal.retain(f.scope, f.payment().let { it.copy(reviewed = it.reviewed!!.copy(sender = MAINNET_RECIPIENT)) })
+        assertEquals(own.transactionId, f.recovery.peek(f.chain.id, 2)?.transactionId)
+    }
+
     private class Fixture(val isSolana: Boolean = false, alias: Boolean = false) {
         val chain = (if (isSolana) solanaChain() else bitcoinChain()).let { original ->
             if (alias) original.copy(id = "solana-audit-alias", assets = original.assets.map { it.copy(chainId = "solana-audit-alias") }) else original
@@ -274,6 +317,9 @@ class NativeSendRecoveryTest {
             whenever(p.replaceStringsDurably(anyMap(), anySet())).thenAnswer {
                 values.putAll(it.getArgument<Map<String, String>>(0)); it.getArgument<Set<String>>(1).forEach(values::remove); true
             }
+            doAnswer { call ->
+                values.keys.filter { key -> call.getArgument<Set<String>>(0).any(key::startsWith) }.forEach(call.getArgument<(String) -> Unit>(2))
+            }.`when`(p).forEachKeyWithPrefixes(anySet(), anyInt(), any())
         }
         val accounts = mock(AccountRepository::class.java)
         val registry = mock(ChainRegistry::class.java)

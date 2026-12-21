@@ -1167,6 +1167,39 @@ class BitcoinTransferServiceProviderTest {
         }
     }
 
+    @Test fun `solana payment of the same key in another wallet is not paid again`() = kotlinx.coroutines.test.runTest {
+        val chain = solanaChain(); val journal = WalletSendJournal(jp.co.soramitsu.testshared.InMemoryKeyringPreferences())
+        val rpc = FakeSolanaRpcClient().apply { broadcastFailure = SolanaBroadcastException(SolanaBroadcastException.Outcome.AMBIGUOUS) }
+        suspend fun pay(walletId: Long): Result<String> {
+            val service = provider(accountRepository(solanaMetaAccount(chain).copy(id = walletId), MNEMONIC), solanaRpcClient = rpc,
+                journal = journal).provide(chain)
+            val intent = solanaIntent(chain)
+            return runCatching { service.transfer(intent.copy(estimateFee = service.getTransferFee(intent))) }
+        }
+        val first = pay(1).getOrThrow()
+        rpc.broadcastFailure = null
+        val second = pay(2).exceptionOrNull()
+        assertEquals(NativeSendException.Code.PAYMENT_PENDING, (second as? NativeSendException)?.code)
+        assertEquals(first, (second as NativeSendException).transactionId)
+        assertNull(rpc.broadcasted)
+    }
+
+    @Test fun `bitcoin payment of the same key in another wallet is not paid again`() = kotlinx.coroutines.test.runTest {
+        val chain = bitcoinChain(); val journal = WalletSendJournal(jp.co.soramitsu.testshared.InMemoryKeyringPreferences())
+        val client = FakeBitcoinIndexerClient()
+        suspend fun pay(walletId: Long): Result<String> {
+            val service = provider(accountRepository(bitcoinMetaAccount(chain).copy(id = walletId), MNEMONIC), bitcoinIndexerClient = client,
+                journal = journal).provide(chain)
+            val intent = Transfer(MAINNET_ADDRESS, MAINNET_RECIPIENT, BigDecimal("0.0005"), chain.assets.single(), quoteId = UUID.randomUUID().toString())
+            return runCatching { service.transfer(intent.copy(estimateFee = service.getTransferFee(intent))) }
+        }
+        val first = pay(1).getOrThrow()
+        val second = pay(2).exceptionOrNull()
+        assertEquals(NativeSendException.Code.PAYMENT_PENDING, (second as? NativeSendException)?.code)
+        assertEquals(first, (second as NativeSendException).transactionId)
+        assertEquals(1, client.broadcastCalls)
+    }
+
     @Test fun `solana payment found expired before a new one stops that call and the next confirmation sends`() = kotlinx.coroutines.test.runTest {
         val chain = solanaChain(); val scope = "1:${chain.id.length}:${chain.id}"; val journal = testJournal()
         val rpc = FakeSolanaRpcClient().apply { broadcastFailure = SolanaBroadcastException(SolanaBroadcastException.Outcome.AMBIGUOUS) }
