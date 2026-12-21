@@ -11,7 +11,7 @@ class NativeSendException(val code: Code, val transactionId: String? = null) : I
         PAYMENT_REFUSED,
         /** The payment's blockhash expired with no trace on the network; its record was removed. */
         PAYMENT_EXPIRED,
-        /** The payment expired with no trace, but too long ago for that to show nothing left the wallet; its record was removed. */
+        /** The payment expired with no trace, but too long ago for any host to show that nothing left the wallet; its record was removed. */
         PAYMENT_UNVERIFIED,
         /** An earlier payment expired with no trace and its record was removed; this payment was not sent. */
         PRIOR_PAYMENT_EXPIRED,
@@ -23,8 +23,8 @@ class NativeSendException(val code: Code, val transactionId: String? = null) : I
 /**
  * Proof that a retained payment can never land, raised by a network's submit or status step: nothing reached a
  * node, a node refused it before relaying, or it expired unseen. Only the executor decides what the proof allows.
- * For [Reason.EXPIRED], [corroborated] says whether at least two endpoints proved the expiry on their own; a single
- * node's proof never alone shows that nothing left the wallet.
+ * For [Reason.EXPIRED], [corroborated] says whether at least two distinct hosts proved the expiry on their own; a
+ * single host's proof keeps the payment pending while a second one can still check it ([decideExpiry]).
  */
 class NativeSendNeverLandedException(val reason: Reason, val corroborated: Boolean = false) : Exception(reason.name) {
     enum class Reason { NOT_SENT, REFUSED, EXPIRED }

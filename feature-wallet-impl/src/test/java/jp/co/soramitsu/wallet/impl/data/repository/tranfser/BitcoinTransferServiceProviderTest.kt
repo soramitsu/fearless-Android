@@ -1145,16 +1145,25 @@ class BitcoinTransferServiceProviderTest {
         assertEquals(retained, journal.read(scope))
     }
 
-    @Test fun `solana expiry proven after a broadcast releases the payment instead of leaving it pending`() = kotlinx.coroutines.test.runTest {
-        // Two proving endpoints show that nothing left the wallet; a single one only that the payment can't land.
-        for ((proving, code) in listOf(2 to NativeSendException.Code.PAYMENT_EXPIRED, 1 to NativeSendException.Code.PAYMENT_UNVERIFIED)) {
+    @Test fun `solana expiry proven after a broadcast releases the payment only when two hosts prove it`() = kotlinx.coroutines.test.runTest {
+        for (proving in 1..2) {
             val chain = solanaChain(); val scope = "1:${chain.id.length}:${chain.id}"; val journal = testJournal()
             val rpc = FakeSolanaRpcClient().apply { outcome = { SolanaSignatureOutcome.Expired(proving) } }
             val service = provider(accountRepository(solanaMetaAccount(chain), MNEMONIC), solanaRpcClient = rpc, journal = journal).provide(chain)
             val intent = solanaIntent(chain)
-            val error = runCatching { service.transfer(intent.copy(estimateFee = service.getTransferFee(intent))) }.exceptionOrNull()
-            assertEquals(code, (error as NativeSendException).code)
-            assertNull(journal.read(scope)); assertEquals(1, rpc.broadcasts)
+            val result = runCatching { service.transfer(intent.copy(estimateFee = service.getTransferFee(intent))) }
+            if (proving == 2) {
+                assertEquals(NativeSendException.Code.PAYMENT_EXPIRED, (result.exceptionOrNull() as NativeSendException).code)
+                assertNull(journal.read(scope))
+            } else {
+                // One host alone cannot show that nothing left the wallet: the payment stays, and another one waits.
+                assertEquals(result.getOrThrow(), journal.read(scope)?.transactionId)
+                assertEquals(PendingWalletSend.State.Pending, journal.read(scope)?.state)
+                val other = solanaIntent(chain, "0.002")
+                val blocked = runCatching { service.transfer(other.copy(estimateFee = service.getTransferFee(other))) }.exceptionOrNull()
+                assertEquals(NativeSendException.Code.PAYMENT_PENDING, (blocked as? NativeSendException)?.code)
+            }
+            assertEquals(1, rpc.broadcasts)
         }
     }
 

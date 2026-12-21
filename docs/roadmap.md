@@ -1,3 +1,7 @@
+## Solana single-host expiry check — 21 December 2026
+
+On a device whose Solana nodes are reduced to one reachable host, let a payment's blockhash expire after a lost broadcast. Check that Recent payment shows it as expired but possibly landed, without a retry button, that another payment is refused, and that it is released once a second host is reachable again.
+
 ## dApp error text check — 21 December 2026
 
 In the dApp browser, open a TON Connect page with the network off and check that a failed connect and a failed `tonapi.fetch` reject with "unknown client error" in the page's console, and that declining a connection or a transaction still reports the user's refusal.

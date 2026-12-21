@@ -191,31 +191,48 @@ class NativeSendExecutorTest {
         }
     }
 
-    @Test fun `an expiry proven by a single endpoint is released as unverified however recent`() = runTest {
+    @Test fun `a payment that only one host proved expired stays pending, is not sent again and holds a different one`() = runTest {
         val lone = NativeSendNeverLandedException(NativeSendNeverLandedException.Reason.EXPIRED)
         assertFalse(lone.corroborated)
-        val own = Fixture(); val payment = own.payment()
-        own.journal.retain(binding.scope, payment)
-        val same = runCatching { own.executor.execute(binding, payment.quoteId, payment.kind, {}, { error("prepare") }, { error("submit") },
-            { throw lone }) }.exceptionOrNull() as NativeSendException
-        assertEquals(NativeSendException.Code.PAYMENT_UNVERIFIED, same.code)
-        assertEquals(listOf(payment to false), own.released)
-        assertNull(own.journal.read(binding.scope))
+        val f = Fixture(); val payment = f.payment()
+        f.journal.retain(binding.scope, payment)
+        for (age in listOf(0L, 60_000L, NativeSendExecutor.VERIFIABLE_FOR_MILLIS)) {
+            f.now = payment.createdAtMillis + age
+            // One host's empty lookup can come from a backend without the history: the payment may have landed.
+            val blocked = runCatching { f.executor.execute(binding, NEXT_ID, payment.kind, {}, { error("Nothing new is signed") },
+                { error("Nothing new is sent") }, { throw lone }) }.exceptionOrNull()
+            assertEquals("age $age", NativeSendException.Code.PAYMENT_PENDING, (blocked as? NativeSendException)?.code)
+            assertEquals(payment.transactionId, (blocked as NativeSendException).transactionId)
+            // The payment itself is reported as still pending. Its bytes can't land any more, so they are not sent again.
+            assertEquals(payment.transactionId, f.executor.execute(binding, payment.quoteId, payment.kind, {}, { error("prepare") },
+                { error("An expired payment is not resubmitted") }, { throw lone }))
+            assertEquals(payment, f.journal.read(binding.scope))
+        }
+        assertTrue(f.released.isEmpty())
 
-        // A different payment still stops, and the earlier one is reported as unverified.
-        val other = Fixture(); other.journal.retain(binding.scope, payment)
-        val stopped = runCatching { other.executor.execute(binding, "22222222-2222-4222-8222-222222222222", payment.kind, {},
-            { error("Nothing new is signed") }, { error("Nothing new is sent") }, { throw lone }) }.exceptionOrNull() as NativeSendException
-        assertEquals(NativeSendException.Code.PRIOR_PAYMENT_UNVERIFIED, stopped.code)
-        assertEquals(listOf(payment to false), other.released)
+        // Found right after the first submission or a retry: the same rule.
+        val retried = Fixture(); var checks = 0
+        assertEquals(payment.transactionId, retried.execute(payment, submit = {}, status = { throw lone }))
+        assertEquals(payment.transactionId, retried.execute(payment, submit = {}, status = { if (checks++ == 0) null else throw lone }))
+        assertEquals(payment, retried.journal.read(binding.scope)); assertTrue(retried.released.isEmpty())
+    }
 
-        // Found right after a retry of the retained bytes: the same rule.
-        val retried = Fixture(); retried.journal.retain(binding.scope, payment)
-        var checks = 0
-        val late = runCatching { retried.executor.execute(binding, payment.quoteId, payment.kind, {}, { error("prepare") }, {},
-            { if (checks++ == 0) null else throw lone }) }.exceptionOrNull() as NativeSendException
-        assertEquals(NativeSendException.Code.PAYMENT_UNVERIFIED, late.code)
-        assertEquals(listOf(payment to false), retried.released)
+    @Test fun `a payment kept for a second host is released once two prove it or none can any more`() = runTest {
+        val sixHours = NativeSendExecutor.VERIFIABLE_FOR_MILLIS
+        for ((corroborated, age, code) in listOf(Triple(true, 60_000L, NativeSendException.Code.PRIOR_PAYMENT_EXPIRED),
+            Triple(false, sixHours + 1, NativeSendException.Code.PRIOR_PAYMENT_UNVERIFIED),
+            // Signed at no usable time: the clock went back since.
+            Triple(false, -1L, NativeSendException.Code.PRIOR_PAYMENT_UNVERIFIED))) {
+            val f = Fixture(); val payment = f.payment(); f.journal.retain(binding.scope, payment)
+            suspend fun next(proof: Boolean) = runCatching { f.executor.execute(binding, NEXT_ID, payment.kind, {}, { error("Nothing new is signed") },
+                { error("Nothing new is sent") }, { throw NativeSendNeverLandedException(NativeSendNeverLandedException.Reason.EXPIRED, proof) }) }
+                .exceptionOrNull() as? NativeSendException
+            assertEquals(NativeSendException.Code.PAYMENT_PENDING, next(proof = false)?.code)
+            f.now = payment.createdAtMillis + age
+            assertEquals(code, next(corroborated)?.code)
+            assertEquals(listOf(payment to corroborated), f.released)
+            assertNull(f.journal.read(binding.scope))
+        }
     }
 
     @Test fun `a released payment's history row is closed while its record still exists`() = runTest {
@@ -294,6 +311,7 @@ class NativeSendExecutorTest {
 
     private companion object {
         const val id = "11111111-1111-4111-8111-111111111111"
+        const val NEXT_ID = "22222222-2222-4222-8222-222222222222"
         const val SIGNED_AT = 1_790_000_000_000L
         val binding = NativeSendBinding(1, "bitcoin", "btc", null, 8, "sender", "recipient", "50000", false)
     }

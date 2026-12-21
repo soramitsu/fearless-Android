@@ -109,10 +109,12 @@ The Solana send behaviour now matches the contract shared with iOS and the brows
   keeps it pending, except that with three or more answers an endpoint more than 1,000 finalized
   slots behind the lower median abstains (its trace still counts).
 - A release ends the call that found it, so the user confirms again before a new payment is
-  signed. The history row closes before the record is removed: as failed only when at least two
+  signed. The history row closes before the record is removed: as failed when at least two
   distinct hosts each proved the expiry within six hours of signing (spellings of one host count
-  once), otherwise as Unknown with a message to check the balance and explorer (the recovery
-  dialog keeps its explorer button).
+  once), and as Unknown with a message to check the balance and explorer when the payment is older
+  (the recovery dialog keeps its explorer button). While a single host proved it and the payment
+  is younger than that, it stays pending: another payment is refused and its bytes are not
+  broadcast again.
 - The send screen validates Solana and Bitcoin recipients in their own formats and leaves
   balance, fee and rent rules to the quote.
 - Without history-service data, the history list says so under the explorer link (Solscan).

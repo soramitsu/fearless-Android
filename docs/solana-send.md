@@ -152,14 +152,16 @@ is closed before the record is removed, and the record stays if the row cannot b
 interrupted release is finished on the next check. Only an expiry that at least two distinct
 hosts proved on their own, seen within six hours of signing, closes the row as failed and says
 nothing left the wallet. One node's empty lookup can come from a backend that lacks that slot's
-history, and nodes keep only part of the ledger, so an expiry proved by a single host (for
-example when the others fail or time out) or seen later still releases the payment, but closes the row
-as Unknown and asks the user to check the balance and the explorer before sending again. The
-same rules apply in the Recent payment dialog, which keeps its explorer button after such a
-release.
+history, so while the payment is younger than six hours an expiry proved by a single host (for
+example when the others fail or time out) keeps it pending: another payment is refused, the
+expired bytes are not broadcast again, and each check asks the hosts again. Nodes keep only part
+of the ledger, so an expiry seen later still releases the payment, but closes the row as Unknown
+and asks the user to check the balance and the explorer before sending again. The same rules
+(`decideExpiry`) apply in the Recent payment dialog. It shows a payment that waits for a second
+host as expired but possibly landed, and keeps its explorer button after an unverified release.
 
 Tests: `SolanaBroadcastOutcomeTest`, `SolanaRpcPreflightTest`, `WalletSendJournalTest`,
-`NativeSendExecutorTest`, `NativeSendRecoveryTest`, `NativeSendPresentationTest`,
+`NativeSendExecutorTest`, `ExpiryDecisionTest`, `NativeSendRecoveryTest`, `NativeSendPresentationTest`,
 `BitcoinTransferServiceProviderTest` (the send service's verdict mapping, including one run
 through the production JSON-RPC client) and `NativeSendUiInstrumentedTest`.
 

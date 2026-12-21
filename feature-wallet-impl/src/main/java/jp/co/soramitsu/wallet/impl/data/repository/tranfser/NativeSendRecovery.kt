@@ -69,6 +69,8 @@ class NativeSendRecovery @Inject constructor(
             } else null
             // Whether the payment's record was removed, and if so whether its expiry still showed nothing was sent.
             var released: Boolean? = null
+            // A host proved that the payment can never land, which alone does not release it yet.
+            var provenExpired = false
             suspend fun settleObserved() {
                 if (payment.state != PendingWalletSend.State.Pending) return
                 requireCurrent(expected, chain)
@@ -91,10 +93,12 @@ class NativeSendRecovery @Inject constructor(
                 requireCurrent(expected, chain)
                 if (observed != null) payment = journal.settle(scope, payment, observed)
                 else if (expiredUnseen) {
-                    // Final past its blockhash height with no trace: it can't land any more. Release the wallet, but
-                    // only a recent expiry that two endpoints proved shows that it never landed. The row closes
-                    // before the record goes.
-                    val verified = corroborated && payment.expiryVerifiable(System.currentTimeMillis())
+                    // Final past its blockhash height with no trace: it can't land any more. Until a second host proves
+                    // it, or none can any longer, the payment stays pending. A release closes the row first.
+                    val decision = decideExpiry(payment.expiryVerifiable(System.currentTimeMillis()), corroborated)
+                    provenExpired = true
+                    if (decision == ExpiryDecision.KEEP_PENDING) return
+                    val verified = decision == ExpiryDecision.RELEASE_EXPIRED
                     closeHistoryRow(chain, expected, payment.transactionId,
                         if (verified) OperationLocal.Status.FAILED else OperationLocal.Status.UNKNOWN)
                     journal.discard(scope, payment)
@@ -104,9 +108,8 @@ class NativeSendRecovery @Inject constructor(
             fun releasedSnapshot(verified: Boolean) = expected.copy(expired = true, notSent = verified, unverified = !verified)
             settleObserved()
             released?.let { return@withWalletLock releasedSnapshot(it) }
-            val expired = if (rpc != null && payment.state == PendingWalletSend.State.Pending) {
-                safely { rpc.blockHeight() > requireNotNull(payment.lastValidBlockHeight) } ?: false
-            } else false
+            val expired = provenExpired || rpc != null && payment.state == PendingWalletSend.State.Pending &&
+                safely { rpc.blockHeight() > requireNotNull(payment.lastValidBlockHeight) } == true
             requireCurrent(expected, chain)
             if (retry && payment.state == PendingWalletSend.State.Pending) {
                 WalletViewOnlyAccess.requireSigningAccess()
@@ -136,7 +139,7 @@ class NativeSendRecovery @Inject constructor(
                 val status = if (payment.state == PendingWalletSend.State.Confirmed) OperationLocal.Status.COMPLETED else OperationLocal.Status.FAILED
                 closeHistoryRow(chain, expected, payment.transactionId, status)
             }
-            expected.copy(state = payment.state, expired = expired)
+            expected.copy(state = payment.state, expired = expired || provenExpired)
         }
     }
 

@@ -11,6 +11,7 @@ data class NativeSendRecoverySnapshot(
     val selectionEpoch: Long,
     val transactionId: String,
     val state: PendingWalletSend.State,
+    /** The payment can no longer land; while it is still pending, whether it already did is not proven. */
     val expired: Boolean = false,
     /** The payment expired with no trace on the network: its record was removed and nothing was sent. */
     val notSent: Boolean = false,

@@ -127,22 +127,25 @@ class NativeSendRecoveryTest {
         assertTrue(runCatching { f.recovery.explorerChain(result) }.exceptionOrNull() is NativeSendException)
     }
 
-    @Test fun `an expiry proven by a single endpoint is released as unverified and keeps the explorer`() = runTest {
+    @Test fun `an expiry that only one host proved keeps the payment and shows it as pending until a second one does`() = runTest {
         val f = Fixture(true); f.initialize(); val original = f.journal.retain(f.scope, f.payment())
         whenever(f.solana.signatureOutcome(any(), anyLong(), any())).thenReturn(SolanaSignatureOutcome.Expired(1))
-        val row = f.historyRow(original)
-        whenever(f.operations.getOperation(original.transactionId)).thenReturn(row)
-        val result = f.recovery.refresh(requireNotNull(f.recovery.peek(f.chain.id, 1)), true)
-        // One node's empty lookup may come from a backend missing that slot: the release says nothing about funds.
-        assertTrue(result.unverified); assertFalse(result.notSent); assertTrue(result.expired)
-        assertNull(f.journal.read(f.scope))
-        verify(f.operations).insert(row.copy(status = OperationLocal.Status.UNKNOWN))
-        verify(f.operations, never()).insert(row.copy(status = OperationLocal.Status.FAILED))
+        whenever(f.operations.getOperation(original.transactionId)).thenReturn(f.historyRow(original))
+        for (retry in listOf(false, true)) {
+            val result = f.recovery.refresh(requireNotNull(f.recovery.peek(f.chain.id, 1)), retry)
+            // One node's empty lookup may come from a backend missing that slot. The dialog says that the payment may
+            // have landed (send_pending_expired) and offers another check, not a new payment and not the same bytes.
+            assertEquals(PendingWalletSend.State.Pending, result.state)
+            assertTrue(result.expired); assertFalse(result.notSent); assertFalse(result.unverified)
+            assertEquals(original, f.journal.read(f.scope))
+            assertEquals(f.chain.id, f.recovery.explorerChain(result).id)
+        }
+        verify(f.operations, never()).insert(any<OperationLocal>())
         verify(f.solana, never()).sendRawTransaction(any(), any(), any())
-        // The message asks the user to check the explorer, which still opens for this wallet and network only.
-        assertEquals(f.chain.id, f.recovery.explorerChain(result).id)
-        whenever(f.accounts.getSelectedMetaAccount()).thenReturn(f.wallet.copy(id = 2))
-        assertTrue(runCatching { f.recovery.explorerChain(result) }.exceptionOrNull() is NativeSendException)
+        // The second host's answer releases it.
+        whenever(f.solana.signatureOutcome(any(), anyLong(), any())).thenReturn(SolanaSignatureOutcome.Expired(2))
+        assertTrue(f.recovery.refresh(requireNotNull(f.recovery.peek(f.chain.id, 1)), false).notSent)
+        assertNull(f.journal.read(f.scope))
     }
 
     @Test fun `an expiry seen more than six hours after signing releases the payment as unverified`() = runTest {
@@ -162,6 +165,10 @@ class NativeSendRecoveryTest {
         order.verify(f.preferences).replaceStringsDurably(eq(emptyMap()), anySet())
         verify(f.operations, never()).insert(row.copy(status = OperationLocal.Status.FAILED))
         verify(f.solana, never()).sendRawTransaction(any(), any(), any())
+        // The message asks the user to check the explorer, which still opens for this wallet and network only.
+        assertEquals(f.chain.id, f.recovery.explorerChain(result).id)
+        whenever(f.accounts.getSelectedMetaAccount()).thenReturn(f.wallet.copy(id = 2))
+        assertTrue(runCatching { f.recovery.explorerChain(result) }.exceptionOrNull() is NativeSendException)
     }
 
     @Test fun `Solana alias network replacement cannot query or retry the retained payment`() = runTest {

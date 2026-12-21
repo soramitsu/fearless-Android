@@ -1,3 +1,7 @@
+## Android Solana payment that one node calls expired — 21 December 2026
+
+A Solana payment that only one host proved expired now stays pending for up to six hours after signing. Each check asks the hosts again; two that prove it release the payment as not sent, and one that finds it settles it. Until then another payment is refused and the expired bytes are not sent again. Previously the first such answer removed the payment with a warning and the next payment went out, although one node's empty lookup can come from a server without that history: if the earlier payment had landed, the user paid twice. A payment older than six hours is still released with the warning, so sending is never blocked for good.
+
 ## Android fixed error text for dApp pages — 21 December 2026
 
 A page in the TON dApp browser whose call fails now gets fixed text: the TON Connect standard's own text for a standard error, "unknown client error" for anything else. Previously it got the failure's own message, which can name a node's address and key, an IP address or a file. TON Connect bridge replies, WalletConnect and IrohaConnect already answered with fixed text or with words about the dApp's own request; tests now check that a failing key read or node reaches none of them.

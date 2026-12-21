@@ -33,27 +33,11 @@ class NativeSendExecutor(
     ): String = journal.withWalletLock(binding.scope) {
         requireCurrentWallet()
         var prior = journal.read(binding.scope)
+        var expired = false
         prior?.takeIf { it.state == PendingWalletSend.State.Pending }?.let { pending ->
-            val observed = try {
-                safely { status(pending) }
-            } catch (proof: NativeSendNeverLandedException) {
-                val verified = proof.corroborated && pending.expiryVerifiable(nowMillis())
-                release(binding, pending, requireCurrentWallet, verified)
-                // These bytes can never be sent again. A different payment may proceed once the user confirms it again.
-                throw NativeSendException(
-                    when {
-                        pending.quoteId == quoteId && verified -> NativeSendException.Code.PAYMENT_EXPIRED
-                        pending.quoteId == quoteId -> NativeSendException.Code.PAYMENT_UNVERIFIED
-                        verified -> NativeSendException.Code.PRIOR_PAYMENT_EXPIRED
-                        else -> NativeSendException.Code.PRIOR_PAYMENT_UNVERIFIED
-                    },
-                    pending.transactionId
-                )
-            }
-            requireCurrentWallet()
-            if (observed != null && observed != PendingWalletSend.State.Pending) {
-                prior = journal.settle(binding.scope, pending, observed)
-            }
+            val observed = observe(binding, quoteId, pending, requireCurrentWallet, status)
+            prior = observed.payment
+            expired = observed.expired
         }
         val wasPending = prior?.state == PendingWalletSend.State.Pending
         var firstSubmission = false
@@ -77,7 +61,8 @@ class NativeSendExecutor(
         if (payment.state == PendingWalletSend.State.Failed) {
             throw NativeSendException(NativeSendException.Code.PAYMENT_FAILED, payment.transactionId)
         }
-        if (payment.state == PendingWalletSend.State.Confirmed) return@withWalletLock payment.transactionId
+        // Expired bytes can never land, so they are not sent again while the payment waits for a second host's proof.
+        if (payment.state == PendingWalletSend.State.Confirmed || expired) return@withWalletLock payment.transactionId
         currentCoroutineContext().ensureActive()
         requireCurrentWallet()
         // Once retained, any failure (including cancellation after submission) leaves the same bytes.
@@ -95,24 +80,49 @@ class NativeSendExecutor(
                 )
             }
         }
-        val observed = try {
-            safely { status(payment) }
+        if (observe(binding, quoteId, payment, requireCurrentWallet, status).payment.state == PendingWalletSend.State.Failed) {
+            throw NativeSendException(NativeSendException.Code.PAYMENT_FAILED, payment.transactionId)
+        }
+        payment.transactionId
+    }
+
+    /** A pending payment as the network shows it now; [expired] when a host proved that it can never land any more. */
+    private class Observed(val payment: PendingWalletSend, val expired: Boolean = false)
+
+    /**
+     * Settles a pending payment that the network decided. An expiry follows [decideExpiry]: a release ends the call,
+     * because these bytes can never be sent again and a different payment may proceed only once the user, who now
+     * knows, confirms it again.
+     */
+    private suspend fun observe(
+        binding: NativeSendBinding,
+        quoteId: String?,
+        pending: PendingWalletSend,
+        requireCurrentWallet: suspend () -> Unit,
+        status: suspend (PendingWalletSend) -> PendingWalletSend.State?
+    ): Observed {
+        val state = try {
+            safely { status(pending) }
         } catch (proof: NativeSendNeverLandedException) {
-            val verified = proof.corroborated && payment.expiryVerifiable(nowMillis())
-            release(binding, payment, requireCurrentWallet, verified)
+            val decision = decideExpiry(pending.expiryVerifiable(nowMillis()), proof.corroborated)
+            if (decision == ExpiryDecision.KEEP_PENDING) {
+                requireCurrentWallet()
+                return Observed(pending, expired = true)
+            }
+            val verified = decision == ExpiryDecision.RELEASE_EXPIRED
+            release(binding, pending, requireCurrentWallet, verified)
             throw NativeSendException(
-                if (verified) NativeSendException.Code.PAYMENT_EXPIRED else NativeSendException.Code.PAYMENT_UNVERIFIED,
-                payment.transactionId
+                when {
+                    pending.quoteId == quoteId && verified -> NativeSendException.Code.PAYMENT_EXPIRED
+                    pending.quoteId == quoteId -> NativeSendException.Code.PAYMENT_UNVERIFIED
+                    verified -> NativeSendException.Code.PRIOR_PAYMENT_EXPIRED
+                    else -> NativeSendException.Code.PRIOR_PAYMENT_UNVERIFIED
+                },
+                pending.transactionId
             )
         }
         requireCurrentWallet()
-        if (observed != null && observed != PendingWalletSend.State.Pending) {
-            journal.settle(binding.scope, payment, observed)
-            if (observed == PendingWalletSend.State.Failed) {
-                throw NativeSendException(NativeSendException.Code.PAYMENT_FAILED, payment.transactionId)
-            }
-        }
-        payment.transactionId
+        return Observed(if (state == null || state == PendingWalletSend.State.Pending) pending else journal.settle(binding.scope, pending, state))
     }
 
     /**
@@ -146,6 +156,25 @@ class NativeSendExecutor(
          */
         const val VERIFIABLE_FOR_MILLIS: Long = 6 * 60 * 60 * 1000L
     }
+}
+
+/** What an expiry with no trace of the payment allows. */
+enum class ExpiryDecision {
+    /** Two hosts proved it while they still hold the history: nothing left the wallet. */
+    RELEASE_EXPIRED,
+
+    /** One host's empty lookup can come from a backend without that history, and a second one can still check it. */
+    KEEP_PENDING,
+
+    /** Too old, or signed at no usable time, for any host to prove it: released, so that sends are never blocked for good. */
+    RELEASE_UNVERIFIED
+}
+
+/** Decides an expiry of a payment that is [verifiable] ([expiryVerifiable]) and that two distinct hosts proved or not. */
+fun decideExpiry(verifiable: Boolean, corroborated: Boolean): ExpiryDecision = when {
+    !verifiable -> ExpiryDecision.RELEASE_UNVERIFIED
+    corroborated -> ExpiryDecision.RELEASE_EXPIRED
+    else -> ExpiryDecision.KEEP_PENDING
 }
 
 /** Whether an expiry seen at [nowMillis] still shows that this payment never left the wallet. */
