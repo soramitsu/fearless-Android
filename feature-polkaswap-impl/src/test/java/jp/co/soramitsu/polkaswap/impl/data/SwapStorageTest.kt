@@ -12,6 +12,7 @@ import jp.co.soramitsu.core.rpc.FinalizedExtrinsicReader
 import jp.co.soramitsu.core.rpc.RpcCalls
 import jp.co.soramitsu.polkaswap.api.domain.SwapScope
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.soraMainChainId
+import jp.co.soramitsu.testshared.submission.PassThroughSubmissionGate
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -31,7 +32,7 @@ class SwapStorageTest {
                 "0x" + soraMainChainId, BigInteger.ONE, "0x" + "aa".repeat(32)
             )
         }
-        val journal = SwapSubmissions(mockk(), mockk(), PreferencesImpl(store), finality)
+        val journal = SwapSubmissions(mockk(), mockk(), PreferencesImpl(store), finality, PassThroughSubmissionGate)
         val guard = object : MutationExecutionGuard {
             override fun <T> runIfAuthorized(intentSha256: String, operation: () -> T) = operation()
         }
@@ -47,7 +48,7 @@ class SwapStorageTest {
         }.exceptionOrNull() as PreviousSwap
 
         val restored = SwapSubmissions(
-            mockk(), mockk(), PreferencesImpl(context.getSharedPreferences(name, Context.MODE_PRIVATE)), mockk<RpcCalls>()
+            mockk(), mockk(), PreferencesImpl(context.getSharedPreferences(name, Context.MODE_PRIVATE)), mockk<RpcCalls>(), PassThroughSubmissionGate
         )
         assertEquals(previous.receipt, restored.pending(sender))
         assertTrue(runCatching { restored.submit(sender) { error("unexpected retry") } }.exceptionOrNull() is PreviousSwap)

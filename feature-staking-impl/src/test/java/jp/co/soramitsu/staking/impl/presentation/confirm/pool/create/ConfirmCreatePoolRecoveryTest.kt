@@ -127,7 +127,9 @@ class ConfirmCreatePoolRecoveryTest {
                 vm.viewModelScope.cancel()
                 runBlocking { withTimeout(10_000) { job.join() } }
             }
-            verifyNoInteractions(extrinsics)
+            // Recovery never signs or sends; it only tells the account's gate which outcome it proved.
+            runBlocking { verify(extrinsics, atLeast(0)).settled(any(), any(), any()) }
+            verifyNoMoreInteractions(extrinsics)
             assertEquals(expectedMutationCalls, mutationCalls)
             assertEquals(emptyList<Throwable>(), failures.toList())
         } finally {
@@ -319,6 +321,7 @@ class ConfirmCreatePoolRecoveryTest {
         whenever(reader.search(any(), any(), anyOrNull(), any(), anyOrNull())).thenReturn(included(payment))
         val vm = loaded(); vm.onCheckPending()
         await { checkNotNull(vm.recoveryViewState.value).finalized }
+        verify(extrinsics, timeout(5_000)).settled(eq(chain), argThat { contentEquals(account) }, eq(payment.transactionHash))
         assertEquals(R.string.pool_recovery_return_earn, vm.recoveryViewState.value?.returnLabelRes)
         assertNull(journal.read(scope))
         assertEquals(payment, journal.readFinalized(scope, payment.attemptId)?.payment)
@@ -352,6 +355,7 @@ class ConfirmCreatePoolRecoveryTest {
         assertFalse(checkNotNull(vm.recoveryViewState.value).canReturn)
         vm.onReturnToPool()
         verifyNoInteractions(router)
+        verify(extrinsics, never()).settled(any(), any(), any())
     }
 
     @Test fun `leaving during pending lookup cannot publish its late result`() {

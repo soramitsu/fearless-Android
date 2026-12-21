@@ -42,6 +42,7 @@ import jp.co.soramitsu.runtime.multiNetwork.ChainRegistry
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.soraMainChainId
 import jp.co.soramitsu.runtime.storage.source.StorageDataSource
+import jp.co.soramitsu.testshared.submission.PassThroughSubmissionGate
 import jp.co.soramitsu.wallet.impl.domain.interfaces.WalletRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -84,7 +85,7 @@ class PolkaswapRepositoryImplTest {
     private val accountId = ByteArray(32) { 7 }
 
     private val finality = mockk<FinalizedExtrinsicReader>()
-    private val submissions = SwapSubmissions(accountRepository, chainRegistry, preferences, finality)
+    private val submissions = SwapSubmissions(accountRepository, chainRegistry, preferences, finality, PassThroughSubmissionGate)
     private val review = SwapScope(META_ID, soraMainChainId, "07".repeat(32))
     private val repository = PolkaswapRepositoryImpl(
         remoteConfigFetcher, remoteStorage, extrinsicService, chainRegistry, accountRepository, toggles, preferences, walletRepository, submissions

@@ -9,6 +9,7 @@ import javax.inject.Singleton
 import jp.co.soramitsu.account.api.domain.interfaces.AccountRepository
 import jp.co.soramitsu.account.api.domain.model.accountId
 import jp.co.soramitsu.common.data.storage.Preferences
+import jp.co.soramitsu.core.extrinsic.ExtrinsicSubmissionGate
 import jp.co.soramitsu.core.extrinsic.ExtrinsicSubmissionTracking
 import jp.co.soramitsu.core.extrinsic.MutationExecutionGuard
 import jp.co.soramitsu.core.extrinsic.mortality.ExtrinsicValidity
@@ -40,20 +41,27 @@ internal data class SwapReceipt(val scope: SwapScope, val id: String, val hash: 
 internal class PreviousSwap(val receipt: SwapReceipt) : IllegalStateException("Check the previous swap before confirming another one")
 
 /**
- * Serializes an account's swap through the final socket write. Only the original signed bytes in
- * a finalized block, or a complete finalized search through their mortal era, settle an attempt.
- * Signed bytes never leave the journal for signing or transmission on recovery.
+ * Serializes an account's swap through the final socket write. This record is what the recovery screen shows and
+ * checks; the account's other operations are held by its shared record while the outcome is unknown. Only the
+ * original signed bytes in a finalized block, or a complete finalized search through their mortal era, settle an
+ * attempt. Signed bytes never leave the journal for signing or transmission on recovery.
  */
 @Singleton
 class SwapSubmissions internal constructor(
     private val accounts: AccountRepository,
     private val chains: ChainRegistry,
     private val preferences: Preferences,
-    private val reader: FinalizedExtrinsicReader
+    private val reader: FinalizedExtrinsicReader,
+    private val gate: ExtrinsicSubmissionGate
 ) {
     @Inject
-    constructor(accounts: AccountRepository, chains: ChainRegistry, preferences: Preferences, rpc: RpcCalls) :
-        this(accounts, chains, preferences, FinalizedExtrinsicReader(rpc))
+    constructor(
+        accounts: AccountRepository,
+        chains: ChainRegistry,
+        preferences: Preferences,
+        rpc: RpcCalls,
+        gate: ExtrinsicSubmissionGate
+    ) : this(accounts, chains, preferences, FinalizedExtrinsicReader(rpc), gate)
 
     private val locks = ConcurrentHashMap<String, Mutex>()
     private val unavailable = ConcurrentHashMap.newKeySet<String>()
@@ -129,6 +137,8 @@ class SwapSubmissions internal constructor(
             }
             check(selection(scope.chainId) == scope)
             if (next != record) save(scope, record, next)
+            // The recovery screen shows this outcome, so the account's next operation need not report it again.
+            if (next.receipt.settled) gate.settled(scope.chainId, scope.accountHex.fromHex(), next.receipt.hash)
             next.receipt
         }
     }

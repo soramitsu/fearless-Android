@@ -8,6 +8,7 @@ import java.io.IOException
 import jp.co.soramitsu.account.api.domain.interfaces.AccountRepository
 import jp.co.soramitsu.account.api.domain.model.MetaAccount
 import jp.co.soramitsu.common.data.storage.Preferences
+import jp.co.soramitsu.core.extrinsic.ExtrinsicSubmissionGate
 import jp.co.soramitsu.core.extrinsic.MutationExecutionGuard
 import jp.co.soramitsu.core.extrinsic.mortality.ExtrinsicValidity
 import jp.co.soramitsu.core.models.Ecosystem
@@ -43,6 +44,7 @@ class SwapSubmissionsTest {
     private val accounts = mockk<AccountRepository>()
     private val registry = mockk<ChainRegistry>()
     private val reader = mockk<FinalizedExtrinsicReader>()
+    private val gate = mockk<ExtrinsicSubmissionGate> { coEvery { settled(any(), any(), any()) } returns Unit }
     private val preferences = mockk<Preferences>()
     private var writes = 0
 
@@ -53,7 +55,7 @@ class SwapSubmissionsTest {
         }
     }
 
-    private fun restarted() = SwapSubmissions(accounts, registry, preferences, reader)
+    private fun restarted() = SwapSubmissions(accounts, registry, preferences, reader, gate)
 
     @Before fun setUp() {
         val chain = mockk<Chain> {
@@ -133,6 +135,7 @@ class SwapSubmissionsTest {
         val result = restarted().checkStatus(receipt)
         assertEquals(SwapOutcome.INCLUDED, result.outcome)
         assertEquals(result, restarted().pending(scope))
+        coVerify(exactly = 1) { gate.settled(scope.chainId, match { it.contentEquals(ByteArray(32) { 7 }) }, hash) }
         assertTrue(runCatching { restarted().submit(scope) { writes++; "unexpected" } }.exceptionOrNull() is PreviousSwap)
         assertTrue(runCatching { restarted().dismiss(result.copy(id = "different")) }.isFailure)
         restarted().dismiss(result)
@@ -179,6 +182,7 @@ class SwapSubmissionsTest {
         coEvery { reader.search(soraMainChainId, signed, recent.number, 10, anchor) } returns
             FinalizedExtrinsicReader.SearchResult(null, null, 10)
         assertEquals(receipt, restarted().checkStatus(receipt))
+        coVerify(exactly = 0) { gate.settled(any(), any(), any()) }
         coEvery { reader.search(soraMainChainId, signed, 164.toBigInteger(), 32, anchor) } throws IOException("pruned")
         assertTrue(runCatching { restarted().checkStatus(receipt) }.isFailure)
         coEvery { reader.search(soraMainChainId, signed, 164.toBigInteger(), 32, anchor) } returnsMany listOf(
@@ -196,6 +200,7 @@ class SwapSubmissionsTest {
         val result = restarted().checkStatus(receipt)
         assertEquals(SwapOutcome.EXPIRED, result.outcome)
         assertEquals(result, restarted().pending(scope))
+        coVerify(exactly = 1) { gate.settled(scope.chainId, any(), hash) }
         restarted().dismiss(result)
         assertTrue(disk.isEmpty())
         assertEquals(1, writes)

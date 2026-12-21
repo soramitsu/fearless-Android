@@ -23,6 +23,7 @@ import jp.co.soramitsu.runtime.multiNetwork.ChainRegistry
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.soraMainChainId
 import jp.co.soramitsu.runtime.storage.source.StorageDataSource
+import jp.co.soramitsu.testshared.submission.PassThroughSubmissionGate
 import jp.co.soramitsu.wallet.impl.domain.interfaces.WalletRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
@@ -317,7 +318,7 @@ class PolkaswapSubmissionGuardTest {
                 featureToggleStore = toggleStore,
                 preferences = preferences,
                 walletRepository = walletRepository,
-                submissions = SwapSubmissions(accountRepository, chainRegistry, preferences, finality)
+                submissions = SwapSubmissions(accountRepository, chainRegistry, preferences, finality, PassThroughSubmissionGate)
             ).swap(
                 chainId = requestChainId,
                 dexId = 0,
