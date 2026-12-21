@@ -15,6 +15,7 @@ import jp.co.soramitsu.tonconnect.api.model.AppEntity
 import jp.co.soramitsu.tonconnect.api.model.BridgeError
 import jp.co.soramitsu.tonconnect.api.model.ConnectRequest
 import jp.co.soramitsu.tonconnect.api.model.DappModel
+import jp.co.soramitsu.tonconnect.api.model.JsonBuilder
 import jp.co.soramitsu.tonconnect.api.model.TonConnectSignRequest
 import jp.co.soramitsu.tonconnect.api.model.TonConnectionIdentity
 import jp.co.soramitsu.tonconnect.api.model.TonDappConnection
@@ -126,6 +127,22 @@ class DappScreenOperationsTest {
         coEvery { router.openTonSignRequestWithResult(any(), any(), any()) } returns Result.success("boc" to "hash")
         coEvery { interactor.sendBlockchainMessage(any(), any()) } throws IllegalStateException("offline")
         assertError(model.send(message(), page), BridgeError.UNKNOWN)
+    }
+
+    @Test
+    fun aNodeFailureNamingItsAddressKeyOrAFileIsOnlyAnUnknownErrorToThePage() = runTest(dispatcher) {
+        val leak = IllegalStateException("https://node.private.example/key/s3cr3t (10.1.2.3) /data/user/0/wallet.db")
+        val replies = mutableListOf<JSONObject>()
+        coEvery { interactor.sendBlockchainMessage(any(), any()) } throws leak
+        replies += model.send(message(), page)
+        coEvery { router.openTonSignRequestWithResult(any(), any(), any()) } returns Result.failure(leak)
+        replies += model.send(message(), page)
+        coEvery { interactor.prepareSignRequest(any(), any()) } throws leak
+        replies += model.send(message(), page)
+
+        replies.forEach { reply ->
+            assertEquals(JsonBuilder.responseError(42, BridgeError.UNKNOWN).toString(), reply.toString())
+        }
     }
 
     @Test

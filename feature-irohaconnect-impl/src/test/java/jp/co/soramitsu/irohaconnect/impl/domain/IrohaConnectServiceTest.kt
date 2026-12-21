@@ -48,7 +48,8 @@ class IrohaConnectServiceTest {
 
     private class Accounts(
         private val failure: IrohaConnectActionError? = null,
-        private val signingDelayMs: Long = 0
+        private val signingDelayMs: Long = 0,
+        var signingError: Exception? = null
     ) : IrohaConnectAccountProvider {
         private val derived = IrohaKeyDerivation.deriveAccount(WebVectors.mnemonic)
         val account = IrohaConnectAccount(1, WebVectors.accountAddress, "Sakura", derived.publicKeyHex)
@@ -60,6 +61,7 @@ class IrohaConnectServiceTest {
             message: ByteArray
         ): IrohaConnectSignature {
             failure?.let { throw IrohaConnectActionException(it) }
+            signingError?.let { throw it }
             if (signingDelayMs > 0) delay(signingDelayMs)
             signatures += 1
             return IrohaConnectSignature(derived.publicKeyHex, IrohaConnectCrypto.ed25519Sign(derived.privateKey, message))
@@ -306,6 +308,25 @@ class IrohaConnectServiceTest {
         } catch (error: IrohaConnectActionException) {
             assertEquals(IrohaConnectActionError.ACCOUNT_UNAVAILABLE, error.error)
         }
+    }
+
+    @Test
+    fun shouldSendTheDappNothing_whenSigningFailsWithATextThatNamesANodeOrAFile() = runTest {
+        val harness = Harness(this)
+        connected(harness)
+        harness.listener!!.onBinary(appFrames[1])
+        runCurrent()
+        val sentBefore = harness.socket.sent.size
+        val leak = IllegalStateException("https://node.private.example/key/s3cr3t (10.1.2.3) /data/user/0/wallet.db")
+        harness.accounts.signingError = leak
+        try {
+            act { harness.service.approveRequest("request") }
+            fail("a failed signature must be reported to the user")
+        } catch (error: IllegalStateException) {
+            assertEquals(leak.message, error.message)
+        }
+        assertEquals(sentBefore, harness.socket.sent.size)
+        assertEquals(IrohaConnectPhase.REQUEST_APPROVAL, harness.service.snapshot.value.phase)
     }
 
     @Test

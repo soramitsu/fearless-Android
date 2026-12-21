@@ -174,6 +174,22 @@ class WalletConnectInteractorImplTest {
     }
 
     @Test
+    fun `a failure that names a node, its key or a file is shown to the user and never sent to the dApp`() {
+        val keypair = SubstrateKeypairFactory.generate(EncryptionType.ED25519, seed(1))
+        val address = SS58Encoder.encode(keypair.publicKey, 0)
+        sessionClient.activeSession = session("${polkadotChain.caip2id}:$address")
+        val leak = "https://node.private.example/key/s3cr3t (10.1.2.3) /data/user/0/wallet.db"
+        coEvery { keypairProvider.getKeypairFor(any(), any()) } throws IllegalStateException(leak)
+        coEvery { keypairProvider.getCryptoTypeFor(any(), any()) } returns CryptoType.ED25519
+
+        val outcome = sign(polkadotChain, polkadotSignMessage(id = 26, address = address))
+
+        assertEquals(leak, outcome.signError?.message)
+        // The request stays pending, for the user to try again or reject.
+        assertTrue(sessionClient.responses.isEmpty())
+    }
+
+    @Test
     fun `typed data is signed with the approved account's key whatever the address case`() {
         val keypair = EthereumKeypairFactory.createWithPrivateKey(seed(3))
         val address = Credentials.create(keypair.privateKey.toHexString()).address

@@ -1,3 +1,7 @@
+## dApp error text check — 21 December 2026
+
+In the dApp browser, open a TON Connect page with the network off and check that a failed connect and a failed `tonapi.fetch` reject with "unknown client error" in the page's console, and that declining a connection or a transaction still reports the user's refusal.
+
 ## Account transaction gate checks — 21 December 2026
 
 On a device, cut the connection just after broadcasting an add-liquidity, a Demeter deposit, a bond extra, a pool unbond and a swap. Check that each shows its hash as unconfirmed, that any other operation of the account on that network is refused, also from another wallet with the same account, and that the earlier one is reported once and the next goes through when it is finalized. Update a build that holds an unsettled DOT transfer and check that the hold remains.
