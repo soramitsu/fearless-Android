@@ -26,6 +26,8 @@ import jp.co.soramitsu.staking.api.data.StakingSharedState
 import jp.co.soramitsu.staking.api.domain.model.Collator
 import jp.co.soramitsu.staking.api.domain.model.RewardDestination
 import jp.co.soramitsu.staking.impl.StakingLaneFixtures
+import jp.co.soramitsu.testshared.submission.ExtrinsicNode
+import jp.co.soramitsu.testshared.submission.walletExtrinsicService
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
@@ -116,7 +118,7 @@ class SetupStakingInteractorCoverageTest {
         )
         buildCaptured()
 
-        assertEquals("0xhash", result.getOrThrow().getOrThrow())
+        assertEquals("0xhash", result.getOrThrow())
         assertEquals(listOf("bond", "nominate"), recorded.map { it.call })
         assertEquals(BigInteger.valueOf(2) * BigInteger.TEN.pow(10), recorded[0].arguments["value"])
         assertEquals("Staked", (recorded[0].arguments["payee"] as DictEnum.Entry<*>).name)
@@ -162,6 +164,38 @@ class SetupStakingInteractorCoverageTest {
     }
 
     @Test
+    fun `a setup that could not be confirmed, or was refused, is not reported as sent`() = runTest {
+        val node = ExtrinsicNode(builder().runtime)
+        val interactor = SetupStakingInteractor(walletExtrinsicService(node), shared)
+        val relay = select(StakingLaneFixtures.chainAsset())
+        val bondAndNominate = suspend {
+            interactor.setupStaking(relay.addressOf(controllerId), emptyList(), BondPayload(BigDecimal.ONE, RewardDestination.Restake))
+        }
+        node.nextReply = ExtrinsicNode.Reply.LOST
+
+        val first = bondAndNominate()
+        val second = bondAndNominate()
+
+        val sent = node.executed.single()
+        assertEquals(listOf("Staking.bond", "Staking.nominate"), sent.calls)
+        assertEquals(ExtrinsicNode.unconfirmed(sent.hash), first.exceptionOrNull()?.message)
+        assertEquals(ExtrinsicNode.UNRESOLVED, second.exceptionOrNull()?.message)
+    }
+
+    @Test
+    fun `a delegation that could not be confirmed is not reported as sent`() = runTest {
+        val node = ExtrinsicNode()
+        val interactor = SetupStakingInteractor(walletExtrinsicService(node), shared)
+        val parachain = StakingLaneFixtures.chainAsset(chainId = "fe".repeat(32), symbol = "GLMR", precision = 18, staking = Asset.StakingType.PARACHAIN)
+        val address = select(parachain).addressOf(controllerId)
+        node.nextReply = ExtrinsicNode.Reply.LOST
+
+        val result = interactor.setupStaking(collator(), BigInteger.ONE, 2, address)
+
+        assertEquals(ExtrinsicNode.unconfirmed(node.executed.single().hash), result.exceptionOrNull()?.message)
+    }
+
+    @Test
     fun `parachain fee estimate delegates a placeholder amount to a placeholder collator`() = runTest {
         val asset = StakingLaneFixtures.chainAsset(chainId = "parachain", symbol = "GLMR", precision = 18, staking = Asset.StakingType.PARACHAIN)
         val chain = select(asset)
@@ -188,7 +222,7 @@ class SetupStakingInteractorCoverageTest {
         val result = interactor.setupStaking(collator(), BigInteger.valueOf(6), 2, address)
         buildCaptured()
 
-        assertEquals("0xhash", result.getOrThrow().getOrThrow())
+        assertEquals("0xhash", result.getOrThrow())
         assertEquals(2, recorded.size)
         assertArrayEquals(collatorId, recorded[0].arguments["candidate"] as ByteArray)
         assertEquals(BigInteger.valueOf(5), recorded[0].arguments["amount"])

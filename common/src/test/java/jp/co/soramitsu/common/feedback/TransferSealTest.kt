@@ -4,6 +4,7 @@ import java.io.File
 import java.math.BigDecimal
 import jp.co.soramitsu.common.compose.theme.fw.fwDisplayedNumber
 import jp.co.soramitsu.common.shikiban.Shikiban
+import jp.co.soramitsu.common.submission.SendOutcomeUnknown
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -121,6 +122,8 @@ class TransferSealTest {
         TransferSeal.track<String>(definiteFailure = { false }) { Result.failure(refused) }
         assertEquals(TransferSeal.Stage.Idle, TransferSeal.record.value.stage)
         TransferSeal.track<String> { Result.failure(kotlinx.coroutines.CancellationException("gone")) }
+        assertEquals(TransferSeal.Stage.Idle, TransferSeal.record.value.stage)
+        TransferSeal.track<String> { Result.failure(SendOutcomeUnknown("0xhash")) }
         assertEquals(TransferSeal.Stage.Idle, TransferSeal.record.value.stage)
         val thrown = runCatching { TransferSeal.track<String> { throw IllegalArgumentException("threw") } }
         assertTrue(thrown.isFailure)

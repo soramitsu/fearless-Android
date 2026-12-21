@@ -193,13 +193,15 @@ class ConfirmSetControllerViewModelCoverageTest {
     }
 
     @Test
-    fun failedSubmissionStaysOnTheScreen() {
+    fun failedSubmissionIsShownAndStaysOnTheScreen() {
         coEvery { controller.setController(any(), any(), any()) } returns Result.failure(IllegalStateException("rejected"))
         val vm = viewModel()
 
         vm.confirmClicked()
 
         coVerify(timeout = 5_000) { controller.setController(stashAddress, controllerAddress, any()) }
+        waitUntil { vm.errorLiveData.value != null }
+        assertEquals("rejected", vm.errorLiveData.value?.peekContent())
         verify(exactly = 0) { router.returnToMain() }
         assertNull(vm.messageLiveData.value)
     }

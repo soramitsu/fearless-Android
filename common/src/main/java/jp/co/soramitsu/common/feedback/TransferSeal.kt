@@ -2,6 +2,7 @@ package jp.co.soramitsu.common.feedback
 
 import jp.co.soramitsu.common.shikiban.CubicBezier
 import jp.co.soramitsu.common.shikiban.Shikiban
+import jp.co.soramitsu.common.submission.SendOutcomeUnknown
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -92,9 +93,10 @@ object TransferSeal {
     /**
      * Runs one submission (the moment it is handed to signing) and reports its stages: `ready` before, `accepted` with
      * everything this caller cannot tell apart on success. On failure [definiteFailure] decides whether the operation
-     * certainly did not happen (the seal breaks) or its fate is unknown (the seal is cleared, never broken). A
-     * cancelled submission clears it. The result is returned unchanged and at once. [shownOver] draws the seal over the
-     * whole screen on ink ([TransferSealOverlayHost]) for a screen whose own progress is a spinner in its button.
+     * certainly did not happen (the seal breaks) or its fate is unknown (the seal is cleared, never broken; always so
+     * for [SendOutcomeUnknown]). A cancelled submission clears it. The result is returned unchanged and at once.
+     * [shownOver] draws the seal over the whole screen on ink ([TransferSealOverlayHost]) for a screen whose own
+     * progress is a spinner in its button.
      */
     suspend fun <T> track(
         definiteFailure: (Throwable) -> Boolean = { true },
@@ -110,7 +112,10 @@ object TransferSeal {
         }
         result.fold(
             onSuccess = { accepted(nowMs()) },
-            onFailure = { if (it !is kotlinx.coroutines.CancellationException && definiteFailure(it)) failed(nowMs()) else cancelIfPending() }
+            onFailure = {
+                val unknown = it is kotlinx.coroutines.CancellationException || it is SendOutcomeUnknown
+                if (!unknown && definiteFailure(it)) failed(nowMs()) else cancelIfPending()
+            }
         )
         return result
     }

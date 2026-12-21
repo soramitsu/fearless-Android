@@ -286,7 +286,7 @@ class ConfirmStakingViewModelCoverageTest {
 
     @Test
     fun confirmSubmitsStakingAndReturnsToMain() {
-        coEvery { setupInteractor.setupStaking(any<String>(), any(), any()) } returns Result.success(Result.success("0xhash"))
+        coEvery { setupInteractor.setupStaking(any<String>(), any(), any()) } returns Result.success("0xhash")
         val vm = viewModel(fullStash())
 
         vm.confirmClicked()
@@ -383,7 +383,7 @@ class ConfirmStakingViewModelCoverageTest {
     @Test
     fun parachainConfirmDelegatesToCollator() {
         every { scenario.stakingStateFlow() } returns flowOf(StakingState.Parachain.None(chain, id))
-        coEvery { setupInteractor.setupStaking(any<Collator>(), any(), any(), any()) } returns Result.success(Result.success("0xhash"))
+        coEvery { setupInteractor.setupStaking(any<Collator>(), any(), any(), any()) } returns Result.success("0xhash")
         val vm = viewModel(parachain())
 
         vm.confirmClicked()

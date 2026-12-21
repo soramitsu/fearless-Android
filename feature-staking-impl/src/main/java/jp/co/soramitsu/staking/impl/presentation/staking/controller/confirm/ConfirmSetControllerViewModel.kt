@@ -14,6 +14,7 @@ import jp.co.soramitsu.common.mixin.api.Validatable
 import jp.co.soramitsu.common.resources.ResourceManager
 import jp.co.soramitsu.common.utils.flowOf
 import jp.co.soramitsu.common.utils.inBackground
+import jp.co.soramitsu.common.utils.requireException
 import jp.co.soramitsu.common.validation.ValidationExecutor
 import jp.co.soramitsu.feature_staking_impl.R
 import jp.co.soramitsu.runtime.multiNetwork.ChainRegistry
@@ -119,7 +120,6 @@ class ConfirmSetControllerViewModel @Inject constructor(
     }
 
     private fun sendTransaction() = launch {
-        // A failure shows no message on this screen (as before); the seal's break is the only sign of it.
         val result = StakingSeal.submit {
             controllerInteractor.setController(
                 stashAccountAddress = payload.stashAddress,
@@ -131,6 +131,8 @@ class ConfirmSetControllerViewModel @Inject constructor(
             showMessage(resourceManager.getString(R.string.staking_controller_change_success))
 
             router.returnToMain()
+        } else {
+            showError(result.requireException())
         }
     }
 
