@@ -6,6 +6,7 @@ import javax.inject.Singleton
 import jp.co.soramitsu.common.data.network.send.WalletSendJournal.Companion.scopeHash
 import jp.co.soramitsu.common.data.storage.Preferences
 import jp.co.soramitsu.common.submission.SendGateDecision
+import jp.co.soramitsu.common.submission.ShownSubmissions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -78,21 +79,25 @@ class TonSendJournal @Inject constructor(private val preferences: Preferences) {
     }
 
     /**
-     * A node took [boc]. The record stays until the seqno shows the message processed or expired; a failed update
-     * only leaves it unaccepted, which reports it once more.
+     * A node took [boc]: once a screen showed the user that it was sent, its record says so and needs no report. It
+     * stays until the seqno shows the message processed or expired. Without that mark the wallet's next send reports it.
      */
-    @Synchronized
     fun accepted(boc: String) {
         val (chainId, sender) = owners[boc] ?: return
-        runCatching {
-            val record = read(chainId, sender)?.takeIf { it.boc == boc && !it.accepted } ?: return
-            save(chainId, sender, record, record.copy(accepted = true))
-        }
+        val hash = recordedHash(boc) ?: return
+        ShownSubmissions.whenSentShown(hash) { markAccepted(chainId, sender, boc) }
+    }
+
+    @Synchronized
+    private fun markAccepted(chainId: String, sender: String, boc: String) {
+        val record = read(chainId, sender)?.takeIf { it.boc == boc && !it.accepted } ?: return
+        save(chainId, sender, record, record.copy(accepted = true))
     }
 
     /**
      * Reads the wallet's record and decides whether [intent] may be sent at [now] (seconds): see [decideTonSend].
-     * [seqno] is read only when a record exists. A record the decision resolves is dropped here.
+     * [seqno] is read only when a record exists. A record the decision resolves is dropped here, or once a screen
+     * showed that its message was processed.
      */
     suspend fun admit(
         chainId: String,
@@ -101,6 +106,7 @@ class TonSendJournal @Inject constructor(private val preferences: Preferences) {
         now: suspend () -> Long,
         seqno: suspend () -> Int
     ): Pair<SendGateDecision, TonPendingSend?> {
+        ShownSubmissions.settleShown()
         val record = read(chainId, sender) ?: return SendGateDecision.SEND to null
         val time = now()
         val lookup = try {
@@ -111,7 +117,11 @@ class TonSendJournal @Inject constructor(private val preferences: Preferences) {
             TonSeqnoLookup.Failed
         }
         val decision = decideTonSend(record, intent, time, lookup)
-        if (decision.clear) save(chainId, sender, record, null)
+        if (decision.action == SendGateDecision.Action.ALREADY_SENT) {
+            ShownSubmissions.whenOutcomeShown(record.hash) { save(chainId, sender, record, null) }
+        } else if (decision.clear) {
+            save(chainId, sender, record, null)
+        }
         return decision to record
     }
 

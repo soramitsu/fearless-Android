@@ -8,6 +8,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.compose.ui.platform.ComposeView
+import androidx.core.os.BundleCompat
 import androidx.core.os.bundleOf
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
@@ -19,6 +20,7 @@ import jp.co.soramitsu.common.AlertViewState
 import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.compose.component.AlertSheet
 import jp.co.soramitsu.common.compose.theme.FearlessTheme
+import jp.co.soramitsu.common.submission.ShownSubmissions
 
 const val emptyResultKey = ""
 
@@ -75,6 +77,12 @@ class AlertFragment : BottomSheetDialogFragment() {
                 }
             }
         }
+    }
+
+    /** A failed or held staking operation is reported on this sheet. */
+    override fun onResume() {
+        super.onResume()
+        BundleCompat.getParcelable(requireArguments(), KEY_PAYLOAD, AlertViewState::class.java)?.let { ShownSubmissions.textShown(it.message) }
     }
 
     private fun setupBottomSheet() {

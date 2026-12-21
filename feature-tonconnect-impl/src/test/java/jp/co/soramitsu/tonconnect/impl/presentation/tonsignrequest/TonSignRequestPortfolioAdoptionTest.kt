@@ -25,6 +25,7 @@ import jp.co.soramitsu.core.models.Ecosystem
 import jp.co.soramitsu.coredb.model.ConnectionSource
 import jp.co.soramitsu.feature_tonconnect_impl.R
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
+import jp.co.soramitsu.testshared.submission.UserScreen
 import jp.co.soramitsu.tonconnect.api.domain.TonConnectInteractor
 import jp.co.soramitsu.tonconnect.api.domain.TonConnectRouter
 import jp.co.soramitsu.tonconnect.api.model.DappConfig
@@ -253,6 +254,7 @@ class TonSignRequestPortfolioAdoptionTest {
         runCurrent()
         val dialog = requireNotNull(vm.errorDialogStateLiveData.value).peekContent()
         assertEquals("text-${jp.co.soramitsu.feature_wallet_impl.R.string.send_prior_went_through}-$hash", dialog.message)
+        assertTrue(UserScreen.tellsOutcome(dialog.message, hash))
         verify(exactly = 0) { router.backWithResult(any()) }
         vm.onSignClick()
         runCurrent()

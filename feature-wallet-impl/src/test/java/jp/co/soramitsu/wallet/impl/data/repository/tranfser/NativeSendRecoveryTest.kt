@@ -7,6 +7,7 @@ import jp.co.soramitsu.common.data.network.send.*
 import jp.co.soramitsu.common.data.storage.Preferences
 import jp.co.soramitsu.common.data.storage.WalletSelectionEpoch
 import jp.co.soramitsu.common.data.storage.pin.WalletViewOnlyAccess
+import jp.co.soramitsu.common.submission.PriorSendWentThrough
 import jp.co.soramitsu.coredb.dao.OperationDao
 import jp.co.soramitsu.coredb.model.OperationLocal
 import jp.co.soramitsu.runtime.multiNetwork.ChainRegistry
@@ -22,6 +23,7 @@ import jp.co.soramitsu.wallet.impl.data.repository.tranfser.BitcoinTransferServi
 import jp.co.soramitsu.wallet.impl.data.repository.tranfser.BitcoinTransferServiceProviderTest.Companion.SOLANA_RECIPIENT
 import jp.co.soramitsu.testshared.any
 import jp.co.soramitsu.testshared.eq
+import jp.co.soramitsu.testshared.submission.UserScreen
 import jp.co.soramitsu.testshared.whenever
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -160,6 +162,9 @@ class NativeSendRecoveryTest {
         val result = f.recovery.refresh(requireNotNull(f.recovery.peek(f.chain.id, 1)), false)
         // The node may simply no longer keep the payment's history, so nothing is said about what left the wallet.
         assertTrue(result.unverified); assertFalse(result.notSent); assertTrue(result.expired)
+        // The dialog may be gone before it said so: only then the record goes.
+        assertEquals(original, f.journal.read(f.scope))
+        UserScreen.showsOutcome(original.transactionId)
         assertNull(f.journal.read(f.scope))
         val order = inOrder(f.operations, f.preferences)
         order.verify(f.operations).insert(row.copy(status = OperationLocal.Status.UNKNOWN))
@@ -170,6 +175,38 @@ class NativeSendRecoveryTest {
         assertEquals(f.chain.id, f.recovery.explorerChain(result).id)
         whenever(f.accounts.getSelectedMetaAccount()).thenReturn(f.wallet.copy(id = 2))
         assertTrue(runCatching { f.recovery.explorerChain(result) }.exceptionOrNull() is NativeSendException)
+    }
+
+    @Test fun `a status check that found the payment confirmed or unverifiable does not hide it from the next payment`() = runTest {
+        for ((solana, unverified) in listOf(false to false, true to false, true to true)) {
+            UserScreen.restarts()
+            val f = Fixture(solana); f.initialize()
+            val first = f.journal.retain(f.scope, if (unverified) {
+                f.payment().copy(createdAtMillis = f.signedAt - NativeSendExecutor.VERIFIABLE_FOR_MILLIS - 60_000)
+            } else f.payment())
+            whenever(f.solana.signatureOutcome(any(), anyLong(), any())).thenReturn(
+                if (unverified) SolanaSignatureOutcome.Expired(2)
+                else SolanaSignatureOutcome.Seen(SolanaRpcSignatureStatus(10, "finalized", null, null)))
+            whenever(f.bitcoin.transactionStatus(any(), any(), any())).thenReturn(BitcoinEsploraTxStatus(true))
+            val checked = f.recovery.refresh(requireNotNull(f.recovery.peek(f.chain.id, 1)), false)
+            assertEquals(unverified, checked.unverified)
+            // The dialog was closed before it showed that.
+            UserScreen.restarts()
+
+            val binding = NativeSendBinding(1, f.chain.id, "asset", null, 8, requireNotNull(first.reviewed).sender, "recipient", "50000", false)
+            val next = first.copy(quoteId = "22222222-2222-4222-8222-222222222222", fingerprint = binding.fingerprint,
+                transactionId = if (solana) "1".repeat(63) + "9" else "c".repeat(64), createdAtMillis = f.signedAt)
+            suspend fun send() = NativeSendExecutor(f.journal).execute(binding, next.quoteId, next.kind, {}, { next }, {}, { payment ->
+                if (unverified && payment.transactionId == first.transactionId) {
+                    throw NativeSendNeverLandedException(NativeSendNeverLandedException.Reason.EXPIRED, corroborated = true)
+                } else null
+            })
+            val stop = runCatching { send() }.exceptionOrNull()
+            if (unverified) assertEquals(NativeSendException.Code.PRIOR_PAYMENT_UNVERIFIED, (stop as NativeSendException).code)
+            else assertEquals(first.transactionId, (stop as PriorSendWentThrough).transactionHash)
+            UserScreen.showsOutcome(first.transactionId)
+            assertEquals(next.transactionId, send())
+        }
     }
 
     @Test fun `Solana alias network replacement cannot query or retry the retained payment`() = runTest {
@@ -279,7 +316,8 @@ class NativeSendRecoveryTest {
             assertEquals(PendingWalletSend.State.Confirmed, settled.state)
             assertEquals(f.chain.id, f.recovery.explorerChain(settled).id)
             assertEquals(original.copy(state = PendingWalletSend.State.Confirmed), f.journal.read(f.scope))
-            assertEquals(record.keys, f.values.keys)
+            UserScreen.showsOutcome(original.transactionId)
+            assertEquals(original.copy(state = PendingWalletSend.State.Confirmed), f.journal.read(f.scope))
             // Once settled it is only the recording wallet's last payment.
             assertNull(f.recovery.peek(f.chain.id, 2))
             whenever(f.accounts.getSelectedMetaAccount()).thenReturn(f.wallet)

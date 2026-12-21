@@ -5,6 +5,7 @@ import io.mockk.mockk
 import java.util.concurrent.ConcurrentHashMap
 import jp.co.soramitsu.common.data.storage.Preferences
 import jp.co.soramitsu.common.submission.SendGateDecision
+import jp.co.soramitsu.testshared.submission.UserScreen
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -46,12 +47,14 @@ class TonSendJournalTest {
         assertTrue(values.keys.none { SENDER in it })
     }
 
-    @Test fun aNodeAcceptanceIsRecordedAndTheHashOfTheRecordedMessageIsKnown() {
+    @Test fun aNodeAcceptanceIsRecordedOnceItWasShownAndTheHashOfTheRecordedMessageIsKnown() = runBlocking {
         journal.save(CHAIN, SENDER, null, record)
 
         assertEquals(record.hash, journal.recordedHash(record.boc))
         assertNull(journal.recordedHash("te6other"))
         journal.accepted(record.boc)
+        assertEquals(record, journal.read(CHAIN, SENDER))
+        UserScreen.showsReceipt(record.hash)
 
         assertEquals(record.copy(accepted = true), journal.read(CHAIN, SENDER))
     }
@@ -68,6 +71,8 @@ class TonSendJournalTest {
 
         val reported = journal.admit(CHAIN, SENDER, "d".repeat(64), { 900L }) { 5 }
         assertEquals(SendGateDecision(SendGateDecision.Action.ALREADY_SENT, clear = true, hash = record.hash) to record, reported)
+        assertEquals(record, journal.read(CHAIN, SENDER))
+        UserScreen.showsOutcome(record.hash)
         assertNull(journal.read(CHAIN, SENDER))
         assertNull(journal.recordedHash(record.boc))
     }

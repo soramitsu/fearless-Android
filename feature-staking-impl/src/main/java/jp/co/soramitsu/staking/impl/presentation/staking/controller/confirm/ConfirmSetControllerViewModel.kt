@@ -15,6 +15,7 @@ import jp.co.soramitsu.common.resources.ResourceManager
 import jp.co.soramitsu.common.utils.flowOf
 import jp.co.soramitsu.common.utils.inBackground
 import jp.co.soramitsu.common.utils.requireException
+import jp.co.soramitsu.common.utils.requireValue
 import jp.co.soramitsu.common.validation.ValidationExecutor
 import jp.co.soramitsu.feature_staking_impl.R
 import jp.co.soramitsu.runtime.multiNetwork.ChainRegistry
@@ -128,7 +129,7 @@ class ConfirmSetControllerViewModel @Inject constructor(
         }
 
         if (result.isSuccess) {
-            showMessage(resourceManager.getString(R.string.staking_controller_change_success))
+            showMessage(resourceManager.getString(R.string.staking_controller_change_success), result.requireValue())
 
             router.returnToMain()
         } else {

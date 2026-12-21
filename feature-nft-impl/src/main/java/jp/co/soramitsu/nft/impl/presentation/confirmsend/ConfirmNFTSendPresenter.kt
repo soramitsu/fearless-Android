@@ -11,9 +11,9 @@ import jp.co.soramitsu.common.compose.models.Loadable
 import jp.co.soramitsu.common.feedback.FeedbackCue
 import jp.co.soramitsu.common.feedback.TransferFeedback
 import jp.co.soramitsu.common.resources.ResourceManager
-import jp.co.soramitsu.common.submission.PriorSendCancelled
 import jp.co.soramitsu.common.submission.PriorSendUnresolved
 import jp.co.soramitsu.common.submission.PriorSendWentThrough
+import jp.co.soramitsu.common.submission.sendGateMessage
 import jp.co.soramitsu.common.utils.applyFiatRate
 import jp.co.soramitsu.common.utils.combine
 import jp.co.soramitsu.common.utils.formatCryptoDetail
@@ -34,7 +34,6 @@ import jp.co.soramitsu.nft.impl.presentation.confirmsend.contract.ConfirmNFTSend
 import jp.co.soramitsu.nft.navigation.NFTNavGraphRoute
 import jp.co.soramitsu.runtime.multiNetwork.chain.ChainsRepository
 import jp.co.soramitsu.wallet.api.domain.fromValidationResult
-import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmBroadcastUnknown
 import jp.co.soramitsu.wallet.impl.domain.interfaces.WalletInteractor
 import jp.co.soramitsu.wallet.impl.presentation.send.EvmCancelPrompt
 import kotlinx.coroutines.CoroutineScope
@@ -226,22 +225,14 @@ class ConfirmNFTSendPresenter @Inject constructor(
                         val account = EvmCancelPrompt.Account(chain, selectedAccount.id, selectedAccountAddress)
                         openDialog(prompt.refusal(coroutinesStore.uiScope, account, ::openDialog))
                     } else {
-                        sendFailureMessage(error)?.let { internalNFTRouter.openErrorsScreen(message = it) }
+                        // An earlier send of the sender decides what is shown: its hash, or a fixed message naming nothing else.
+                        (resourceManager.sendGateMessage(error) ?: error.message)?.let { internalNFTRouter.openErrorsScreen(message = it) }
                     }
                 }
             )
         }.invokeOnCompletion {
             isLoadingFlow.value = false
         }
-    }
-
-    // An earlier send of the sender decides what is shown: its hash, or a fixed message naming nothing else.
-    private fun sendFailureMessage(error: Throwable): String? = when (error) {
-        is PriorSendWentThrough -> resourceManager.getString(R.string.send_prior_went_through, error.transactionHash)
-        is PriorSendUnresolved -> resourceManager.getString(R.string.send_prior_unresolved)
-        is PriorSendCancelled -> resourceManager.getString(R.string.send_prior_cancelled)
-        is EvmBroadcastUnknown -> resourceManager.getString(R.string.signing_transaction_unconfirmed, error.transactionHash)
-        else -> error.message
     }
 
     private fun openDialog(dialog: EvmCancelPrompt.Dialog) = internalNFTRouter.openDialog(

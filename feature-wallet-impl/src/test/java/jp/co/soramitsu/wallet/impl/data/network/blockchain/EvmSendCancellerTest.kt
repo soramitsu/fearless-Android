@@ -14,6 +14,7 @@ import jp.co.soramitsu.core.models.Ecosystem
 import jp.co.soramitsu.fearless_utils.encrypt.keypair.BaseKeypair
 import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumChainConnection
 import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumConnectionPool
+import jp.co.soramitsu.testshared.submission.UserScreen
 import jp.co.soramitsu.wallet.impl.WalletTestModels
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.balance.InMemoryPreferences
 import kotlinx.coroutines.runBlocking
@@ -188,6 +189,7 @@ class EvmSendCancellerTest {
         latestNonce("0xa")
 
         assertEquals(SendGateDecision(SendGateDecision.Action.ALREADY_SENT, clear = true, hash = copy), journal.admit(CHAIN_ID, sender, other))
+        UserScreen.showsOutcome(copy)
         assertEquals(SendGateDecision.SEND, journal.admit(CHAIN_ID, sender, other))
     }
 

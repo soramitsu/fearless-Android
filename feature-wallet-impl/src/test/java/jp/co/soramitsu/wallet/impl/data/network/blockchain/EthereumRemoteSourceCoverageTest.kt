@@ -14,6 +14,7 @@ import jp.co.soramitsu.core.models.Ecosystem
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
 import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumChainConnection
 import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumConnectionPool
+import jp.co.soramitsu.testshared.submission.UserScreen
 import jp.co.soramitsu.wallet.impl.WalletTestModels
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.balance.InMemoryPreferences
 import jp.co.soramitsu.wallet.impl.data.network.model.response.NewHeadsNotificationExtended
@@ -332,6 +333,7 @@ class EthereumRemoteSourceCoverageTest {
 
         assertEquals(Hash.sha3(sent.captured), hash)
         verify(exactly = 0) { web3j.ethGasPrice() }
+        UserScreen.showsReceipt(hash)
         assertEquals(null, journal.pending(transfer))
         val signed = decode(sent.captured)
         val payload = signed.transaction as Transaction1559

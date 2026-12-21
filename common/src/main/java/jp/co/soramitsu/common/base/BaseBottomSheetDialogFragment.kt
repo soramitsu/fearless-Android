@@ -17,6 +17,7 @@ import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.compose.theme.fw.fwSheetNavigationBar
 import jp.co.soramitsu.common.presentation.ErrorDialog
+import jp.co.soramitsu.common.submission.messageObserver
 import jp.co.soramitsu.common.utils.Event
 import jp.co.soramitsu.common.utils.EventObserver
 import jp.co.soramitsu.common.utils.bindTo
@@ -52,7 +53,7 @@ abstract class BaseBottomSheetDialogFragment<T : BaseViewModel>(@LayoutRes priva
             showErrorWithTitle(it.first, it.second)
         }
 
-        viewModel.messageLiveData.observeEvent(::showMessage)
+        viewModel.messageLiveData.observe(viewLifecycleOwner, messageObserver(viewLifecycleOwner.lifecycle, ::showMessage))
     }
 
     protected fun showMessage(text: String) {

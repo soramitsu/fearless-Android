@@ -9,9 +9,9 @@ import jp.co.soramitsu.core.extrinsic.mortality.ExtrinsicValidity
 import jp.co.soramitsu.fearless_utils.extensions.toHexString
 
 /**
- * At most one extrinsic per network and account whose outcome is unknown, on disk from before it is broadcast until a
- * node acknowledges it or the finalized state settles it. The record belongs to the account, not to a wallet or a
- * feature: the same account in two wallets, or two different operations, share it.
+ * At most one extrinsic per network and account whose outcome the user does not know, on disk from before it is
+ * broadcast until it proves unsent or a screen told the user what became of it ([ShownSubmissions]). The record belongs
+ * to the account, not to a wallet or a feature: the same account in two wallets, or two different operations, share it.
  */
 class AccountHoldJournal(private val preferences: Preferences) {
     private val failedScopes = synchronized(storageLock) {
@@ -31,7 +31,7 @@ class AccountHoldJournal(private val preferences: Preferences) {
             hold
         }
 
-    /** Drops exactly [expected]: it was acknowledged, never left the wallet, or can no longer change anything. */
+    /** Drops exactly [expected]: the user was told about it, it never left the wallet, or it can no longer change anything. */
     fun release(expected: Hold) = synchronized(storageLock) { persist(expected.scope, expected, null) }
 
     /** Drops the record of [scope] only when it is [transactionHash]. */

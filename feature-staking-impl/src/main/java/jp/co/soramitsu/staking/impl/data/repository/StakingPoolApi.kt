@@ -46,9 +46,9 @@ class StakingPoolApi(
     ): Result<PoolJoinReconciler.Result> = withContext(Dispatchers.IO) {
         runCatching {
             val result = joinReconciler.check(joinScope(chain, accountAddress, walletId), attemptId, beforeHeight, onFinalized)
-            // The recovery screen shows this outcome, so the account's next operation need not report it again.
+            // Once the recovery screen showed this outcome, the account's next operation does not report it again.
             result.search.inclusion?.let {
-                extrinsicService.settled(chain, chain.accountIdOf(accountAddress), result.payment.transactionHash)
+                extrinsicService.settled(chain, chain.accountIdOf(accountAddress), result.payment.transactionHash, executed = true)
             }
             result
         }

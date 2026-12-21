@@ -5,15 +5,25 @@ import jp.co.soramitsu.common.data.network.bitcoin.BitcoinUtxoSelectionException
 import jp.co.soramitsu.common.data.network.send.WalletSendJournalException
 import jp.co.soramitsu.common.data.network.solana.SolanaAccountPreflightException
 import jp.co.soramitsu.common.data.network.solana.SolanaPaymentQuoteException
+import jp.co.soramitsu.common.submission.ShownSubmissions
 import jp.co.soramitsu.feature_wallet_impl.R
 import jp.co.soramitsu.wallet.impl.data.repository.tranfser.NativeSendException
 
 /** Maps typed protocol failures to actionable localized copy without displaying provider payloads. */
 object NativeSendError {
-    /** Preserves the trusted remote-veto title while redacting all provider errors. */
+    /**
+     * Preserves the trusted remote-veto title while redacting all provider errors. A payment that could not be verified
+     * is named, for the explorer; its record goes once a screen showed that ([ShownSubmissions]).
+     */
     fun display(error: Throwable, resources: jp.co.soramitsu.common.resources.ResourceManager): Throwable =
         if (error is jp.co.soramitsu.wallet.impl.domain.SendPausedException) error
-        else Exception(resources.getString(message(error)))
+        else Exception(resources.getString(message(error)).let { text ->
+            unverifiedHash(error)?.let { ShownSubmissions.message(it, "$text\n\n$it") } ?: text
+        })
+
+    private fun unverifiedHash(error: Throwable): String? = (error as? NativeSendException)?.takeIf {
+        it.code == NativeSendException.Code.PAYMENT_UNVERIFIED || it.code == NativeSendException.Code.PRIOR_PAYMENT_UNVERIFIED
+    }?.transactionId
 
     fun message(error: Throwable): Int = when (error) {
         is NativeSendException -> when (error.code) {

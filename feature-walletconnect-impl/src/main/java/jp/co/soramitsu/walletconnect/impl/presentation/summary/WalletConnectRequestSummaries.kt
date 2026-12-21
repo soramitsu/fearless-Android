@@ -7,6 +7,7 @@ import co.jp.soramitsu.walletconnect.model.WalletConnectRequest
 import jp.co.soramitsu.common.compose.component.SigningSummaryViewState
 import jp.co.soramitsu.common.data.network.config.ProductFeatureToggleStore
 import jp.co.soramitsu.common.resources.ResourceManager
+import jp.co.soramitsu.common.submission.ShownSubmissions
 import jp.co.soramitsu.core.extrinsic.SigningRuntimeSource
 import jp.co.soramitsu.runtime.multiNetwork.ChainRegistry
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
@@ -91,11 +92,15 @@ class WalletConnectRequestSummaries internal constructor(
         val reply = review.replyHash
         val hash = reply ?: review.recovery?.hash ?: return null
         val title = if (reply != null) R.string.common_transaction_submitted else R.string.signing_check_transaction
-        val message = if (reply != null) R.string.signing_response_pending else R.string.signing_transaction_unconfirmed
+        val message = if (reply != null) {
+            ShownSubmissions.message(hash, resources.getString(R.string.signing_response_pending, hash))
+        } else {
+            resources.getString(R.string.signing_transaction_unconfirmed, hash)
+        }
         val summary = SigningSummaryViewState(
             headline = resources.getString(title),
             sections = emptyList(),
-            warnings = listOf(resources.getString(message, hash)),
+            warnings = listOf(message),
             showsRawData = true
         )
         return WalletConnectApproval(summary, review)

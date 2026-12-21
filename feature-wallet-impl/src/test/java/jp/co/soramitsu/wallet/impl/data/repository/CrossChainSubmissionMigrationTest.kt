@@ -8,6 +8,7 @@ import jp.co.soramitsu.common.submission.PriorSendWentThrough
 import jp.co.soramitsu.core.models.IChain
 import jp.co.soramitsu.testshared.InMemoryKeyringPreferences
 import jp.co.soramitsu.testshared.submission.ExtrinsicNode
+import jp.co.soramitsu.testshared.submission.UserScreen
 import jp.co.soramitsu.testshared.submission.walletExtrinsicService
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.OldTransferRecord
 import kotlinx.coroutines.runBlocking
@@ -23,13 +24,13 @@ class CrossChainSubmissionMigrationTest {
     private val chain = mockk<IChain> { every { id } returns CHAIN }
 
     @Test
-    fun `an earlier transfer holds the account in any wallet and for any operation, and is reported once`() = runBlocking<Unit> {
+    fun `an earlier transfer holds the account in any wallet and for any operation, and is reported until a screen shows it`() = runBlocking<Unit> {
         val record = store(OldTransferRecord(walletId = 1, CHAIN, ACCOUNT, nonce = 5, birthBlock = 1_000))
         assertTrue(submit().exceptionOrNull() is PriorSendUnresolved)
         assertEquals(record.encoded, preferences.getString(record.key))
 
         node.finalizeNonce(ACCOUNT, BigInteger.valueOf(6))
-        assertEquals(record.hash, (submit().exceptionOrNull() as PriorSendWentThrough).transactionHash)
+        assertReported(ExtrinsicNode.wentThrough(record.hash))
         assertNull(preferences.getString(record.key))
         submit().getOrThrow()
     }
@@ -44,7 +45,11 @@ class CrossChainSubmissionMigrationTest {
         assertEquals(listOf(first.encoded, second.encoded), listOf(first, second).map { preferences.getString(it.key) })
 
         node.finalizeNonce(ACCOUNT, BigInteger.valueOf(7))
-        val reported = List(2) { (submit().exceptionOrNull() as PriorSendWentThrough).transactionHash }
+        val reported = List(2) {
+            val report = submit().exceptionOrNull() as PriorSendWentThrough
+            UserScreen.shows(report.message)
+            report.transactionHash
+        }
         assertEquals(setOf(first.hash, second.hash), reported.toSet())
         submit().getOrThrow()
     }
@@ -104,7 +109,7 @@ class CrossChainSubmissionMigrationTest {
         assertTrue(submit().exceptionOrNull() is PriorSendUnresolved)
 
         node.finalizeNonce(ACCOUNT, BigInteger.valueOf(6))
-        assertEquals(record.hash, (submit().exceptionOrNull() as PriorSendWentThrough).transactionHash)
+        assertReported(ExtrinsicNode.wentThrough(record.hash))
         submit().getOrThrow()
         assertKeptForItsOwnScreen(record)
     }
@@ -133,7 +138,7 @@ class CrossChainSubmissionMigrationTest {
     }
 
     @Test
-    fun `bytes that do not show their nonce are reported once as unknown when their era ended`() = runBlocking<Unit> {
+    fun `bytes that do not show their nonce are reported as unknown when their era ended`() = runBlocking<Unit> {
         // The second is signed for another era than its record says, so its nonce is not trusted either.
         for (bytes in listOf(UNREADABLE_BYTES, signed(birthBlock = 998))) {
             val record = store(crossChain(bytes, birthBlock = node.finalizedHead.toInt()))
@@ -141,38 +146,38 @@ class CrossChainSubmissionMigrationTest {
             assertTrue(submit().exceptionOrNull() is PriorSendUnresolved)
 
             node.expire(blocks = 1)
-            assertEquals(ExtrinsicNode.unverified(record.hash), submit().exceptionOrNull()?.message)
+            assertReported(ExtrinsicNode.unverified(record.hash))
             submit().getOrThrow()
             assertKeptForItsOwnScreen(record)
         }
     }
 
     @Test
-    fun `one signed without an era settles by its nonce, or is reported once as unknown after some hours`() = runBlocking<Unit> {
+    fun `one signed without an era settles by its nonce, or is reported as unknown after some hours`() = runBlocking<Unit> {
         val used = store(crossChain(signed(birthBlock = null), mortal = false))
         node.expire(blocks = 4_095)
         assertTrue(submit().exceptionOrNull() is PriorSendUnresolved)
         node.finalizeNonce(ACCOUNT, BigInteger.valueOf(6))
-        assertEquals(used.hash, (submit().exceptionOrNull() as PriorSendWentThrough).transactionHash)
+        assertReported(ExtrinsicNode.wentThrough(used.hash))
 
         val unused = store(crossChain(signed(birthBlock = null, nonce = 6), mortal = false))
-        assertEquals(ExtrinsicNode.unverified(unused.hash), submit().exceptionOrNull()?.message)
+        assertReported(ExtrinsicNode.unverified(unused.hash))
         submit().getOrThrow()
         assertKeptForItsOwnScreen(unused)
     }
 
     @Test
-    fun `one without an era or a readable nonce is looked for by its bytes and reported once`() = runBlocking<Unit> {
+    fun `one without an era or a readable nonce is looked for by its bytes and reported`() = runBlocking<Unit> {
         val found = store(crossChain(UNREADABLE_BYTES, mortal = false))
         assertTrue(submit().exceptionOrNull() is PriorSendUnresolved)
         node.finalizedBytes += UNREADABLE_BYTES
-        assertEquals(found.hash, (submit().exceptionOrNull() as PriorSendWentThrough).transactionHash)
+        assertReported(ExtrinsicNode.wentThrough(found.hash))
         submit().getOrThrow()
 
         node.finalizedBytes.clear()
         val missed = store(crossChain(UNREADABLE_BYTES, mortal = false))
         node.expire(blocks = 4_096)
-        assertEquals(ExtrinsicNode.unverified(missed.hash), submit().exceptionOrNull()?.message)
+        assertReported(ExtrinsicNode.unverified(missed.hash))
         submit().getOrThrow()
         assertKeptForItsOwnScreen(missed)
     }
@@ -195,6 +200,15 @@ class CrossChainSubmissionMigrationTest {
         OldTransferRecord(1, CHAIN, ACCOUNT, nonce = null, birthBlock, acknowledged, "7e".repeat(32), signed, mortal)
 
     private fun signed(birthBlock: Int?, nonce: Int = 5) = OldTransferRecord.signedBytes(ACCOUNT, nonce, birthBlock)
+
+    /** The next operation is stopped with [report] until a screen showed it, also after the app started again. */
+    private suspend fun assertReported(report: String) {
+        repeat(2) {
+            assertEquals(report, submit().exceptionOrNull()?.message)
+            UserScreen.restarts()
+        }
+        UserScreen.shows(submit().exceptionOrNull()?.message)
+    }
 
     private fun assertKeptForItsOwnScreen(record: OldTransferRecord) {
         val kept = CrossChainSubmissionJournal(preferences).read(CrossChainSubmissionJournal.Scope(1, CHAIN, ACCOUNT))

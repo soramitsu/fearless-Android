@@ -28,6 +28,7 @@ import jp.co.soramitsu.nft.navigation.NFTNavGraphRoute
 import jp.co.soramitsu.runtime.multiNetwork.chain.ChainsRepository
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.ethereumChainId
+import jp.co.soramitsu.testshared.submission.UserScreen
 import jp.co.soramitsu.wallet.api.domain.TransferValidationResult
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmBroadcastUnknown
 import jp.co.soramitsu.wallet.impl.domain.interfaces.WalletInteractor
@@ -125,7 +126,9 @@ class ConfirmNFTSendPresenterTest {
         runCurrent()
         presenter.onConfirmClick()
         runCurrent()
-        verify { fixture.router.openErrorsScreen(message = "string:${R.string.send_prior_went_through}:$hash") }
+        val shown = "string:${R.string.send_prior_went_through}:$hash"
+        verify { fixture.router.openErrorsScreen(message = shown) }
+        assertTrue(UserScreen.tellsOutcome(shown, hash))
         coVerify(exactly = 1) { fixture.transfers.send(any(), any(), any()) }
         verify(exactly = 0) { fixture.router.openSuccessScreen(any(), any()) }
     }

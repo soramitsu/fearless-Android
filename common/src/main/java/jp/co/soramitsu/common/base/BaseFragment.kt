@@ -15,6 +15,7 @@ import androidx.lifecycle.lifecycleScope
 import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.compose.theme.fw.FwRestyle
 import jp.co.soramitsu.common.presentation.ErrorDialog
+import jp.co.soramitsu.common.submission.messageObserver
 import jp.co.soramitsu.common.utils.Event
 import jp.co.soramitsu.common.utils.EventCollector
 import jp.co.soramitsu.common.utils.EventObserver
@@ -53,7 +54,7 @@ abstract class BaseFragment<T : BaseViewModel> : Fragment {
             showErrorWithTitle(it.first, it.second)
         }
 
-        viewModel.messageLiveData.observeEvent(::showMessage)
+        viewModel.messageLiveData.observe(viewLifecycleOwner, messageObserver(viewLifecycleOwner.lifecycle, ::showMessage))
 
         viewModel.errorDialogStateLiveData.observeEvent { errorDialogState ->
             ErrorDialog(

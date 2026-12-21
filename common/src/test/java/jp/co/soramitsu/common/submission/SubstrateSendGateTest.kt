@@ -72,19 +72,19 @@ class SubstrateSendGateTest {
         assertEquals(refuse, decideAccountSubmission(listOf(record.copy(acknowledged = true), record), null))
     }
 
-    @Test fun eachUsedNonceIsReportedOnceAndDeadRecordsGoWithTheFirst() {
+    @Test fun eachUsedNonceIsReportedInItsTurnAndDeadRecordsGoWithTheFirst() {
         val dead = record.copy(nonce = 9.big)
         val other = record.copy(transactionHash = "0x" + "cd".repeat(32), nonce = 4.big)
         assertEquals(
-            AccountSubmissionDecision(SendGateDecision.Action.ALREADY_SENT, settled = setOf(0, 1), hash = hash),
+            AccountSubmissionDecision(SendGateDecision.Action.ALREADY_SENT, settled = setOf(0), reported = 1, hash = hash),
             decideAccountSubmission(listOf(dead, record, other), read(head = 163, nonce = 6))
         )
         assertEquals(
-            AccountSubmissionDecision(SendGateDecision.Action.ALREADY_SENT, settled = setOf(0), hash = other.transactionHash),
+            AccountSubmissionDecision(SendGateDecision.Action.ALREADY_SENT, reported = 0, hash = other.transactionHash),
             decideAccountSubmission(listOf(other), read(head = 163, nonce = 6))
         )
         assertEquals(
-            AccountSubmissionDecision(SendGateDecision.Action.OUTCOME_UNKNOWN, settled = setOf(0, 1), hash = hash),
+            AccountSubmissionDecision(SendGateDecision.Action.OUTCOME_UNKNOWN, settled = setOf(1), reported = 0, hash = hash),
             decideAccountSubmission(listOf(record.copy(nonce = null), dead, other), read(head = 163, nonce = 6))
         )
     }

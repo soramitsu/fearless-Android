@@ -13,7 +13,7 @@ data class TonPendingSend(
     val hash: String,
     val seqno: Int,
     val validUntil: Long,
-    /** A node took the message, and the user or dApp was told it was sent. */
+    /** A node took the message, and a screen showed the user that it was sent. */
     val accepted: Boolean
 )
 
@@ -27,8 +27,8 @@ sealed interface TonSeqnoLookup {
  * Decides a new TON message of [intent] at [now] (seconds) while [record] may be unresolved:
  * - no record: send;
  * - the wallet's seqno moved past the recorded one: the message was processed, or another took its seqno, so it can
- *   never be processed any more; an accepted record is cleared and this send goes on, an unaccepted one is reported
- *   once, cleared, and this send stops;
+ *   never be processed any more; an accepted record is cleared and this send goes on, an unaccepted one is reported,
+ *   cleared once a screen showed that, and this send stops;
  * - until [TON_EXPIRY_MARGIN_SECONDS] after [TonPendingSend.validUntil] (clocks differ) only the same message goes
  *   out again, whatever the lookup said; any other send is refused;
  * - afterwards a lookup failure refuses; an unchanged seqno means the message can never be processed: clear and send;

@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import jp.co.soramitsu.common.compose.theme.fw.FwSealBreakOverlay
 import jp.co.soramitsu.common.compose.theme.fw.FwSealLoadingOverlay
 import jp.co.soramitsu.common.feedback.TransferSeal
+import jp.co.soramitsu.common.submission.OutcomeOnScreen
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -119,6 +120,7 @@ fun ConfirmJoinPoolScreen(state: ConfirmJoinPoolScreenViewState, onNavigationCli
 
 @Composable
 internal fun PoolJoinRecoveryContent(state: PoolJoinRecoveryViewState, onCheck: (Boolean) -> Unit, onReturn: () -> Unit) {
+    OutcomeOnScreen(state.transactionHash.takeIf { state.finalized })
     Column(Modifier.fillMaxWidth().padding(16.dp)) {
         H2(text = stringResource(R.string.pool_join_recovery_title))
         MarginVertical(16.dp)

@@ -48,4 +48,5 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(projects.testShared)
+    testImplementation(libs.arch.core.testing)
 }

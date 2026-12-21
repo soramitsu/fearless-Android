@@ -287,6 +287,7 @@ class CrossChainConfirmViewModel @Inject constructor(
         content.copy(
             pendingMessage = pending?.let { resourceManager.getString(it.status.message) },
             pendingTransactionHash = pending?.submission?.transactionHash?.shortenAddress(),
+            includedTransactionHash = pending?.takeIf { it.status == PendingStatus.Included }?.submission?.transactionHash,
             sendAgainVisible = pending != null && pending.status == PendingStatus.Included && pending.isThisTransfer
         )
     }.stateIn(this, SharingStarted.Eagerly, CrossChainConfirmViewState.default)

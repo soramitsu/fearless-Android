@@ -33,6 +33,7 @@ import jp.co.soramitsu.polkaswap.api.models.WithDesired
 import jp.co.soramitsu.runtime.multiNetwork.ChainRegistry
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.bokoloCashTokenId
+import jp.co.soramitsu.testshared.submission.UserScreen
 import jp.co.soramitsu.wallet.api.domain.TransferValidationResult
 import jp.co.soramitsu.wallet.api.domain.ValidateTransferUseCase
 import jp.co.soramitsu.wallet.api.presentation.mixin.TransferValidityChecks
@@ -359,6 +360,7 @@ class ConfirmSendViewModelCoverageTest {
         vm.onNextClick()
         verify(timeout = 5_000) { router.finishSendFlow() }
         verify { resources.getString(R.string.send_prior_went_through, hash) }
+        assertTrue(runBlocking { UserScreen.tellsOutcome(vm.messageLiveData.value?.peekContent(), hash) })
         vm.onNextClick()
         assertEquals(1, performed.size)
     }
@@ -370,6 +372,7 @@ class ConfirmSendViewModelCoverageTest {
         vm.onNextClick()
         await { vm.errorLiveData.value != null && !vm.state.value.isLoading }
         verify { resources.getString(R.string.send_solana_prior_unverified) }
+        assertTrue(runBlocking { UserScreen.tellsOutcome(vm.errorLiveData.value?.peekContent(), hash) })
         verify(exactly = 0) { router.finishSendFlow() }
 
         submission = Result.success(HASH)

@@ -20,6 +20,7 @@ import jp.co.soramitsu.common.utils.formatCryptoDetail
 import jp.co.soramitsu.common.utils.formatFiat
 import jp.co.soramitsu.common.utils.inBackground
 import jp.co.soramitsu.common.utils.requireException
+import jp.co.soramitsu.common.utils.requireValue
 import jp.co.soramitsu.common.validation.ValidationExecutor
 import jp.co.soramitsu.common.validation.ValidationSystem
 import jp.co.soramitsu.common.validation.progressConsumer
@@ -183,7 +184,7 @@ class ConfirmPayoutViewModel @Inject constructor(
         _showNextProgress.value = false
 
         if (result.isSuccess) {
-            showMessage(resourceManager.getString(R.string.make_payout_transaction_sent))
+            showMessage(resourceManager.getString(R.string.make_payout_transaction_sent), result.requireValue())
 
             router.returnToMain()
         } else {

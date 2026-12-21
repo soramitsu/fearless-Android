@@ -14,6 +14,7 @@ import jp.co.soramitsu.common.data.network.solana.SolanaSignatureOutcome
 import jp.co.soramitsu.common.data.storage.Preferences
 import jp.co.soramitsu.common.data.storage.WalletSelectionEpoch
 import jp.co.soramitsu.common.data.storage.pin.WalletViewOnlyAccess
+import jp.co.soramitsu.common.submission.ShownSubmissions
 import jp.co.soramitsu.coredb.dao.OperationDao
 import jp.co.soramitsu.coredb.model.OperationLocal
 import jp.co.soramitsu.runtime.ext.isUniversalWalletBitcoin
@@ -69,6 +70,7 @@ class NativeSendRecovery @Inject constructor(
         val chain = registry.getChain(expected.chainId)
         return journal.withAccountLock(scope(expected.walletId, expected.chainId), WalletSendAccount(expected.chainId, expected.sender)) {
             requireCurrent(expected, chain)
+            ShownSubmissions.settleShown()
             var payment = retained(expected)
             requireKind(chain, payment.kind)
             requirePayment(expected, payment)
@@ -76,7 +78,7 @@ class NativeSendRecovery @Inject constructor(
                 solana.withGenesisHash(requireNotNull(payment.solanaNetwork).executionGenesisHash)
                     .withEndpoints(NativeSendRpcEndpoints.resolve(chain))
             } else null
-            // Whether the payment's record was removed, and if so whether its expiry still showed nothing was sent.
+            // Whether the payment ended without landing in view, and if so whether its expiry still showed nothing was sent.
             var released: Boolean? = null
             // A host proved that the payment can never land, which alone does not release it yet.
             var provenExpired = false
@@ -116,7 +118,9 @@ class NativeSendRecovery @Inject constructor(
                     val verified = decision == ExpiryDecision.RELEASE_EXPIRED
                     closeHistoryRow(chain, expected, payment.transactionId,
                         if (verified) OperationLocal.Status.FAILED else OperationLocal.Status.UNKNOWN)
-                    journal.discard(payment)
+                    val ended = payment
+                    // One that could not be verified may have landed, so its record goes only once the user saw that.
+                    if (verified) journal.discard(ended) else ShownSubmissions.whenOutcomeShown(ended.transactionId) { journal.discard(ended) }
                     released = verified
                 }
             }
@@ -154,6 +158,11 @@ class NativeSendRecovery @Inject constructor(
                 val status = if (payment.state == PendingWalletSend.State.Confirmed) OperationLocal.Status.COMPLETED else OperationLocal.Status.FAILED
                 closeHistoryRow(chain, expected, payment.transactionId, status)
             }
+            if (payment.state == PendingWalletSend.State.Confirmed) {
+                // Until the user saw it here, the account's next payment reports it.
+                val confirmed = payment
+                ShownSubmissions.whenOutcomeShown(confirmed.transactionId) { journal.markTold(confirmed) }
+            }
             expected.copy(state = payment.state, expired = expired || provenExpired)
         }
     }
@@ -173,8 +182,8 @@ class NativeSendRecovery @Inject constructor(
     }
 
     /**
-     * Validates local ownership again before a UI action opens an explorer for the retained network. A payment
-     * released as unverified has no record left; its snapshot still names the network the user is asked to check.
+     * Validates local ownership again before a UI action opens an explorer for the retained network. A payment shown
+     * as unverified has no record left; its snapshot still names the network the user is asked to check.
      */
     suspend fun explorerChain(expected: NativeSendRecoverySnapshot): Chain {
         val chain = registry.getChain(expected.chainId)

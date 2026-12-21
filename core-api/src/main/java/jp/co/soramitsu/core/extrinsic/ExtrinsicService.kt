@@ -237,8 +237,8 @@ class ExtrinsicService(
     }
 
     /** See [ExtrinsicSubmissionGate.settled]. */
-    suspend fun settled(chain: IChain, accountId: ByteArray, transactionHash: String) =
-        gate.settled(chain.id, accountId, transactionHash)
+    suspend fun settled(chain: IChain, accountId: ByteArray, transactionHash: String, executed: Boolean) =
+        gate.settled(chain.id, accountId, transactionHash, executed)
 
     private fun forWallet(walletId: Long): ExtrinsicService {
         val provider = (keypairProvider as? WalletBoundKeypairProvider)

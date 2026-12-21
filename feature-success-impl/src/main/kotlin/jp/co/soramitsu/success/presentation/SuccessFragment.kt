@@ -16,6 +16,7 @@ import jp.co.soramitsu.common.base.BaseComposeBottomSheetDialogFragment
 import jp.co.soramitsu.common.feedback.TransferMoments
 import jp.co.soramitsu.common.feedback.TransferSeal
 import jp.co.soramitsu.common.mixin.impl.observeBrowserEvents
+import jp.co.soramitsu.common.submission.ShownSubmissions
 import jp.co.soramitsu.feature_success_impl.R
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.ChainId
 
@@ -76,6 +77,11 @@ class SuccessFragment : BaseComposeBottomSheetDialogFragment<SuccessViewModel>()
         viewModel.shareUrlEvent.observeEvent {
             shareUrl(it)
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        arguments?.getString(KEY_OPERATION_HASH)?.let(ShownSubmissions::receiptShown)
     }
 
     private fun shareUrl(url: String) {

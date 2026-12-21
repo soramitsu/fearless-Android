@@ -1,5 +1,6 @@
 package jp.co.soramitsu.polkamarkt.impl.presentation
 
+import androidx.arch.core.executor.testing.InstantTaskExecutorRule
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import io.mockk.coEvery
@@ -8,6 +9,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import jp.co.soramitsu.common.data.network.config.ProductFeatureToggleStore
+import jp.co.soramitsu.common.submission.SubmissionMessage
 import jp.co.soramitsu.polkamarkt.api.PolkamarktInteractor
 import jp.co.soramitsu.polkamarkt.api.PolkamarktMutation
 import jp.co.soramitsu.polkamarkt.api.PolkamarktOutcome
@@ -34,10 +36,13 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PolkamarktViewModelTest {
+    @get:Rule val instantTasks = InstantTaskExecutorRule()
+
     private val dispatcher = StandardTestDispatcher()
     private val interactor = mockk<PolkamarktInteractor>()
     private val router = mockk<PolkamarktRouter>(relaxed = true)
@@ -164,7 +169,8 @@ class PolkamarktViewModelTest {
         coEvery { interactor.mutate(any()) } returns Result.failure(IllegalStateException())
         vm.claimTrader("7")
         runCurrent()
-        assertEquals("Transaction failed.", vm.state.value.message)
+        // The screen's error dialog reports what the user saw, so an earlier operation's outcome belongs there.
+        assertEquals("Transaction failed.", vm.errorLiveData.value?.peekContent())
         assertFalse(vm.state.value.mutating)
     }
 
@@ -178,6 +184,9 @@ class PolkamarktViewModelTest {
         coVerify(exactly = 2) { interactor.snapshot("7") }
         assertNull(vm.state.value.quote)
         assertFalse(vm.state.value.mutating)
+        // The refresh leaves it on screen, and the operation counts as told once it was seen.
+        val sent = vm.messageLiveData.value as SubmissionMessage
+        assertEquals("Submitted: 0xaccepted" to "0xaccepted", sent.peekContent() to sent.transactionHash)
     }
 
     @Test fun claimsUseDistinctRequestsAndNavigationDelegates() = runTest(dispatcher) {

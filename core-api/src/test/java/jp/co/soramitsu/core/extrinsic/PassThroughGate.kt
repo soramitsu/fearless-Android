@@ -11,5 +11,5 @@ internal object PassThroughGate : ExtrinsicSubmissionGate {
     override suspend fun submit(chainId: String, accountId: ByteArray, send: suspend (ExtrinsicSubmissionTracking) -> String) =
         send(untracked)
 
-    override suspend fun settled(chainId: String, accountId: ByteArray, transactionHash: String) = Unit
+    override suspend fun settled(chainId: String, accountId: ByteArray, transactionHash: String, executed: Boolean) = Unit
 }

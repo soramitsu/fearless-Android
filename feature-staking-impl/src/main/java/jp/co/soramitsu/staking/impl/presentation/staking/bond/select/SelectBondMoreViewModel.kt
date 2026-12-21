@@ -21,6 +21,7 @@ import jp.co.soramitsu.common.utils.formatFiat
 import jp.co.soramitsu.common.utils.inBackground
 import jp.co.soramitsu.common.utils.orZero
 import jp.co.soramitsu.common.utils.requireException
+import jp.co.soramitsu.common.utils.requireValue
 import jp.co.soramitsu.common.validation.ValidationExecutor
 import jp.co.soramitsu.common.validation.progressConsumer
 import jp.co.soramitsu.core.utils.amountFromPlanks
@@ -233,7 +234,7 @@ class SelectBondMoreViewModel @Inject constructor(
         _showNextProgress.value = false
 
         if (result.isSuccess) {
-            showMessage(resourceManager.getString(R.string.common_transaction_submitted))
+            showMessage(resourceManager.getString(R.string.common_transaction_submitted), result.requireValue())
 
             finishFlow()
         } else {

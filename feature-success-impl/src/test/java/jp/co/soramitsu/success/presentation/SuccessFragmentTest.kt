@@ -13,9 +13,11 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import jp.co.soramitsu.common.R
+import jp.co.soramitsu.common.data.storage.pin.WalletSessionLock
 import jp.co.soramitsu.common.feedback.TransferMoments
 import jp.co.soramitsu.common.feedback.TransferSeal
 import jp.co.soramitsu.common.resources.ResourceManager
+import jp.co.soramitsu.common.submission.ShownSubmissions
 import jp.co.soramitsu.core.models.Ecosystem
 import jp.co.soramitsu.runtime.multiNetwork.ChainRegistry
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
@@ -24,6 +26,7 @@ import jp.co.soramitsu.success.ShimApplication
 import jp.co.soramitsu.success.ShimHostActivity
 import jp.co.soramitsu.success.idleMainUntil
 import jp.co.soramitsu.success.launchHost
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -36,6 +39,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowSystemClock
 import java.time.Duration
+import java.util.concurrent.CopyOnWriteArrayList
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = ShimApplication::class)
@@ -70,6 +74,19 @@ class SuccessFragmentTest {
         fragment = SuccessFragment().apply { arguments = SuccessFragment.getBundle(HASH, CHAIN_ID, "Accepted by SORA", "Swap sent") }
         fragment.show(host.supportFragmentManager, "success")
         idleMainUntil { fragment.dialog?.isShowing == true }
+    }
+
+    @Test fun theSheetIsTheReceiptOfItsOperationAndSaysNothingOfWhatWasLearnedLater() = runBlocking {
+        WalletSessionLock.unlock()
+        val told = CopyOnWriteArrayList<String>()
+        ShownSubmissions.whenSentShown(HASH) { told += "sent" }
+        ShownSubmissions.whenOutcomeShown(HASH) { told += "outcome" }
+
+        show()
+        ShownSubmissions.settleShown()
+
+        assertEquals(listOf("sent"), told)
+        ShownSubmissions.forgetWaiting()
     }
 
     @Test fun sheetOpensExpandedWithTheOperationTexts() {

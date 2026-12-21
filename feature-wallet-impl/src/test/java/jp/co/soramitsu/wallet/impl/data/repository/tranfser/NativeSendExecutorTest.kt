@@ -3,6 +3,7 @@ package jp.co.soramitsu.wallet.impl.data.repository.tranfser
 import jp.co.soramitsu.common.data.network.send.PendingWalletSend
 import jp.co.soramitsu.common.data.network.send.WalletSendJournal
 import jp.co.soramitsu.common.data.storage.Preferences
+import jp.co.soramitsu.testshared.submission.UserScreen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
@@ -182,6 +183,8 @@ class NativeSendExecutorTest {
                 { error("submit") }, { throw NativeSendNeverLandedException(NativeSendNeverLandedException.Reason.EXPIRED, corroborated = true) }) }
                 .exceptionOrNull() as NativeSendException
             assertEquals("age $age", if (verified) NativeSendException.Code.PAYMENT_EXPIRED else NativeSendException.Code.PAYMENT_UNVERIFIED, own.code)
+            assertEquals(payment.takeUnless { verified }, ownReview.journal.read(binding.scope))
+            UserScreen.showsOutcome(payment.transactionId)
             assertEquals(listOf(payment to verified), ownReview.released)
             assertNull(ownReview.journal.read(binding.scope))
 
@@ -192,6 +195,7 @@ class NativeSendExecutorTest {
                 { throw NativeSendNeverLandedException(NativeSendNeverLandedException.Reason.EXPIRED, corroborated = true) }) }.exceptionOrNull() as NativeSendException
             assertEquals("age $age", if (verified) NativeSendException.Code.PRIOR_PAYMENT_EXPIRED
                 else NativeSendException.Code.PRIOR_PAYMENT_UNVERIFIED, stopped.code)
+            UserScreen.showsOutcome(payment.transactionId)
             assertEquals(listOf(payment to verified), other.released)
 
             // The same rule holds when the expiry is found after a retry of the retained bytes.
@@ -202,6 +206,7 @@ class NativeSendExecutorTest {
                 { if (checks++ == 0) null else throw NativeSendNeverLandedException(NativeSendNeverLandedException.Reason.EXPIRED, corroborated = true) }) }
                 .exceptionOrNull() as NativeSendException
             assertEquals("age $age", if (verified) NativeSendException.Code.PAYMENT_EXPIRED else NativeSendException.Code.PAYMENT_UNVERIFIED, late.code)
+            UserScreen.showsOutcome(payment.transactionId)
             assertEquals(listOf(payment to verified), retried.released)
         }
     }
@@ -245,6 +250,9 @@ class NativeSendExecutorTest {
             assertEquals(NativeSendException.Code.PAYMENT_PENDING, next(proof = false)?.code)
             f.now = payment.createdAtMillis + age
             assertEquals(code, next(corroborated)?.code)
+            // One that may have landed is kept until a screen showed that nobody can tell.
+            assertEquals(payment.takeUnless { corroborated }, f.journal.read(binding.scope))
+            UserScreen.showsOutcome(payment.transactionId)
             assertEquals(listOf(payment to corroborated), f.released)
             assertNull(f.journal.read(binding.scope))
         }

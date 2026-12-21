@@ -76,13 +76,23 @@ class SwapSubmissions internal constructor(
     }
 
     internal suspend fun pending(scope: SwapScope): SwapReceipt? = withContext(Dispatchers.IO) {
-        read(scope)?.receipt
+        read(scope)?.receipt?.also { settleForAccount(it) }
+    }
+
+    /**
+     * A settled swap no longer holds the account's other operations: one that may have moved funds once the recovery
+     * screen showed it, one that expired or failed now.
+     */
+    private suspend fun settleForAccount(receipt: SwapReceipt) {
+        if (!receipt.settled) return
+        val executed = receipt.outcome != SwapOutcome.EXPIRED && receipt.outcome != SwapOutcome.DISPATCH_FAILED
+        gate.settled(receipt.scope.chainId, receipt.scope.accountHex.fromHex(), receipt.hash, executed)
     }
 
     internal suspend fun submit(scope: SwapScope, send: suspend (ExtrinsicSubmissionTracking) -> String): String =
         withContext(Dispatchers.IO) {
             locks.getOrPut(key(scope)) { Mutex() }.withLock {
-                read(scope)?.let { throw PreviousSwap(it.receipt) }
+                pending(scope)?.let { throw PreviousSwap(it) }
                 val tracking = Tracking(scope, reader.anchor(scope.chainId))
                 try {
                     send(tracking)
@@ -106,7 +116,7 @@ class SwapSubmissions internal constructor(
             val record = checkNotNull(read(scope))
             check(record.receipt.id == expected.id)
             val included = record.receipt.outcome == SwapOutcome.INCLUDED
-            if (record.receipt.settled && !included) return@withLock record.receipt
+            if (record.receipt.settled && !included) return@withLock record.receipt.also { settleForAccount(it) }
             val head = reader.anchor(scope.chainId)
             check(head.genesisHash == record.anchor.genesisHash)
             val last = record.validity.deathBlock - BigInteger.ONE
@@ -137,8 +147,7 @@ class SwapSubmissions internal constructor(
             }
             check(selection(scope.chainId) == scope)
             if (next != record) save(scope, record, next)
-            // The recovery screen shows this outcome, so the account's next operation need not report it again.
-            if (next.receipt.settled) gate.settled(scope.chainId, scope.accountHex.fromHex(), next.receipt.hash)
+            settleForAccount(next.receipt)
             next.receipt
         }
     }

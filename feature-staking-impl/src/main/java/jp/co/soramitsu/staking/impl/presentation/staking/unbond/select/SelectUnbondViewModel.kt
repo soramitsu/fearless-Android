@@ -13,6 +13,7 @@ import jp.co.soramitsu.common.utils.formatCryptoDetail
 import jp.co.soramitsu.common.utils.formatFiat
 import jp.co.soramitsu.common.utils.inBackground
 import jp.co.soramitsu.common.utils.requireException
+import jp.co.soramitsu.common.utils.requireValue
 import jp.co.soramitsu.common.validation.ValidationExecutor
 import jp.co.soramitsu.common.validation.progressConsumer
 import jp.co.soramitsu.feature_staking_impl.R
@@ -310,7 +311,7 @@ class SelectUnbondViewModel @Inject constructor(
             if (attempt.isCurrent()) {
                 _showNextProgress.value = false
                 if (result.isSuccess) {
-                    showMessage(resourceManager.getString(R.string.common_transaction_submitted))
+                    showMessage(resourceManager.getString(R.string.common_transaction_submitted), result.requireValue())
                     router.returnToStakingBalance()
                 } else showError(result.requireException())
             }

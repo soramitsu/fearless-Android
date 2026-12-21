@@ -186,10 +186,13 @@ class PolkamarktViewModel @Inject constructor(
         viewModelScope.launch {
             mutableState.update { it.copy(mutating = true, message = null) }
             interactor.mutate(request).onSuccess { hash ->
-                mutableState.update { it.copy(mutating = false, quote = null, message = "Submitted: $hash") }
+                mutableState.update { it.copy(mutating = false, quote = null) }
+                // The refresh clears the page's own message, and the page may be scrolled past it.
+                showMessage("Submitted: $hash", hash)
                 refresh()
             }.onFailure { error ->
-                mutableState.update { it.copy(mutating = false, message = error.message ?: "Transaction failed.") }
+                mutableState.update { it.copy(mutating = false) }
+                showError(error.message ?: "Transaction failed.")
             }
         }
     }

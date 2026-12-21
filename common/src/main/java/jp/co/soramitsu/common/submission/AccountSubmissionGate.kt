@@ -20,11 +20,14 @@ import kotlinx.coroutines.withContext
 /**
  * One unresolved extrinsic per network and account, for every operation the app submits. Before a new one is signed an
  * earlier one is resolved from the finalized head and then the account's nonce in that block: a used nonce means it
- * went through (or was replaced), reported once with [PriorSendWentThrough]; an unused nonce past its mortal era means
+ * went through (or was replaced), reported with [PriorSendWentThrough]; an unused nonce past its mortal era means
  * it never can, so the new one goes on; anything else, a failed lookup or another submission of the account that is
  * still running refuses with [PriorSendUnresolved]. An earlier version could keep one without its nonce or without an
- * era: when nothing can settle it any more it is reported once with [PriorSendUnverified]. An extrinsic that may have
+ * era: when nothing can settle it any more it is reported with [PriorSendUnverified]. An extrinsic that may have
  * left the wallet without an acknowledgement stays recorded and fails with [SendOutcomeUnknown] and its hash.
+ *
+ * The record of one that was sent, went through or cannot be verified is dropped only once a screen showed the user so
+ * ([ShownSubmissions]). Until then, also after a restart, the account's next extrinsic reports it once more and stops.
  *
  * The failures carry the text for the user, so every screen that shows a failure's message tells them the truth.
  */
@@ -45,6 +48,7 @@ class AccountSubmissionGate(
         // Not queued: once the running one is answered, a second confirmation of it would be sent as well.
         if (!running.tryLock()) throw unresolved()
         try {
+            ShownSubmissions.settleShown()
             resolveEarlier(scope)
             val tracking = HoldTracking(holds, scope)
             try {
@@ -60,10 +64,13 @@ class AccountSubmissionGate(
         }
     }
 
-    override suspend fun settled(chainId: String, accountId: ByteArray, transactionHash: String) {
-        withContext(Dispatchers.IO) {
-            // A record that cannot be dropped now settles, and is reported, before the account's next extrinsic.
-            runCatching { holds.release(AccountHoldJournal.Scope(chainId, accountId), transactionHash) }
+    override suspend fun settled(chainId: String, accountId: ByteArray, transactionHash: String, executed: Boolean) {
+        val scope = AccountHoldJournal.Scope(chainId, accountId)
+        if (executed) {
+            ShownSubmissions.whenOutcomeShown(transactionHash) { holds.release(scope, transactionHash) }
+        } else {
+            // A record that cannot be dropped only holds the account until its nonce or era settles it.
+            runCatching { holds.release(scope, transactionHash) }
         }
     }
 
@@ -76,6 +83,10 @@ class AccountSubmissionGate(
         val pending = records.map { record -> record.pending.copy(included = record.search?.let { wasIncluded(scope, it) } == true) }
         val decision = decideAccountSubmission(pending, if (pending.all { it.acknowledged }) null else finalizedNonce(scope))
         keepingUnresolved { decision.settled.forEach { records[it].settle() } }
+        // The one that is reported stays until its message was on screen.
+        decision.reported?.let { reported ->
+            ShownSubmissions.whenOutcomeShown(requireNotNull(decision.hash)) { records[reported].settle() }
+        }
         when (decision.action) {
             SendGateDecision.Action.SEND -> Unit
             SendGateDecision.Action.ALREADY_SENT -> throw wentThrough(requireNotNull(decision.hash))
@@ -116,7 +127,7 @@ class AccountSubmissionGate(
         PriorSendUnresolved(resources.getString(R.string.send_prior_unresolved), cause)
 
     private fun wentThrough(hash: String) =
-        PriorSendWentThrough(hash, resources.getString(R.string.send_prior_went_through, hash))
+        PriorSendWentThrough(hash, resources.priorWentThroughMessage(hash))
 
     private fun unverified(hash: String) = PriorSendUnverified(hash, resources.priorUnverifiedMessage(hash))
 
@@ -124,8 +135,9 @@ class AccountSubmissionGate(
         SendOutcomeUnknown(hash, resources.getString(R.string.signing_transaction_unconfirmed, hash), cause)
 
     /**
-     * Records one attempt before any byte reaches the network and admits a single output. The record is dropped when a
-     * node acknowledges exactly these bytes, and when the closed attempt proves that nothing was handed to the network.
+     * Records one attempt before any byte reaches the network and admits a single output. The record is dropped when the
+     * closed attempt proves that nothing was handed to the network, and, once a node acknowledged exactly these bytes,
+     * when a screen showed the user that it was sent.
      */
     private class HoldTracking(
         private val holds: AccountHoldJournal,
@@ -172,13 +184,11 @@ class AccountSubmissionGate(
         }
 
         override fun acknowledged(transactionHash: String) {
-            val retained = synchronized(lock) {
-                checkNotNull(hold).also {
-                    require(transactionHash == it.transactionHash)
-                    acknowledged = true
-                }
+            synchronized(lock) {
+                require(transactionHash == checkNotNull(hold).transactionHash)
+                acknowledged = true
             }
-            release(retained)
+            ShownSubmissions.whenSentShown(transactionHash) { holds.release(scope, transactionHash) }
         }
 
         override fun finished() {
@@ -186,12 +196,8 @@ class AccountSubmissionGate(
                 closed = true
                 hold.takeIf { !admitted && !acknowledged }
             }
-            unsent?.let(::release)
-        }
-
-        /** A record that cannot be dropped only holds the account until its nonce or era settles it. */
-        private fun release(retained: AccountHoldJournal.Hold) {
-            runCatching { holds.release(retained) }
+            // A record that cannot be dropped only holds the account until its nonce or era settles it.
+            unsent?.let { runCatching { holds.release(it) } }
         }
     }
 

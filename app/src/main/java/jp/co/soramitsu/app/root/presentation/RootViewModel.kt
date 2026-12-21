@@ -272,6 +272,8 @@ class RootViewModel @Inject constructor(
                                         kotlin.runCatching {
                                             tonConnectInteractor.sendDappMessage(event, boc)
                                         }.onFailure {
+                                            // The dApp was not told, but the message was sent.
+                                            showMessage(resourceManager.getString(R.string.success_message_transaction_sent), hex)
                                             showError(it)
                                         }.onSuccess {
                                             rootRouter.openOperationSuccess(
@@ -284,7 +286,7 @@ class RootViewModel @Inject constructor(
                                     }
                                     // A message a node did not take is in doubt: its hash is shown, and the wallet's record
                                     // lets only that message go out again until its seqno settles it.
-                                    .onFailure { error -> resourceManager.sendGateMessage(error)?.let { showError(it) } ?: showError(error) }
+                                    .onFailure { error -> resourceManager.sendGateMessage(error)?.let { showMessage(it) } ?: showError(error) }
                             }
                             .onFailure {
                                 tonConnectInteractor.respondDappError(event, BridgeError.UNKNOWN)

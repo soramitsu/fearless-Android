@@ -197,7 +197,7 @@ class AuthorizedExtrinsicServiceTest {
         val gate = object : ExtrinsicSubmissionGate {
             override suspend fun submit(chainId: String, accountId: ByteArray, send: suspend (ExtrinsicSubmissionTracking) -> String) =
                 throw refusal
-            override suspend fun settled(chainId: String, accountId: ByteArray, transactionHash: String) = Unit
+            override suspend fun settled(chainId: String, accountId: ByteArray, transactionHash: String, executed: Boolean) = Unit
         }
         val h = Harness()
         val wallets = mock<WalletBoundKeypairProvider>()
@@ -333,7 +333,7 @@ class AuthorizedExtrinsicServiceTest {
             })
         }
 
-        override suspend fun settled(chainId: String, accountId: ByteArray, transactionHash: String) = Unit
+        override suspend fun settled(chainId: String, accountId: ByteArray, transactionHash: String, executed: Boolean) = Unit
     }
 
     private class TestGuard : MutationExecutionGuard {

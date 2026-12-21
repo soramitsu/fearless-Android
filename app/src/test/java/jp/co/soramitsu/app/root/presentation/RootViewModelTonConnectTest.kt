@@ -2,6 +2,8 @@ package jp.co.soramitsu.app.root.presentation
 
 import jp.co.soramitsu.irohaconnect.impl.domain.IrohaConnectService
 import jp.co.soramitsu.irohaconnect.impl.domain.IrohaConnectSnapshot
+import jp.co.soramitsu.testshared.submission.UserScreen
+import jp.co.soramitsu.testshared.submission.submissionMessages
 import androidx.arch.core.executor.testing.InstantTaskExecutorRule
 import androidx.lifecycle.ViewModelStore
 import io.mockk.coEvery
@@ -10,6 +12,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.unmockkObject
+import io.mockk.verify
 import jp.co.soramitsu.androidfoundation.testing.MainCoroutineRule
 import jp.co.soramitsu.app.root.domain.AppInitializer
 import jp.co.soramitsu.app.root.domain.InitializationStep
@@ -24,12 +27,17 @@ import jp.co.soramitsu.tonconnect.api.model.TonConnectSignRequest
 import jp.co.soramitsu.tonconnect.api.model.TonDappConnection
 import jp.co.soramitsu.walletconnect.impl.presentation.WCDelegate
 import jp.co.soramitsu.common.data.storage.pin.WalletSessionLock
+import jp.co.soramitsu.common.submission.PriorSendWentThrough
+import jp.co.soramitsu.common.submission.SubmissionMessage
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -82,6 +90,29 @@ class RootViewModelTonConnectTest {
         coVerify(exactly = 0) { ton.respondDappError(any(), any()) }
     }
 
+    @Test fun `an earlier message of the wallet that went through is shown and the dApp only gets an error`() {
+        val hash = "0x" + "ab".repeat(32)
+        coEvery { ton.prepareSignRequest(EVENT.message.params, WALLET_ID) } returns SIGN_REQUEST
+        coEvery { router.openTonSignRequestWithResult(any(), any(), any()) } returns Result.success("boc" to "hash")
+        coEvery { ton.sendBlockchainMessage(any(), any()) } throws PriorSendWentThrough(hash)
+
+        val model = model()
+
+        coVerify(exactly = 0) { ton.sendDappMessage(any(), any()) }
+        assertTrue(runBlocking { UserScreen.tellsOutcome(model.messageLiveData.value?.peekContent(), hash) })
+    }
+
+    @Test fun `a message that was sent is reported although the dApp could not be told`() {
+        coEvery { ton.prepareSignRequest(EVENT.message.params, WALLET_ID) } returns SIGN_REQUEST
+        coEvery { router.openTonSignRequestWithResult(any(), any(), any()) } returns Result.success("boc" to "hash")
+        coEvery { ton.sendDappMessage(any(), any()) } throws IllegalStateException("bridge")
+
+        val model = model()
+
+        assertEquals("hash", (model.messageLiveData.value as SubmissionMessage).transactionHash)
+        verify(exactly = 0) { router.openOperationSuccess(any(), any(), any(), any()) }
+    }
+
     @Test fun `a declined request is answered with an error and not broadcast`() {
         coEvery { ton.prepareSignRequest(EVENT.message.params, WALLET_ID) } returns SIGN_REQUEST
         coEvery { router.openTonSignRequestWithResult(any(), any(), any()) } returns Result.failure(IllegalStateException("User declined request"))
@@ -128,7 +159,7 @@ class RootViewModelTonConnectTest {
     }
 
     private fun model() = RootViewModel(initializer, mockk(relaxed = true), router,
-        MutableStateFlow(ChainConnection.ExternalRequirement.FORBIDDEN), mockk(relaxed = true), ton,
+        MutableStateFlow(ChainConnection.ExternalRequirement.FORBIDDEN), submissionMessages(), ton,
         mockk<IrohaConnectService>(relaxed = true) { every { snapshot } returns MutableStateFlow(IrohaConnectSnapshot()) })
         .also { store.put("root", it) }
 

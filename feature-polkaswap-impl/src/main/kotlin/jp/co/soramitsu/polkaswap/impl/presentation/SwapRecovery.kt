@@ -20,6 +20,7 @@ import jp.co.soramitsu.common.compose.component.AccentButton
 import jp.co.soramitsu.common.compose.component.FullScreenLoading
 import jp.co.soramitsu.common.compose.component.NavigationIconButton
 import jp.co.soramitsu.common.compose.theme.customTypography
+import jp.co.soramitsu.common.submission.OutcomeOnScreen
 import jp.co.soramitsu.feature_polkaswap_impl.R
 import jp.co.soramitsu.polkaswap.api.domain.SwapScope
 import jp.co.soramitsu.polkaswap.impl.data.SwapOutcome
@@ -111,6 +112,7 @@ internal fun SwapRecoveryContent(
         content()
         return
     }
+    OutcomeOnScreen(state.receipt?.takeIf { it.settled && !state.busy }?.hash)
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)

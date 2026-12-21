@@ -23,6 +23,7 @@ import jp.co.soramitsu.common.data.network.config.ProductFeatureToggleStore
 import jp.co.soramitsu.common.data.storage.pin.WalletSessionLock
 import jp.co.soramitsu.common.resources.ResourceManager
 import jp.co.soramitsu.fearless_utils.extensions.fromHex
+import jp.co.soramitsu.testshared.submission.UserScreen
 import jp.co.soramitsu.wallet.impl.presentation.send.EvmCancelPrompt
 import jp.co.soramitsu.walletconnect.impl.presentation.DappSigningPausedException
 import jp.co.soramitsu.walletconnect.impl.presentation.EvmBroadcastUnknown
@@ -327,7 +328,9 @@ class RequestPreviewViewModelTest {
         }
         val model = viewModel(request.request.id)
         model.onSignClick()
-        model.awaitErrorDialog { it.message == "string:${R.string.signing_prior_submission_found}:$hash" }.positiveClick()
+        val dialog = model.awaitErrorDialog { it.message == "string:${R.string.signing_prior_submission_found}:$hash" }
+        assertTrue(runBlocking { UserScreen.tellsOutcome(dialog.message, hash) })
+        dialog.positiveClick()
         verify { router.back() }
         verify(exactly = 0) { router.openOperationSuccessAndPopUpToNearestRelatedScreen(any(), any(), any(), any()) }
     }
@@ -344,6 +347,7 @@ class RequestPreviewViewModelTest {
         val model = viewModel(request.request.id)
         model.onSignClick()
         val dialog = model.awaitErrorDialog { it.message == "string:${R.string.send_prior_went_through}:$hash" }
+        assertTrue(runBlocking { UserScreen.tellsOutcome(dialog.message, hash) })
         model.onSignClick()
         dialog.positiveClick()
         verify { router.back() }

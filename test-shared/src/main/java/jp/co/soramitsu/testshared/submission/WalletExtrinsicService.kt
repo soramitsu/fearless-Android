@@ -60,6 +60,7 @@ fun ExtrinsicNode.finality(): FinalizedExtrinsicReader = mockk {
 /** The texts of the outcomes, told apart by the constants of [ExtrinsicNode]. */
 fun submissionMessages(): ResourceManager = mockk {
     every { getString(R.string.send_prior_unresolved) } returns ExtrinsicNode.UNRESOLVED
+    every { getString(R.string.success_message_transaction_sent) } returns ExtrinsicNode.SENT
     every { getString(R.string.send_solana_prior_unverified) } returns ExtrinsicNode.unverified("").trimEnd()
     every { getString(R.string.send_prior_went_through, *anyVararg()) } answers {
         ExtrinsicNode.wentThrough(secondArg<Array<Any>>().single().toString())
@@ -80,5 +81,5 @@ object PassThroughSubmissionGate : ExtrinsicSubmissionGate {
     override suspend fun submit(chainId: String, accountId: ByteArray, send: suspend (ExtrinsicSubmissionTracking) -> String) =
         send(untracked)
 
-    override suspend fun settled(chainId: String, accountId: ByteArray, transactionHash: String) = Unit
+    override suspend fun settled(chainId: String, accountId: ByteArray, transactionHash: String, executed: Boolean) = Unit
 }

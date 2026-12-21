@@ -20,6 +20,7 @@ import jp.co.soramitsu.common.resources.ClipboardManager
 import jp.co.soramitsu.common.resources.ResourceManager
 import jp.co.soramitsu.common.utils.inBackground
 import jp.co.soramitsu.common.utils.requireException
+import jp.co.soramitsu.common.utils.requireValue
 import jp.co.soramitsu.common.validation.ValidationExecutor
 import jp.co.soramitsu.common.validation.progressConsumer
 import jp.co.soramitsu.feature_staking_impl.R
@@ -324,7 +325,7 @@ class ConfirmStakingViewModel @Inject constructor(
         _showNextProgress.value = false
 
         if (setupResult.isSuccess) {
-            showMessage(resourceManager.getString(R.string.common_transaction_submitted))
+            showMessage(resourceManager.getString(R.string.common_transaction_submitted), setupResult.requireValue())
 
             setupStakingSharedState.set(currentProcessState.finish())
 

@@ -5,10 +5,13 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import jp.co.soramitsu.account.api.domain.interfaces.AccountInteractor
 import jp.co.soramitsu.common.base.BaseViewModel
+import jp.co.soramitsu.common.resources.ResourceManager
+import jp.co.soramitsu.common.submission.sendGateMessage
 import jp.co.soramitsu.common.utils.requireException
 import jp.co.soramitsu.common.utils.requireValue
 import jp.co.soramitsu.coredb.model.ConnectionSource
 import jp.co.soramitsu.coredb.model.TonConnectionLocal
+import jp.co.soramitsu.feature_tonconnect_impl.R
 import jp.co.soramitsu.tonconnect.api.domain.TonConnectInteractor
 import jp.co.soramitsu.tonconnect.api.domain.TonConnectRouter
 import jp.co.soramitsu.tonconnect.api.model.AppEntity
@@ -33,7 +36,8 @@ class DappScreenViewModel @Inject constructor(
     private val interactor: TonConnectInteractor,
     private val accountInteractor: AccountInteractor,
     private val tonConnectRouter: TonConnectRouter,
-    private val savedStateHandle: SavedStateHandle
+    private val savedStateHandle: SavedStateHandle,
+    private val resourceManager: ResourceManager
 ) : BaseViewModel() {
 
     private val dapp = savedStateHandle.get<DappModel>(DappScreenFragment.PAYLOAD_DAPP_KEY)
@@ -143,15 +147,19 @@ class DappScreenViewModel @Inject constructor(
 
         if (signResult.isFailure) return signResult.map { it.first }
 
-        val (boc, _) = signResult.requireValue()
+        val (boc, hash) = signResult.requireValue()
         val sendTransactionResult = runCatching {
             interactor.sendBlockchainMessage(interactor.getChain(connection.source.isTestnet), boc)
         }
 
+        // The page's own words are not the wallet's: the user is told here what became of the message.
         return if (sendTransactionResult.isSuccess) {
+            showMessage(resourceManager.getString(R.string.success_message_transaction_sent), hash)
             signResult.map { it.first }
         } else {
-            Result.failure(sendTransactionResult.requireException())
+            val failure = sendTransactionResult.requireException()
+            resourceManager.sendGateMessage(failure)?.let { showMessage(it) }
+            Result.failure(failure)
         }
     }
 

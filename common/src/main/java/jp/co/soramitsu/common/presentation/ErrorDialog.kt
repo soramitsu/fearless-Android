@@ -55,6 +55,7 @@ import jp.co.soramitsu.common.compose.theme.fw.fwSheetNavigationBar
 import jp.co.soramitsu.common.compose.theme.soraTextStyle
 import jp.co.soramitsu.common.compose.theme.weight
 import jp.co.soramitsu.common.compose.theme.white
+import jp.co.soramitsu.common.submission.ShownSubmissions
 
 class ErrorDialog() : BottomSheetDialogFragment() {
 
@@ -219,6 +220,11 @@ class ErrorDialog() : BottomSheetDialogFragment() {
             // Fail closed instead of presenting buttons that silently do nothing.
             dismissAllowingStateLoss()
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (!dismissBecauseCallbacksWereLost) ShownSubmissions.textShown(message)
     }
 
     @Suppress("DEPRECATION")

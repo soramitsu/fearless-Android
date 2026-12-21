@@ -28,6 +28,7 @@ import jp.co.soramitsu.common.compose.theme.FearlessTheme
 import jp.co.soramitsu.common.compose.theme.fw.LocalFwSecureSurface
 import jp.co.soramitsu.common.compose.theme.fw.fwSheetNavigationBar
 import jp.co.soramitsu.common.presentation.ErrorDialog
+import jp.co.soramitsu.common.submission.messageObserver
 import jp.co.soramitsu.common.utils.Event
 import jp.co.soramitsu.common.utils.EventObserver
 
@@ -71,7 +72,7 @@ abstract class BaseComposeBottomSheetDialogFragment<T : BaseViewModel> : BottomS
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
-        viewModel.messageLiveData.observeEvent(::showMessage)
+        viewModel.messageLiveData.observe(viewLifecycleOwner, messageObserver(viewLifecycleOwner.lifecycle, ::showMessage))
         viewModel.errorLiveData.observeEvent {
             showErrorDialog(resources.getString(R.string.common_error_general_title), it)
         }

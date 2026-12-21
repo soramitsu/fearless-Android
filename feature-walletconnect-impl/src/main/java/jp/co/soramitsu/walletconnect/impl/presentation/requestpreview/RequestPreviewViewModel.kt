@@ -17,6 +17,8 @@ import jp.co.soramitsu.common.compose.component.TitleValueViewState
 import jp.co.soramitsu.common.compose.component.WalletNameItemViewState
 import jp.co.soramitsu.common.data.storage.pin.WalletSessionLock
 import jp.co.soramitsu.common.resources.ResourceManager
+import jp.co.soramitsu.common.submission.ShownSubmissions
+import jp.co.soramitsu.common.submission.priorWentThroughMessage
 import jp.co.soramitsu.common.utils.inBackground
 import jp.co.soramitsu.core.models.Ecosystem
 import jp.co.soramitsu.fearless_utils.extensions.toHexString
@@ -328,11 +330,11 @@ class RequestPreviewViewModel @Inject constructor(
     }
 
     private fun earlierSubmissionText(e: Exception): String? = when (e) {
-        is EvmSendWentThrough -> resourceManager.getString(R.string.send_prior_went_through, e.hash)
+        is EvmSendWentThrough -> resourceManager.priorWentThroughMessage(e.hash)
         is EvmSendRefused -> resourceManager.getString(R.string.send_prior_unresolved)
         is EvmSendCancelled -> resourceManager.getString(R.string.send_prior_cancelled)
         is ReplacedEvmSubmission -> resourceManager.getString(R.string.send_evm_replaced) + "\n" + e.hash
-        is PreviousEvmSubmission -> resourceManager.getString(R.string.signing_prior_submission_found, e.hash)
+        is PreviousEvmSubmission -> ShownSubmissions.message(e.hash, resourceManager.getString(R.string.signing_prior_submission_found, e.hash))
         else -> null
     }
 

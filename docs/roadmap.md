@@ -1,3 +1,7 @@
+## Earlier payment told before the next one — 21 December 2026
+
+On a device, for a Bitcoin, Solana, ETH, TON and DOT payment and for bond extra and a swap: cut the connection just after the broadcast, close the app, wait for the network to confirm it and confirm the same payment again. Check that it is refused with the earlier hash, that killing the app at that moment makes the next confirmation say it again, and that the one after the message was seen sends. Lock the app with the PIN while the message is open and check that it is said again. Check that a payment whose success sheet was seen never stops the next one.
+
 ## Signed transactions sent once — 21 December 2026
 
 On a device behind a proxy that forwards a broadcast and then closes the connection, send Bitcoin, Solana, TON and an EVM payment through an HTTP node. Check that the proxy sees each signed transaction once per server, that the payment is shown as unconfirmed, and that another one is refused until it settles.

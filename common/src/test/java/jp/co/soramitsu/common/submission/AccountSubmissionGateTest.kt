@@ -15,6 +15,7 @@ import jp.co.soramitsu.fearless_utils.extensions.toHexString
 import jp.co.soramitsu.fearless_utils.hash.Hasher.blake2b256
 import jp.co.soramitsu.testshared.InMemoryKeyringPreferences
 import jp.co.soramitsu.testshared.submission.ExtrinsicNode
+import jp.co.soramitsu.testshared.submission.UserScreen
 import jp.co.soramitsu.testshared.submission.accountSubmissionGate
 import jp.co.soramitsu.testshared.submission.submissionMessages
 import jp.co.soramitsu.testshared.submission.walletExtrinsicService
@@ -38,7 +39,7 @@ class AccountSubmissionGateTest {
     private val chain = mockk<IChain> { every { id } returns CHAIN }
 
     @Test
-    fun `an extrinsic is recorded before it is sent and dropped once a node acknowledges it`() = runBlocking<Unit> {
+    fun `an extrinsic is recorded before it is sent and dropped once a screen showed that it was sent`() = runBlocking<Unit> {
         var recorded: AccountHoldJournal.Hold? = null
         val hash = gate.submit(CHAIN, ACCOUNT) { tracking ->
             tracking.sendOnce { recorded = journal.read(SCOPE) }
@@ -46,7 +47,38 @@ class AccountSubmissionGateTest {
 
         assertEquals(hash, recorded?.transactionHash)
         assertEquals(BigInteger.valueOf(5), recorded?.nonce)
+        assertEquals(recorded, journal.read(SCOPE))
+
+        UserScreen.showsReceipt(hash)
         assertNull(journal.read(SCOPE))
+    }
+
+    @Test
+    fun `a sent extrinsic whose screen was gone is reported until a screen shows it, also after a restart`() = runBlocking<Unit> {
+        val hash = submit("Staking.bond_extra").getOrThrow()
+        UserScreen.restarts()
+        assertTrue(submit("Staking.bond_extra").exceptionOrNull() is PriorSendUnresolved)
+
+        node.finalize()
+        repeat(2) {
+            // The app starts again before the message is on screen.
+            assertEquals(hash, (submit("Staking.bond_extra").exceptionOrNull() as PriorSendWentThrough).transactionHash)
+            UserScreen.restarts()
+        }
+        val report = submit("Staking.bond_extra").exceptionOrNull()
+        assertEquals(ExtrinsicNode.wentThrough(hash), report?.message)
+        assertEquals(1, node.executed.size)
+
+        UserScreen.shows(report?.message)
+        UserScreen.showsReceipt(submit("Staking.bond_extra").getOrThrow())
+        submit("Staking.unbond").getOrThrow()
+        assertEquals(3, node.executed.size)
+    }
+
+    @Test
+    fun `an extrinsic that the user saw was sent does not stop the next one`() = runBlocking<Unit> {
+        repeat(3) { UserScreen.showsReceipt(submit("Balances.transfer").getOrThrow()) }
+        assertEquals(3, node.executed.size)
     }
 
     @Test
@@ -65,6 +97,7 @@ class AccountSubmissionGateTest {
         assertEquals(unknown.transactionHash, settled.transactionHash)
         assertEquals(ExtrinsicNode.wentThrough(unknown.transactionHash), settled.message)
         assertEquals(1, node.executed.size)
+        UserScreen.shows(settled.message)
         submit("Staking.bond_extra").getOrThrow()
         assertEquals(listOf(listOf("Balances.transfer"), listOf("Staking.bond_extra")), node.executed.map { it.calls })
     }
@@ -76,7 +109,7 @@ class AccountSubmissionGateTest {
         assertTrue(submit("Staking.bond_extra").exceptionOrNull() is PriorSendUnresolved)
 
         node.expire()
-        submit("Staking.bond_extra").getOrThrow()
+        UserScreen.showsReceipt(submit("Staking.bond_extra").getOrThrow())
 
         assertEquals(1, node.executed.size)
         assertNull(journal.read(SCOPE))
@@ -124,7 +157,7 @@ class AccountSubmissionGateTest {
 
         assertTrue(second.exceptionOrNull() is PriorSendUnresolved)
         reply.complete(Unit)
-        running.await()
+        UserScreen.showsReceipt(running.await())
         submit("Staking.bond_extra").getOrThrow()
     }
 
@@ -218,16 +251,79 @@ class AccountSubmissionGateTest {
     }
 
     @Test
-    fun `a feature that proved the outcome frees the account, another hash does not`() = runBlocking<Unit> {
+    fun `a feature that proved the outcome frees the account once its screen showed it, another hash does not`() = runBlocking<Unit> {
         node.nextReply = ExtrinsicNode.Reply.LOST
         submit("XCM.send")
+        val hash = node.executed.single().hash
+        val another = "0x" + "ee".repeat(32)
 
-        gate.settled(CHAIN, ACCOUNT, "0x" + "ee".repeat(32))
+        gate.settled(CHAIN, ACCOUNT, another, executed = true)
+        UserScreen.showsOutcome(another)
+        gate.settled(CHAIN, ACCOUNT, another, executed = false)
         assertTrue(submit("Staking.bond_extra").exceptionOrNull() is PriorSendUnresolved)
 
-        extrinsics.settled(chain, ACCOUNT, node.executed.single().hash)
+        extrinsics.settled(chain, ACCOUNT, hash, executed = true)
+        assertTrue(submit("Staking.bond_extra").exceptionOrNull() is PriorSendUnresolved)
+        UserScreen.showsOutcome(hash)
         submit("Staking.bond_extra").getOrThrow()
         assertEquals(2, node.executed.size)
+    }
+
+    @Test
+    fun `an extrinsic proven to have done nothing frees the account without a screen`() = runBlocking<Unit> {
+        node.nextReply = ExtrinsicNode.Reply.LOST
+        submit("PoolXYK.swap")
+        node.finalize()
+
+        extrinsics.settled(chain, ACCOUNT, node.executed.single().hash, executed = false)
+
+        assertNull(journal.read(SCOPE))
+        submit("PoolXYK.swap").getOrThrow()
+    }
+
+    @Test
+    fun `an old message that says the outcome is unknown never stands for the report that nobody saw`() = runBlocking<Unit> {
+        node.nextReply = ExtrinsicNode.Reply.LOST
+        val stillOpen = submit("Balances.transfer").exceptionOrNull()?.message
+        node.finalize()
+        // A dApp's request asks for the account while that sheet is open, and its own report is never on screen.
+        assertTrue(submit("Staking.bond_extra").exceptionOrNull() is PriorSendWentThrough)
+        UserScreen.shows(stillOpen)
+
+        val report = submit("Balances.transfer").exceptionOrNull()
+        assertTrue(report is PriorSendWentThrough)
+        assertEquals(1, node.executed.size)
+        // A sheet may show the report with words of its own around it.
+        UserScreen.shows("Not sent. ${report?.message} OK")
+        submit("Balances.transfer").getOrThrow()
+        assertEquals(2, node.executed.size)
+    }
+
+    @Test
+    fun `a receipt that something was sent does not stand for the report that it went through`() = runBlocking<Unit> {
+        node.nextReply = ExtrinsicNode.Reply.LOST
+        submit("Balances.transfer")
+        node.finalize()
+        val report = submit("Balances.transfer").exceptionOrNull() as PriorSendWentThrough
+
+        UserScreen.showsReceipt(report.transactionHash)
+
+        assertTrue(submit("Balances.transfer").exceptionOrNull() is PriorSendWentThrough)
+    }
+
+    @Test
+    fun `a storage failure while a feature settles is no failure of its screen, and the hold stays`() = runBlocking<Unit> {
+        node.nextReply = ExtrinsicNode.Reply.LOST
+        submit("PoolXYK.swap")
+        val hash = node.executed.single().hash
+        val failing = object : Preferences by preferences {
+            override val durableStorageIdentity: Any = this
+            override fun replaceStringsDurably(updates: Map<String, String>, removals: Set<String>): Boolean = error("disk full")
+        }
+
+        accountSubmissionGate(node, failing).settled(CHAIN, ACCOUNT, hash, executed = false)
+
+        assertEquals(hash, journal.read(SCOPE)?.transactionHash)
     }
 
     @Test

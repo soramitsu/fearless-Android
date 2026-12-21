@@ -12,12 +12,14 @@ import jp.co.soramitsu.common.submission.PriorSendUnresolved
 import jp.co.soramitsu.common.submission.PriorSendWentThrough
 import jp.co.soramitsu.core.models.Ecosystem
 import jp.co.soramitsu.feature_wallet_impl.R
+import jp.co.soramitsu.testshared.submission.UserScreen
 import jp.co.soramitsu.wallet.impl.WalletTestModels
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EthereumRequestError
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmBroadcastUnknown
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmFeeChanged
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmSendCanceller
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -81,6 +83,7 @@ class EvmCancelPromptTest {
         val hash = "0x" + "d".repeat(64)
         assertEquals(text(R.string.send_prior_cancel_sent), prompt.outcome(null).message)
         assertEquals(text(R.string.send_prior_went_through) + ":$hash", prompt.outcome(PriorSendWentThrough(hash)).message)
+        assertTrue(runBlocking { UserScreen.tellsOutcome(prompt.outcome(PriorSendWentThrough(hash)).message, hash) })
         assertEquals(text(R.string.send_prior_cancelled), prompt.outcome(PriorSendCancelled()).message)
         assertEquals(text(R.string.send_prior_cancel_nothing), prompt.outcome(NoPriorSendToCancel()).message)
         assertEquals(text(R.string.signing_estimate_expired), prompt.outcome(EvmFeeChanged()).message)

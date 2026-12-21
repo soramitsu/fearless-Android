@@ -105,6 +105,26 @@ class WalletSendJournal(private val preferences: Preferences) {
         }
     }
 
+    /**
+     * A screen showed the user that [payment] was sent or went through. It stays the last payment of its wallet. A
+     * mark that cannot be stored never fails anything: the account's next payment reports this one once more.
+     */
+    fun markTold(payment: PendingWalletSend): Unit = synchronized(storageLock) {
+        try {
+            preferences.replaceStringsDurably(mapOf(TOLD_PREFIX + payment.scopeHash to payment.transactionId), emptySet())
+        } catch (_: Exception) { /* Not told. */ }
+    }
+
+    /**
+     * Whether a screen showed the user that [payment] was sent or went through. The mark names one payment, so what an
+     * earlier one left behind says nothing. A record without a mark, as earlier versions left it, was not told.
+     */
+    fun isTold(payment: PendingWalletSend): Boolean = synchronized(storageLock) {
+        try {
+            preferences.getString(TOLD_PREFIX + payment.scopeHash) == payment.transactionId
+        } catch (_: Exception) { false }
+    }
+
     private fun persist(expected: PendingWalletSend?, hash: String, encoded: String) {
         if (readHash(hash) != expected) fail(WalletSendJournalException.Code.CHANGED_RECORD)
         val key = PREFIX + hash
@@ -184,6 +204,7 @@ class WalletSendJournal(private val preferences: Preferences) {
 
     companion object {
         private const val PREFIX = "wallet.send.pending.v1."
+        private const val TOLD_PREFIX = "wallet.send.told.v1."
         private const val MAX_RECORD_LENGTH = 1_005_000
         private const val MAX_FIELDS = 24
         private const val REVIEW_FIELDS = 9

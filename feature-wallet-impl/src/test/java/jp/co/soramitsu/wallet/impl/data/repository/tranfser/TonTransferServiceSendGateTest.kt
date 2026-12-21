@@ -20,6 +20,7 @@ import jp.co.soramitsu.core.models.ChainAssetType
 import jp.co.soramitsu.fearless_utils.encrypt.keypair.BaseKeypair
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
 import jp.co.soramitsu.runtime.multiNetwork.chain.remote.TonRemoteSource
+import jp.co.soramitsu.testshared.submission.UserScreen
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.TON_EXPIRY_MARGIN_SECONDS
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.TonSendJournal
 import jp.co.soramitsu.wallet.impl.domain.model.Transfer
@@ -85,6 +86,7 @@ class TonTransferServiceSendGateTest {
 
         assertThrows(PriorSendUnresolved::class.java) { runBlocking { service.transfer(transfer("2")) } }
         val hash = service.transfer(transfer("1"))
+        UserScreen.showsReceipt(hash)
 
         assertEquals(2, node.messages.size)
         assertEquals(1, node.messages.distinct().size)
@@ -92,12 +94,19 @@ class TonTransferServiceSendGateTest {
         assertTrue(checkNotNull(journal.read(CHAIN_ID, senderAccountId)).accepted)
     }
 
-    @Test fun aProcessedMessageIsReportedOnceThenTheNextPaymentGoesOut() = runBlocking<Unit> {
+    @Test fun aProcessedMessageIsReportedUntilAScreenShowsItThenTheNextPaymentGoesOut() = runBlocking<Unit> {
         node.loseNextReply = true
         val unknown = assertThrows(SendOutcomeUnknown::class.java) { runBlocking { service.transfer(transfer("1")) } }
 
+        // The screen that got the message, or the process, was gone before it was shown.
+        repeat(2) {
+            assertThrows(PriorSendWentThrough::class.java) { runBlocking { service.transfer(transfer("2")) } }
+            UserScreen.restarts()
+        }
         val reported = assertThrows(PriorSendWentThrough::class.java) { runBlocking { service.transfer(transfer("2")) } }
         assertEquals(unknown.transactionHash, reported.transactionHash)
+        assertEquals(1, node.messages.size)
+        UserScreen.showsOutcome(reported.transactionHash)
         assertNull(journal.read(CHAIN_ID, senderAccountId))
         service.transfer(transfer("2"))
 
@@ -105,10 +114,20 @@ class TonTransferServiceSendGateTest {
     }
 
     @Test fun anAcceptedProcessedMessageNeedsNoReport() = runBlocking<Unit> {
-        service.transfer(transfer("1"))
+        UserScreen.showsReceipt(service.transfer(transfer("1")))
         service.transfer(transfer("2"))
 
         assertEquals(2, node.messages.distinct().size)
+    }
+
+    @Test fun anAcceptedMessageThatNoScreenCalledSentIsReported() = runBlocking<Unit> {
+        val hash = service.transfer(transfer("1"))
+        UserScreen.restarts()
+
+        val reported = assertThrows(PriorSendWentThrough::class.java) { runBlocking { service.transfer(transfer("1")) } }
+
+        assertEquals(hash, reported.transactionHash)
+        assertEquals(1, node.messages.size)
     }
 
     @Test fun anExpiredMessageWithAnUnmovedSeqnoCanNeverRunSoTheNextPaymentGoesOut() = runBlocking<Unit> {

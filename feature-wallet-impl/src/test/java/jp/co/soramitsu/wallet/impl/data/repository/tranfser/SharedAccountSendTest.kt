@@ -8,7 +8,9 @@ import jp.co.soramitsu.common.data.network.send.SolanaSendNetworkIdentity
 import jp.co.soramitsu.common.data.network.send.WalletSendJournal
 import jp.co.soramitsu.common.data.network.send.WalletSendJournalException
 import jp.co.soramitsu.common.model.UniversalWalletRegistry
+import jp.co.soramitsu.common.submission.PriorSendWentThrough
 import jp.co.soramitsu.testshared.InMemoryKeyringPreferences
+import jp.co.soramitsu.testshared.submission.UserScreen
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runCurrent
@@ -74,6 +76,12 @@ class SharedAccountSendTest {
             val first = f.wallet(1); val second = f.wallet(2)
             first.send { throw IOException() }
             f.status = { if (it == first.payment) decided else null }
+            if (decided == PendingWalletSend.State.Confirmed) {
+                // It went through, and nobody was told: the second wallet's payment may be the same one again.
+                val stop = runCatching { second.send() }.exceptionOrNull() as PriorSendWentThrough
+                assertEquals(first.payment.transactionId, stop.transactionHash)
+                UserScreen.showsOutcome(stop.transactionHash)
+            }
             assertEquals(second.payment.transactionId, second.send())
             assertEquals(first.payment.copy(state = decided), f.journal.read(first.binding.scope))
             assertEquals(second.payment, f.journal.read(second.binding.scope))
@@ -107,7 +115,7 @@ class SharedAccountSendTest {
             assertEquals(other.payment.transactionId, other.send())
         }
         val settled = Fixture(PendingWalletSend.Kind.Solana).apply { status = { PendingWalletSend.State.Confirmed } }
-        settled.wallet(1).send()
+        UserScreen.showsReceipt(settled.wallet(1).send())
         assertEquals(settled.wallet(2).payment.transactionId, settled.wallet(2).send())
     }
 

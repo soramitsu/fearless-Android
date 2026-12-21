@@ -1,5 +1,6 @@
 package jp.co.soramitsu.tonconnect.impl.presentation.dappscreen
 
+import androidx.arch.core.executor.testing.InstantTaskExecutorRule
 import androidx.lifecycle.SavedStateHandle
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -7,8 +8,13 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import jp.co.soramitsu.account.api.domain.interfaces.AccountInteractor
+import jp.co.soramitsu.common.submission.PriorSendWentThrough
+import jp.co.soramitsu.common.submission.SubmissionMessage
 import jp.co.soramitsu.coredb.model.ConnectionSource
 import jp.co.soramitsu.coredb.model.TonConnectionLocal
+import jp.co.soramitsu.testshared.submission.ExtrinsicNode
+import jp.co.soramitsu.testshared.submission.UserScreen
+import jp.co.soramitsu.testshared.submission.submissionMessages
 import jp.co.soramitsu.tonconnect.api.domain.TonConnectInteractor
 import jp.co.soramitsu.tonconnect.api.domain.TonConnectRouter
 import jp.co.soramitsu.tonconnect.api.model.AppEntity
@@ -36,6 +42,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -43,6 +50,8 @@ import org.robolectric.RobolectricTestRunner
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 class DappScreenOperationsTest {
+    @get:Rule val instantTasks = InstantTaskExecutorRule()
+
     private val dispatcher = StandardTestDispatcher()
     private val page = "https://dapp.example/swap"
     private val app = AppEntity("https://dapp.example", "Swap", "icon", null, null)
@@ -69,7 +78,8 @@ class DappScreenOperationsTest {
     @Before
     fun setUp() {
         Dispatchers.setMain(dispatcher)
-        model = DappScreenViewModel(interactor, accounts, router, SavedStateHandle(mapOf(DappScreenFragment.PAYLOAD_DAPP_KEY to DappModel(TonDappConnection(connection)))))
+        model = DappScreenViewModel(interactor, accounts, router, SavedStateHandle(mapOf(DappScreenFragment.PAYLOAD_DAPP_KEY to DappModel(TonDappConnection(connection)))),
+            submissionMessages())
     }
 
     @After
@@ -115,6 +125,19 @@ class DappScreenOperationsTest {
         assertEquals(42L, response.getLong("id"))
         assertEquals("boc", response.getString("result"))
         coVerify { interactor.sendBlockchainMessage(any(), "boc") }
+        assertEquals("hash", (model.messageLiveData.value as SubmissionMessage).transactionHash)
+    }
+
+    @Test
+    fun anEarlierMessageOfTheWalletIsReportedToTheUserAndNotToThePage() = runTest(dispatcher) {
+        val hash = "0x" + "ab".repeat(32)
+        coEvery { interactor.sendBlockchainMessage(any(), any()) } throws PriorSendWentThrough(hash)
+
+        assertError(model.send(message(), page), BridgeError.UNKNOWN)
+
+        val shown = model.messageLiveData.value?.peekContent()
+        assertEquals(ExtrinsicNode.wentThrough(hash), shown)
+        assertTrue(UserScreen.tellsOutcome(shown, hash))
     }
 
     @Test

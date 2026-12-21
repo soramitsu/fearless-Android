@@ -37,6 +37,7 @@ import jp.co.soramitsu.app.root.presentation.launch.LaunchIgniteHost
 import jp.co.soramitsu.common.openPlayMarketPage
 import jp.co.soramitsu.common.base.BaseActivity
 import jp.co.soramitsu.common.data.storage.encrypt.WalletSecureStorageHealth
+import jp.co.soramitsu.common.submission.messageObserver
 import jp.co.soramitsu.common.utils.EventObserver
 import jp.co.soramitsu.common.utils.observe
 import jp.co.soramitsu.common.utils.showToast
@@ -369,12 +370,7 @@ class WalletRootActivity : BaseActivity<RootViewModel>(), LifecycleEventObserver
             }
         }
 
-        viewModel.messageLiveData.observe(
-            this,
-            EventObserver {
-                showToast(it)
-            }
-        )
+        viewModel.messageLiveData.observe(this, messageObserver(lifecycle) { showToast(it) })
 
         viewModel.showUnsupportedAppVersionAlert.observe(
             this,

@@ -87,7 +87,8 @@ class ExtrinsicNode(private val runtime: RuntimeSnapshot? = null) {
 
     /**
      * Confirms [operation] twice, the reply to the first being lost, and checks that one extrinsic with [calls] went
-     * out; then that the operation is reported once as sent, and possible again, when the finalized nonce shows it.
+     * out; then that, once the finalized nonce shows it, the operation is reported as sent until a screen showed that,
+     * also after the app started again, and that the next confirmation goes out.
      */
     suspend fun assertSentOnceThoughConfirmedTwice(vararg calls: String, operation: suspend () -> Result<String>) {
         nextReply = Reply.LOST
@@ -100,7 +101,11 @@ class ExtrinsicNode(private val runtime: RuntimeSnapshot? = null) {
 
         finalize()
         assertEquals(wentThrough(hash), operation().exceptionOrNull()?.message)
+        UserScreen.restarts()
+        val report = operation().exceptionOrNull()?.message
+        assertEquals(wentThrough(hash), report)
         assertEquals(1, executed.size)
+        UserScreen.shows(report)
         assertEquals(nextSignedHash(), operation().getOrThrow())
         assertEquals(2, executed.size)
     }
@@ -151,6 +156,7 @@ class ExtrinsicNode(private val runtime: RuntimeSnapshot? = null) {
 
     companion object {
         const val UNRESOLVED = "an earlier transaction is unresolved"
+        const val SENT = "sent"
         const val PERIOD = 64
         val FEE: BigInteger = BigInteger.TEN
         private const val TIMEOUT = "node timeout"

@@ -257,6 +257,7 @@ class BalanceDetailViewModel @Inject constructor(
                     if (interactor.getChain(payload.chainId).ecosystem != Ecosystem.Ethereum) return@onEach
                     val sender = currentAccountAddress(payload.chainId) ?: return@onEach
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        jp.co.soramitsu.common.submission.ShownSubmissions.settleShown()
                         journal.hashes(payload.chainId, sender, payload.chainAssetId)
                     }
                 } catch (error: kotlinx.coroutines.CancellationException) {

@@ -2,13 +2,17 @@ package jp.co.soramitsu.wallet.impl.data.repository.tranfser
 
 import jp.co.soramitsu.common.data.network.send.PendingWalletSend
 import jp.co.soramitsu.common.data.network.send.WalletSendJournal
+import jp.co.soramitsu.common.submission.PriorSendWentThrough
+import jp.co.soramitsu.common.submission.ShownSubmissions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
 /**
  * Saves public signed bytes before submission and never replaces a possibly submitted payment. One pending payment
- * holds its account in every wallet with the same key, whichever of them sent it.
+ * holds its account in every wallet with the same key, whichever of them sent it. One that went through stops the
+ * account's next payment with [PriorSendWentThrough] until a screen showed the user so ([ShownSubmissions]), because
+ * that next one may be the same payment entered again.
  */
 class NativeSendExecutor(
     private val journal: WalletSendJournal,
@@ -35,6 +39,7 @@ class NativeSendExecutor(
         status: suspend (PendingWalletSend) -> PendingWalletSend.State?
     ): String = journal.withAccountLock(binding.scope, binding.account) {
         requireCurrentWallet()
+        ShownSubmissions.settleShown()
         var prior = journal.read(binding.scope)
         var expired = false
         prior?.takeIf { it.state == PendingWalletSend.State.Pending }?.let { pending ->
@@ -54,11 +59,17 @@ class NativeSendExecutor(
             }
             else -> {
                 if (quoteId == null) throw NativeSendException(NativeSendException.Code.REVIEW_REQUIRED)
-                // The same key can be in another wallet, whose pending payment this one would repeat.
-                journal.elsewhere(binding.scope, binding.account).filter { it.state == PendingWalletSend.State.Pending }.forEach { other ->
-                    if (observe(quoteId, other, requireCurrentWallet, status).payment.state == PendingWalletSend.State.Pending) {
-                        throw NativeSendException(NativeSendException.Code.PAYMENT_PENDING, other.transactionId)
-                    }
+                // The same key can be in another wallet, whose payment this one would repeat.
+                val others = journal.elsewhere(binding.scope, binding.account).map { other ->
+                    if (other.state == PendingWalletSend.State.Pending) observe(quoteId, other, requireCurrentWallet, status).payment else other
+                }
+                others.firstOrNull { it.state == PendingWalletSend.State.Pending }?.let {
+                    throw NativeSendException(NativeSendException.Code.PAYMENT_PENDING, it.transactionId)
+                }
+                // Each is reported in its turn. A failed payment moved nothing and stops nothing.
+                (listOfNotNull(prior) + others).firstOrNull { it.state == PendingWalletSend.State.Confirmed && !journal.isTold(it) }?.let {
+                    ShownSubmissions.whenOutcomeShown(it.transactionId) { journal.markTold(it) }
+                    throw PriorSendWentThrough(it.transactionId)
                 }
                 val prepared = prepare()
                 require(prepared.kind == kind && prepared.quoteId == quoteId && prepared.fingerprint == binding.fingerprint)
@@ -70,18 +81,20 @@ class NativeSendExecutor(
         if (payment.state == PendingWalletSend.State.Failed) {
             throw NativeSendException(NativeSendException.Code.PAYMENT_FAILED, payment.transactionId)
         }
+        if (payment.state == PendingWalletSend.State.Confirmed) markToldByReceipt(payment)
         // Expired bytes can never land, so they are not sent again while the payment waits for a second host's proof.
         if (payment.state == PendingWalletSend.State.Confirmed || expired) return@withAccountLock payment.transactionId
         currentCoroutineContext().ensureActive()
         requireCurrentWallet()
         // Once retained, any failure (including cancellation after submission) leaves the same bytes.
         try {
-            safely { submit(payment) }
+            // The screen that gets this result says that the payment was sent. After any other answer it is not known.
+            if (safely { submit(payment) } != null) markToldByReceipt(payment)
         } catch (proof: NativeSendNeverLandedException) {
             // Only the first submission can prove that no node has the payment. A refused retry proves nothing
             // about earlier attempts, which stay pending until the chain decides.
             if (firstSubmission && proof.reason in listOf(NativeSendNeverLandedException.Reason.NOT_SENT, NativeSendNeverLandedException.Reason.REFUSED)) {
-                release(payment, requireCurrentWallet, verified = true)
+                release(payment, requireCurrentWallet)
                 throw NativeSendException(
                     if (proof.reason == NativeSendNeverLandedException.Reason.NOT_SENT) NativeSendException.Code.PAYMENT_NOT_SENT
                     else NativeSendException.Code.PAYMENT_REFUSED,
@@ -89,11 +102,17 @@ class NativeSendExecutor(
                 )
             }
         }
-        if (observe(quoteId, payment, requireCurrentWallet, status).payment.state == PendingWalletSend.State.Failed) {
-            throw NativeSendException(NativeSendException.Code.PAYMENT_FAILED, payment.transactionId)
+        when (observe(quoteId, payment, requireCurrentWallet, status).payment.state) {
+            PendingWalletSend.State.Failed -> throw NativeSendException(NativeSendException.Code.PAYMENT_FAILED, payment.transactionId)
+            PendingWalletSend.State.Confirmed -> markToldByReceipt(payment)
+            PendingWalletSend.State.Pending -> Unit
         }
         payment.transactionId
     }
+
+    /** This call returns [payment] as sent. */
+    private fun markToldByReceipt(payment: PendingWalletSend) =
+        ShownSubmissions.whenSentShown(payment.transactionId) { journal.markTold(payment) }
 
     /** A pending payment as the network shows it now; [expired] when a host proved that it can never land any more. */
     private class Observed(val payment: PendingWalletSend, val expired: Boolean = false)
@@ -101,7 +120,8 @@ class NativeSendExecutor(
     /**
      * Settles a pending payment that the network decided. An expiry follows [decideExpiry], and one whose coins a
      * confirmed transaction spent can never land. A release ends the call, because these bytes can never be sent again
-     * and a different payment may proceed only once the user, who now knows, confirms it again.
+     * and a different payment may proceed only once the user, who now knows, confirms it again. One that could not be
+     * verified may have landed, so its record goes only once a screen showed that.
      */
     private suspend fun observe(
         quoteId: String?,
@@ -119,7 +139,10 @@ class NativeSendExecutor(
                 return Observed(pending, expired = true)
             }
             val verified = decision == ExpiryDecision.RELEASE_EXPIRED
-            release(pending, requireCurrentWallet, verified)
+            if (verified) release(pending, requireCurrentWallet) else ShownSubmissions.whenOutcomeShown(pending.transactionId) {
+                onReleased(pending, false)
+                journal.discard(pending)
+            }
             throw NativeSendException(
                 when {
                     replaced && pending.quoteId == quoteId -> NativeSendException.Code.PAYMENT_REPLACED
@@ -141,13 +164,9 @@ class NativeSendExecutor(
      * first and the record is removed only after that worked: if either step stops, the next check finds the
      * record and releases it again.
      */
-    private suspend fun release(
-        payment: PendingWalletSend,
-        requireCurrentWallet: suspend () -> Unit,
-        verified: Boolean
-    ) {
+    private suspend fun release(payment: PendingWalletSend, requireCurrentWallet: suspend () -> Unit) {
         requireCurrentWallet()
-        onReleased(payment, verified)
+        onReleased(payment, true)
         requireCurrentWallet()
         journal.discard(payment)
     }

@@ -17,8 +17,9 @@ interface ExtrinsicSubmissionGate {
     ): String
 
     /**
-     * The final outcome of [transactionHash] was proven and shown to the user by the feature that sent it, so the
-     * account no longer waits for it. Does nothing when another extrinsic, or none, is recorded.
+     * The feature that sent [transactionHash] proved its final outcome and is about to show it. The account no longer
+     * waits for one that was not [executed]: it expired, or it was included and failed. One that was executed, or may
+     * have been, is released once a screen showed it. Does nothing when another extrinsic, or none, is recorded.
      */
-    suspend fun settled(chainId: String, accountId: ByteArray, transactionHash: String)
+    suspend fun settled(chainId: String, accountId: ByteArray, transactionHash: String, executed: Boolean)
 }

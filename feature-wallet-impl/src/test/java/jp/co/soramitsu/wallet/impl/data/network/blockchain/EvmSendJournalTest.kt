@@ -14,6 +14,7 @@ import jp.co.soramitsu.coredb.dao.OperationDao
 import jp.co.soramitsu.coredb.model.OperationLocal
 import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumChainConnection
 import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumConnectionPool
+import jp.co.soramitsu.testshared.submission.UserScreen
 import jp.co.soramitsu.wallet.impl.WalletTestModels
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.balance.InMemoryPreferences
 import jp.co.soramitsu.wallet.impl.domain.model.Transfer
@@ -113,6 +114,9 @@ class EvmSendJournalTest {
         coEvery { operations.getOperation(hash) } returns pending
         assertEquals(EvmSendJournal.Status.Confirmed, status())
         coVerify { operations.insert(pending.copy(status = OperationLocal.Status.COMPLETED)) }
+        // The screen that asked may be gone: the record stays until one said so.
+        assertEquals(hash, restarted.pending(transfer))
+        UserScreen.showsOutcome(hash)
         assertNull(restarted.pending(transfer))
         verify(exactly = 1) { web3.ethSendRawTransaction(any()) }
     }
@@ -126,7 +130,7 @@ class EvmSendJournalTest {
         assertNull(journal.pending(transfer))
     }
 
-    @Test fun aDefiniteRefusalReleasesTheOriginalAndAcceptanceClearsTheRecord() {
+    @Test fun aDefiniteRefusalReleasesTheOriginalAndAnAcceptanceThatWasShownClearsTheRecord() = runBlocking {
         every { web3.ethSendRawTransaction(signed) } returns request(EthSendTransaction().apply {
             error = Response.Error(-32000, "insufficient funds")
         })
@@ -134,6 +138,8 @@ class EvmSendJournalTest {
         assertNull(journal.pending(transfer))
         every { web3.ethSendRawTransaction(signed) } returns request(EthSendTransaction().apply { result = hash })
         assertEquals(hash, journal.submit(transfer, web3, nonce) { signed })
+        assertEquals(hash, journal.pending(transfer))
+        UserScreen.showsReceipt(hash)
         assertNull(journal.pending(transfer))
     }
 
@@ -290,6 +296,7 @@ class EvmSendJournalTest {
         verify(exactly = 0) { web3.ethGetTransactionCount(any(), any()) }
         receipt(hash, "0x1")
         assertEquals(EvmSendJournal.Status.Confirmed, journal.checkStatus("1", sender, "ETH", hash))
+        UserScreen.showsOutcome(hash)
         assertNull(journal.pending(transfer))
     }
 
@@ -421,14 +428,15 @@ class EvmSendJournalTest {
         val copy = "0xabcdef"
         every { web3.ethSendRawTransaction(copy) } returns request(EthSendTransaction().apply { result = Hash.sha3(copy) })
         assertEquals(Hash.sha3(copy), journal.submit(transfer, web3, nonce) { copy })
+        UserScreen.showsReceipt(Hash.sha3(copy))
 
-        // The node took a copy: the payment is no longer unknown and the sender may send again.
+        // The node took a copy and the user saw that: the sender may send again.
         assertNull(journal.pending(transfer))
         assertEquals(SendGateDecision.SEND, journal.admit("1", sender, journal.intentOf(other)))
         verify(exactly = 1) { web3.ethSendRawTransaction(signed) }
     }
 
-    @Test fun aCopyThatWentThroughIsReportedOnceThenTheSenderMaySendAgain() = runBlocking {
+    @Test fun aCopyThatWentThroughIsReportedUntilAScreenShowsItThenTheSenderMaySendAgain() = runBlocking {
         unknown()
         latestNonce("0xa")
         receipt(hash, "0x1")
@@ -437,10 +445,16 @@ class EvmSendJournalTest {
         coEvery { operations.getOperation(hash) } returns pending
         val other = transfer.copy(amount = BigDecimal("2"))
 
-        val decision = journal.admit("1", sender, journal.intentOf(other))
-
-        assertEquals(SendGateDecision(SendGateDecision.Action.ALREADY_SENT, clear = true, hash = hash), decision)
+        repeat(2) {
+            // The message was thrown to a screen that was gone, or the process ended first.
+            val decision = EvmSendJournal(store, pool, operations).admit("1", sender, journal.intentOf(other))
+            assertEquals(SendGateDecision(SendGateDecision.Action.ALREADY_SENT, clear = true, hash = hash), decision)
+            UserScreen.restarts()
+            assertEquals(hash, journal.pending(transfer))
+        }
         coVerify { operations.insert(pending.copy(status = OperationLocal.Status.COMPLETED)) }
+        assertEquals(SendGateDecision.Action.ALREADY_SENT, journal.admit("1", sender, journal.intentOf(other)).action)
+        UserScreen.showsOutcome(hash)
         assertNull(journal.pending(transfer))
         assertTrue(journal.hashes("1", sender, "ETH").isEmpty())
         assertEquals(SendGateDecision.SEND, journal.admit("1", sender, journal.intentOf(other)))
@@ -545,6 +559,10 @@ class EvmSendJournalTest {
         unknown()
         receipt(hash, "0x1")
         assertEquals(EvmSendJournal.Status.Confirmed, journal.checkStatus("1", sender, "ETH", hash))
+        // Until a screen showed the status, the next send says it.
+        latestNonce("0xa")
+        assertEquals(SendGateDecision.Action.ALREADY_SENT, journal.admit("1", sender, "f".repeat(64)).action)
+        UserScreen.showsOutcome(hash)
         assertEquals(SendGateDecision.SEND, journal.admit("1", sender, "f".repeat(64)))
     }
 
@@ -566,6 +584,8 @@ class EvmSendJournalTest {
         val copy = "0xabcdef"
         every { web3.ethSendRawTransaction(copy) } returns request(EthSendTransaction().apply { result = Hash.sha3(copy) })
         assertEquals(Hash.sha3(copy), journal.submitGated("1", sender, nft, nonce, web3) { copy })
+        assertEquals(SendGateDecision.REFUSE, journal.admit("1", sender, journal.intentOf(transfer)))
+        UserScreen.showsReceipt(Hash.sha3(copy))
         assertEquals(SendGateDecision.SEND, journal.admit("1", sender, journal.intentOf(transfer)))
     }
 
@@ -579,11 +599,13 @@ class EvmSendJournalTest {
         latestNonce("0x9")
         assertEquals(SendGateDecision.REFUSE, journal.admit("1", sender, "f".repeat(64)))
         journal.settle("1", sender, otherHash, accepted = true)
+        UserScreen.showsReceipt(otherHash)
         assertEquals(SendGateDecision.REFUSE, journal.admit("1", sender, "f".repeat(64)))
         journal.settle("1", sender, hash, accepted = false)
         assertEquals(SendGateDecision.SEND, journal.admit("1", sender, "f".repeat(64)))
         journal.record("1", sender, dapp, nonce, hash)
         journal.settle("1", sender, hash.uppercase().replace("0X", "0x"), accepted = true)
+        UserScreen.showsReceipt(hash)
         assertEquals(SendGateDecision.SEND, journal.admit("1", sender, "f".repeat(64)))
     }
 

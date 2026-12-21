@@ -54,10 +54,14 @@ fun decideSubstrateSend(record: SubstratePendingSend?, lookup: SubstrateGateLook
     }
 }
 
-/** What the unresolved extrinsics of an account together allow. [settled] are the positions of the records it drops. */
+/**
+ * What the unresolved extrinsics of an account together allow. [settled] are the positions of the records it drops now,
+ * and [reported] is that of the one the user is told about, which is dropped once a screen showed it.
+ */
 data class AccountSubmissionDecision(
     val action: SendGateDecision.Action,
     val settled: Set<Int> = emptySet(),
+    val reported: Int? = null,
     /** The earlier extrinsic, for [SendGateDecision.Action.ALREADY_SENT] and [SendGateDecision.Action.OUTCOME_UNKNOWN]. */
     val hash: String? = null
 )
@@ -66,8 +70,8 @@ data class AccountSubmissionDecision(
  * Decides a new extrinsic of an account while each of [records] may be unresolved, whatever kind of operation it is.
  * There is normally at most one; records an earlier version kept per wallet or per feature can add more:
  * - any of them still unresolved: refuse, and drop nothing;
- * - one that went through, or whose outcome nothing can tell any more: report it once and stop. It is dropped with
- *   those that need no report; another one to report stays, so that each is reported;
+ * - one that went through, or whose outcome nothing can tell any more: report it and stop. Those that need no report
+ *   are dropped; another one to report stays, so that each is reported in its turn;
  * - otherwise drop them all and send.
  */
 fun decideAccountSubmission(records: List<SubstratePendingSend>, lookup: SubstrateGateLookup?): AccountSubmissionDecision {
@@ -78,6 +82,6 @@ fun decideAccountSubmission(records: List<SubstratePendingSend>, lookup: Substra
     return if (reported < 0) {
         AccountSubmissionDecision(SendGateDecision.Action.SEND, silent)
     } else {
-        AccountSubmissionDecision(decisions[reported].action, silent + reported, decisions[reported].hash)
+        AccountSubmissionDecision(decisions[reported].action, silent, reported, decisions[reported].hash)
     }
 }

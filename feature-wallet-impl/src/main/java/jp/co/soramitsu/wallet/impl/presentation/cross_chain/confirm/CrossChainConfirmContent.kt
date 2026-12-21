@@ -36,6 +36,7 @@ import jp.co.soramitsu.common.compose.component.MarginVertical
 import jp.co.soramitsu.common.compose.component.TitleValueViewState
 import jp.co.soramitsu.common.compose.component.ToolbarBottomSheet
 import jp.co.soramitsu.common.compose.theme.black2
+import jp.co.soramitsu.common.submission.OutcomeOnScreen
 import jp.co.soramitsu.feature_wallet_impl.R
 
 data class CrossChainConfirmViewState(
@@ -54,6 +55,8 @@ data class CrossChainConfirmViewState(
     /** Present while an earlier transfer of this account is unsettled or was just settled. */
     val pendingMessage: String? = null,
     val pendingTransactionHash: String? = null,
+    /** The full hash of the earlier transfer once [pendingMessage] says that it was included. */
+    val includedTransactionHash: String? = null,
     /** Shown when this very transfer was already sent: sending it once more takes this explicit choice. */
     val sendAgainVisible: Boolean = false
 ) {
@@ -142,6 +145,7 @@ fun CrossChainConfirmContent(
                 Spacer(modifier = Modifier.weight(1f))
 
                 Column {
+                    OutcomeOnScreen(state.includedTransactionHash)
                     state.pendingMessage?.let { message ->
                         B1(
                             text = message,

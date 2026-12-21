@@ -14,6 +14,9 @@ import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import java.time.Duration
 import jp.co.soramitsu.common.R
+import jp.co.soramitsu.common.data.storage.pin.WalletSessionLock
+import jp.co.soramitsu.common.submission.ShownSubmissions
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -123,6 +126,31 @@ class ErrorDialogRobolectricTest {
         compose.onNodeWithText("Abort").performClick()
         compose.waitForIdle()
         assertEquals(listOf("abort"), events)
+    }
+
+    @Test
+    fun shouldTellOfTheTransactionItNamesOnceItIsOnScreen() {
+        val hash = "0x" + "6e".repeat(32)
+        var told = false
+        ShownSubmissions.whenOutcomeShown(hash) { told = true }
+        val report = ShownSubmissions.message(hash, "Your earlier payment went through\n\n$hash")
+        // The PIN screen covers what the app shows when it comes back.
+        WalletSessionLock.lock()
+        controller.pause()
+        show(ErrorDialog("Error", report))
+        runBlocking { ShownSubmissions.settleShown() }
+        assertFalse(told)
+
+        controller.resume()
+        compose.waitForIdle()
+        runBlocking { ShownSubmissions.settleShown() }
+        assertFalse(told)
+
+        WalletSessionLock.unlock()
+        controller.pause().resume()
+        compose.waitForIdle()
+        runBlocking { ShownSubmissions.settleShown() }
+        assertTrue(told)
     }
 
     @Test

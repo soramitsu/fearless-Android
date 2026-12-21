@@ -108,22 +108,21 @@ class SolanaTransferService(
                 solanaNetwork = networkIdentity)
         }, submit = { retained ->
             requireRetainedNetwork(retained, binding)
-            // A blockhash past its height is not broadcast; the status check settles the payment once the
-            // network proves the expiry. A height read that fails leaves the payment pending.
-            if (client.blockHeight() <= requireNotNull(retained.lastValidBlockHeight)) {
-                guard.requireCurrent(binding)
-                val signature = try {
-                    client.sendRawTransaction(retained.signedPayload, SolanaBroadcastOptions(maxRetries = 3))
-                } catch (refusal: SolanaBroadcastException) {
-                    // Every endpoint answered before relaying: the executor may release a first submission.
-                    when (refusal.outcome) {
-                        SolanaBroadcastException.Outcome.NOT_SENT -> throw NativeSendNeverLandedException(NativeSendNeverLandedException.Reason.NOT_SENT)
-                        SolanaBroadcastException.Outcome.REFUSED -> throw NativeSendNeverLandedException(NativeSendNeverLandedException.Reason.REFUSED)
-                        SolanaBroadcastException.Outcome.AMBIGUOUS -> throw refusal
-                    }
+            // A blockhash past its height is not broadcast, so no node takes the payment; the status check settles it
+            // once the network proves the expiry. A height read that fails leaves the payment pending.
+            check(client.blockHeight() <= requireNotNull(retained.lastValidBlockHeight)) { "The blockhash has expired" }
+            guard.requireCurrent(binding)
+            val signature = try {
+                client.sendRawTransaction(retained.signedPayload, SolanaBroadcastOptions(maxRetries = 3))
+            } catch (refusal: SolanaBroadcastException) {
+                // Every endpoint answered before relaying: the executor may release a first submission.
+                when (refusal.outcome) {
+                    SolanaBroadcastException.Outcome.NOT_SENT -> throw NativeSendNeverLandedException(NativeSendNeverLandedException.Reason.NOT_SENT)
+                    SolanaBroadcastException.Outcome.REFUSED -> throw NativeSendNeverLandedException(NativeSendNeverLandedException.Reason.REFUSED)
+                    SolanaBroadcastException.Outcome.AMBIGUOUS -> throw refusal
                 }
-                require(signature == retained.transactionId)
             }
+            require(signature == retained.transactionId)
         }, status = { retained ->
             requireRetainedNetwork(retained, binding)
             var result: PendingWalletSend.State? = null

@@ -11,13 +11,13 @@ class NativeSendException(val code: Code, val transactionId: String? = null) : I
         PAYMENT_REFUSED,
         /** The payment's blockhash expired with no trace on the network; its record was removed. */
         PAYMENT_EXPIRED,
-        /** The payment expired with no trace, but too long ago for any host to show that nothing left the wallet; its record was removed. */
+        /** The payment expired with no trace, but too long ago for any host to show that nothing left the wallet; its record goes once a screen showed this. */
         PAYMENT_UNVERIFIED,
         /** A confirmed transaction spent the payment's coins, so it can never confirm; its record was removed. */
         PAYMENT_REPLACED,
         /** An earlier payment expired with no trace and its record was removed; this payment was not sent. */
         PRIOR_PAYMENT_EXPIRED,
-        /** An earlier payment's record was removed although its outcome could not be verified; this payment was not sent. */
+        /** The same for an earlier payment; this payment was not sent. */
         PRIOR_PAYMENT_UNVERIFIED,
         /** A confirmed transaction spent an earlier payment's coins; its record was removed and this payment was not sent. */
         PRIOR_PAYMENT_REPLACED

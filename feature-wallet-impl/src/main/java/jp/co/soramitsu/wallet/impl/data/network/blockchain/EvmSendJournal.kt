@@ -8,6 +8,7 @@ import jp.co.soramitsu.common.data.network.send.WalletSendJournal.Companion.scop
 import jp.co.soramitsu.common.data.storage.Preferences
 import jp.co.soramitsu.common.submission.PriorSendUnresolved
 import jp.co.soramitsu.common.submission.SendGateDecision
+import jp.co.soramitsu.common.submission.ShownSubmissions
 import jp.co.soramitsu.coredb.dao.OperationDao
 import jp.co.soramitsu.coredb.model.OperationLocal
 import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumConnectionPool
@@ -31,6 +32,9 @@ import org.web3j.utils.Numeric
  * handed to a node until it settles: meanwhile only the same payment may be signed again, with the recorded nonce,
  * and any other send of that sender is refused ([decideEvmSend]). The user can cancel it ([openCancel],
  * [recordCancel], [EvmSendCanceller]): a cancel joins the record and the payment is not signed again.
+ *
+ * The records of a send that a node accepted, or that was included, stay until a screen showed the user so
+ * ([ShownSubmissions]). Until then the sender's next send is decided from the network and reports it.
  */
 @Singleton
 class EvmSendJournal @Inject constructor(
@@ -159,9 +163,11 @@ class EvmSendJournal @Inject constructor(
     /**
      * Decides whether [intent] may be signed now for [sender] on [chainId] ([decideEvmSend]). With a record, a node
      * is asked for the sender's latest nonce and then for the receipt of each recorded copy. A record the decision
-     * resolves is dropped here, with its wallet status records and history rows.
+     * resolves is dropped here with its wallet status records, or once a screen showed that the send went through; its
+     * history rows are closed.
      */
     suspend fun admit(chainId: String, sender: String, intent: String): SendGateDecision = withContext(Dispatchers.IO) {
+        ShownSubmissions.settleShown()
         val record = synchronized(this@EvmSendJournal) { readGate(gateKey(chainId, sender)) }
             ?: return@withContext SendGateDecision.SEND
         val decision = decideEvmSend(record, intent, lookup(chainId, sender, record))
@@ -178,6 +184,7 @@ class EvmSendJournal @Inject constructor(
      * [admit] drops it, and null is returned for it.
      */
     suspend fun openCancel(chainId: String, sender: String): Pair<EvmCancelDecision, EvmPendingSend?> = withContext(Dispatchers.IO) {
+        ShownSubmissions.settleShown()
         val record = synchronized(this@EvmSendJournal) { readGate(gateKey(chainId, sender)) }
         val decision = decideEvmCancel(record, record?.let { lookup(chainId, sender, it) })
         currentCoroutineContext().ensureActive()
@@ -190,21 +197,15 @@ class EvmSendJournal @Inject constructor(
     }
 
     /**
-     * Drops [record], which the network settled, with its wallet status records, and closes the history rows of its
-     * copies: [wentThrough] completed, the others failed. False, with nothing dropped, when another send changed the
-     * record meanwhile: only this exact record is resolved.
+     * Ends [record], which the network settled: drops it, or when a copy [wentThrough] registers it to be dropped once
+     * a screen showed that, and closes the history rows of its copies: [wentThrough] completed, the others failed.
+     * False, with nothing dropped, when another send changed the record meanwhile: only this exact record is resolved.
      */
     private suspend fun resolve(chainId: String, sender: String, record: EvmPendingSend, wentThrough: String?): Boolean {
-        val key = gateKey(chainId, sender)
-        synchronized(this) {
-            if (readGate(key) != record) return false
-            val fields = mutableMapOf<String, String?>(key to null)
-            record.assetId?.let { asset ->
-                val scope = key(chainId, sender, asset)
-                fields[scope] = encodeRecords(read(scope).filterValues { it !in record.hashes })
-                record.hashes.forEach { fields["$scope.nonce.$it"] = null }
-            }
-            write(fields)
+        if (wentThrough != null) {
+            ShownSubmissions.whenOutcomeShown(wentThrough) { drop(chainId, sender, record) }
+        } else if (!drop(chainId, sender, record)) {
+            return false
         }
         record.assetId?.let { asset ->
             // A cancel has no history row of its own.
@@ -214,6 +215,21 @@ class EvmSendJournal @Inject constructor(
                     .onFailure { if (it is CancellationException) throw it }
             }
         }
+        return true
+    }
+
+    /** Drops exactly [record] with its wallet status records. False when it changed. */
+    @Synchronized
+    private fun drop(chainId: String, sender: String, record: EvmPendingSend): Boolean {
+        val key = gateKey(chainId, sender)
+        if (readGate(key) != record) return false
+        val fields = mutableMapOf<String, String?>(key to null)
+        record.assetId?.let { asset ->
+            val scope = key(chainId, sender, asset)
+            fields[scope] = encodeRecords(read(scope).filterValues { it !in record.hashes })
+            record.hashes.forEach { fields["$scope.nonce.$it"] = null }
+        }
+        write(fields)
         return true
     }
 
@@ -277,11 +293,20 @@ class EvmSendJournal @Inject constructor(
     }
 
     /**
-     * After a node answered for the copy [hash]: an acceptance resolves the record, a definite refusal drops only that
-     * copy. With a cancel recorded, an acceptance does not say which of them lands: the record waits for a receipt.
+     * After a node answered for the copy [hash]: an acceptance resolves the record once a screen showed that the send
+     * was sent, a definite refusal drops only that copy now. With a cancel recorded, an acceptance does not say which
+     * of them lands: the record waits for a receipt.
      */
-    @Synchronized
     fun settle(chainId: String, sender: String, hash: String, accepted: Boolean) {
+        if (accepted) {
+            ShownSubmissions.whenSentShown(hash) { dropCopy(chainId, sender, hash, true) }
+        } else {
+            dropCopy(chainId, sender, hash, false)
+        }
+    }
+
+    @Synchronized
+    private fun dropCopy(chainId: String, sender: String, hash: String, accepted: Boolean) {
         val key = gateKey(chainId, sender)
         val copy = hash.lowercase()
         val record = readGate(key)?.takeIf { copy in it.copies } ?: return
@@ -317,8 +342,8 @@ class EvmSendJournal @Inject constructor(
 
     /**
      * Signs, records and sends a non-wallet send. A definite refusal drops the copy unless it was recorded before (the
-     * same bytes signed again), an acceptance resolves the record, and anything else keeps it: the next send of the
-     * sender is decided by [admit].
+     * same bytes signed again), an acceptance resolves the record as [settle] does, and anything else keeps it: the
+     * next send of the sender is decided by [admit].
      */
     fun submitGated(chainId: String, sender: String, intent: String, nonce: BigInteger, node: Web3j, sign: () -> String): String {
         synchronized(this) { requireAdmissible(readGate(gateKey(chainId, sender)), intent, nonce, null, null) }
@@ -332,8 +357,7 @@ class EvmSendJournal @Inject constructor(
             if (added) settle(chainId, sender, hash, accepted = false)
             throw refusal
         }
-        // A cleanup failure cannot turn a known acceptance into an invitation to send again.
-        runCatching { settle(chainId, sender, hash, accepted = true) }
+        settle(chainId, sender, hash, accepted = true)
         return result
     }
 
@@ -394,8 +418,7 @@ class EvmSendJournal @Inject constructor(
             if (!known) release(key, gate, hash, accepted = false)
             throw refusal
         }
-        // A cleanup failure cannot turn a known acceptance into an invitation to send again.
-        runCatching { release(key, gate, hash, accepted = true) }
+        ShownSubmissions.whenSentShown(hash) { release(key, gate, hash, accepted = true) }
         return result
     }
 
@@ -424,7 +447,10 @@ class EvmSendJournal @Inject constructor(
         if (fields.isNotEmpty()) write(fields)
     }
 
-    /** Read only. Never use a missing lookup, nonce advance or timeout as proof of non-execution. */
+    /**
+     * Read only. Never use a missing lookup, nonce advance or timeout as proof of non-execution. The records of a send
+     * that failed or was replaced are dropped here, those of a confirmed one once a screen showed that.
+     */
     suspend fun checkStatus(chainId: String, sender: String, assetId: String, hash: String): Status = withContext(Dispatchers.IO) {
         require(EVM_HASH.matches(hash))
         val key = key(chainId, sender, assetId)
@@ -461,7 +487,12 @@ class EvmSendJournal @Inject constructor(
             chainId, sender, assetId, hash,
             if (status == Status.Confirmed) OperationLocal.Status.COMPLETED else OperationLocal.Status.FAILED
         )
-        release(key, gateKey(chainId, sender), hash, accepted = true, settled = true)
+        val gate = gateKey(chainId, sender)
+        if (status == Status.Confirmed) {
+            ShownSubmissions.whenOutcomeShown(hash) { release(key, gate, hash, accepted = true, settled = true) }
+        } else {
+            release(key, gate, hash, accepted = true, settled = true)
+        }
         status
     }
 

@@ -10,15 +10,22 @@ import io.mockk.mockk
 import androidx.lifecycle.SavedStateHandle
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
+import kotlinx.coroutines.runBlocking
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.`when`
 import java.time.Duration
+import java.util.concurrent.atomic.AtomicBoolean
 import jp.co.soramitsu.app.HiltShim
 import jp.co.soramitsu.app.HiltShimApplication
 import jp.co.soramitsu.app.HiltShimHostActivity
 import jp.co.soramitsu.app.root.navigation.Navigator
 import jp.co.soramitsu.common.AlertViewState
 import jp.co.soramitsu.common.R
+import jp.co.soramitsu.common.data.storage.pin.WalletSessionLock
+import jp.co.soramitsu.common.submission.PriorSendWentThrough
+import jp.co.soramitsu.common.submission.ShownSubmissions
+import jp.co.soramitsu.common.submission.sendGateMessage
+import jp.co.soramitsu.testshared.submission.submissionMessages
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -90,6 +97,23 @@ class AppSheetFragmentsTest {
         cancelled.requireDialog().cancel()
         idle()
         assertTrue(result(9, emptyResultKey)!!.isFailure)
+    }
+
+    @Test
+    fun theAlertTellsWhatBecameOfAnEarlierOperation() = runBlocking {
+        val hash = "0x" + "ab".repeat(32)
+        val told = AtomicBoolean()
+        ShownSubmissions.whenOutcomeShown(hash) { told.set(true) }
+        val report = submissionMessages().sendGateMessage(PriorSendWentThrough(hash))!!
+        WalletSessionLock.unlock()
+
+        show(AlertFragment().apply { arguments = AlertFragment.getBundle(alert.copy(message = "Outcome unknown\n$hash"), "unknown", 42) })
+        ShownSubmissions.settleShown()
+        assertFalse(told.get())
+
+        show(AlertFragment().apply { arguments = AlertFragment.getBundle(alert.copy(message = report), "told", 42) })
+        ShownSubmissions.settleShown()
+        assertTrue(told.get())
     }
 
     @Test

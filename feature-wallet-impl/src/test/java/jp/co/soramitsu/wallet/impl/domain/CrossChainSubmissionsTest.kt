@@ -13,6 +13,7 @@ import jp.co.soramitsu.core.rpc.FinalizedExtrinsicReader
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
 import jp.co.soramitsu.testshared.InMemoryKeyringPreferences
 import jp.co.soramitsu.testshared.submission.ExtrinsicNode
+import jp.co.soramitsu.testshared.submission.UserScreen
 import jp.co.soramitsu.testshared.submission.accountSubmissionGate
 import jp.co.soramitsu.testshared.submission.walletExtrinsicService
 import jp.co.soramitsu.wallet.impl.data.repository.CrossChainSubmissionJournal
@@ -90,13 +91,15 @@ class CrossChainSubmissionsTest {
         coEvery { reader.search(CHAIN, pending.signedExtrinsic, any(), any(), any()) } returns
             FinalizedExtrinsicReader.SearchResult(inclusion, null, 1)
         assertEquals(CrossChainSubmissionReconciler.Outcome.Included(pending, inclusion), submissions.check(SCOPE, pending.attemptId))
+        assertTrue(extrinsics.submitExtrinsic(chain, ACCOUNT) {}.exceptionOrNull() is PriorSendUnresolved)
+        UserScreen.showsOutcome(pending.transactionHash)
         extrinsics.submitExtrinsic(chain, ACCOUNT) {}.getOrThrow()
         assertEquals(2, node.executed.size)
     }
 
     @Test
     fun `an acknowledged cross-chain transfer stays for its own screen and holds nothing else`() = runBlocking<Unit> {
-        sendCrossChain()
+        UserScreen.showsReceipt(sendCrossChain())
 
         assertEquals(true, submissions.pending(SCOPE)?.acknowledged)
         extrinsics.submitExtrinsic(chain, ACCOUNT) {}.getOrThrow()

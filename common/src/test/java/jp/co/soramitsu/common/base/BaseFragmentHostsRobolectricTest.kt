@@ -14,6 +14,9 @@ import androidx.compose.material.ExperimentalMaterialApi
 import androidx.compose.material.ModalBottomSheetState
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -25,7 +28,11 @@ import com.google.android.material.bottomsheet.BottomSheetDialog
 import java.time.Duration
 import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.compose.theme.fw.LocalFwSecureSurface
+import jp.co.soramitsu.common.data.storage.pin.WalletSessionLock
 import jp.co.soramitsu.common.presentation.ErrorDialog
+import jp.co.soramitsu.common.submission.OutcomeOnScreen
+import jp.co.soramitsu.common.submission.ShownSubmissions
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -109,6 +116,25 @@ class BaseFragmentHostsRobolectricTest {
         checkEvents(fragment, fragment.viewModel, false)
     }
 
+    @Test
+    fun shouldTellOfATransactionOnlyWhileTheHostIsResumed() {
+        val fragment = ComposePage()
+        attach(fragment)
+
+        controller.pause()
+        assertFalse(toldAfter { fragment.viewModel.showMessage("Submitted", SENT) })
+        compose.runOnUiThread { fragment.content = { OutcomeOnScreen(SENT) } }
+        compose.waitForIdle()
+        assertFalse(toldAfter { })
+        // The toast of a host that comes back later is gone, but what stays on the page is still there.
+        controller.stop()
+        compose.runOnUiThread { fragment.content = {} }
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(10))
+        controller.start().resume()
+        assertFalse(toldAfter { })
+        assertTrue(toldAfter { fragment.content = { OutcomeOnScreen(SENT) } })
+    }
+
     private fun attach(fragment: Fragment) {
         compose.runOnUiThread {
             if (fragment is DialogFragment) fragment.showNow(activity.supportFragmentManager, "host")
@@ -120,6 +146,10 @@ class BaseFragmentHostsRobolectricTest {
     private fun checkEvents(fragment: Fragment, model: BaseViewModel, stateDialog: Boolean) {
         compose.runOnUiThread { model.showMessage("Saved successfully") }
         assertEquals("Saved successfully", ShadowToast.getTextOfLatestToast())
+        assertTrue(toldAfter { model.showMessage("Submitted", SENT) })
+        assertEquals("Submitted", ShadowToast.getTextOfLatestToast())
+        assertFalse(toldAfter { model.showMessage("Unknown: $SENT") })
+        assertTrue(toldAfter { model.showMessage(ShownSubmissions.message(SENT, "Went through: $SENT")) })
         for (titled in listOf(false, true)) {
             compose.runOnUiThread {
                 if (titled) model.showError("Network error", "Try again") else model.showError("Try again")
@@ -144,10 +174,28 @@ class BaseFragmentHostsRobolectricTest {
         }
     }
 
+    /** Whether the record of [SENT] is dropped by what [action] shows. */
+    private fun toldAfter(action: () -> Unit): Boolean {
+        var told = false
+        ShownSubmissions.forgetWaiting()
+        WalletSessionLock.unlock()
+        ShownSubmissions.whenSentShown(SENT) { told = true }
+        compose.runOnUiThread(action)
+        compose.waitForIdle()
+        runBlocking { ShownSubmissions.settleShown() }
+        return told
+    }
+
+    private companion object {
+        val SENT = "0x" + "5e".repeat(32)
+    }
+
     class ComposePage : BaseComposeFragment<BaseViewModel>() {
         override val viewModel = BaseViewModel()
+        var content by mutableStateOf<@Composable () -> Unit>({})
         @Composable override fun Content(padding: PaddingValues, scrollState: ScrollState, modalBottomSheetState: ModalBottomSheetState) {
             Text("Page secure=${LocalFwSecureSurface.current}")
+            content()
         }
     }
 

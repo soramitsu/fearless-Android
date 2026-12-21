@@ -14,6 +14,7 @@ internal object RefusingSubmissionGate : ExtrinsicSubmissionGate {
     override suspend fun settled(
         chainId: String,
         accountId: ByteArray,
-        transactionHash: String
+        transactionHash: String,
+        executed: Boolean
     ) = error("must not settle")
 }

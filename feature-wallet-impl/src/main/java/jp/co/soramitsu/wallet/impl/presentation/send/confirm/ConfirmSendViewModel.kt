@@ -29,6 +29,7 @@ import jp.co.soramitsu.common.submission.PriorSendUnresolved
 import jp.co.soramitsu.common.submission.PriorSendUnverified
 import jp.co.soramitsu.common.submission.PriorSendWentThrough
 import jp.co.soramitsu.common.submission.SendOutcomeUnknown
+import jp.co.soramitsu.common.submission.priorWentThroughMessage
 import jp.co.soramitsu.common.submission.sendGateMessage
 import jp.co.soramitsu.common.utils.Event
 import jp.co.soramitsu.common.utils.applyFiatRate
@@ -599,9 +600,9 @@ class ConfirmSendViewModel @Inject constructor(
                 return
             }
             if (error is PriorSendWentThrough) {
-                // Reported once: the earlier send went through, so this one stops here and is not sent.
+                // The earlier send went through, so this one stops here and is not sent.
                 submissionState.value = SubmissionState.Complete
-                showMessage(resourceManager.getString(R.string.send_prior_went_through, error.transactionHash))
+                showMessage(resourceManager.priorWentThroughMessage(error.transactionHash))
                 router.finishSendFlow()
                 return
             }
@@ -612,7 +613,7 @@ class ConfirmSendViewModel @Inject constructor(
                 return
             }
             if (error is PriorSendUnverified) {
-                // Reported once: nothing can tell what became of the earlier one; this one was not sent.
+                // Nothing can tell what became of the earlier one; this one was not sent.
                 TransferSeal.failed(TransferSeal.nowMs())
                 showError(resourceManager.sendGateMessage(error).orEmpty())
                 return
@@ -634,7 +635,9 @@ class ConfirmSendViewModel @Inject constructor(
                 error is NotValidTransferStatus -> processInvalidStatus(error.status)
                 error is NativeSendException && error.code == NativeSendException.Code.PAYMENT_PENDING ->
                     showError(resourceManager.getString(R.string.send_existing_pending))
-                else -> if (nativeQuotes.reviews.value.containsKey(quoteId)) showError(NativeSendError.display(error, resourceManager)) else showError(error)
+                error is NativeSendException || nativeQuotes.reviews.value.containsKey(quoteId) ->
+                    showError(NativeSendError.display(error, resourceManager))
+                else -> showError(error)
             }
         }
     }

@@ -1,5 +1,6 @@
 package jp.co.soramitsu.tonconnect.impl.presentation.dappscreen
 
+import androidx.arch.core.executor.testing.InstantTaskExecutorRule
 import androidx.lifecycle.SavedStateHandle
 import jp.co.soramitsu.account.api.domain.interfaces.AccountInteractor
 import jp.co.soramitsu.core.models.ChainId
@@ -7,6 +8,7 @@ import jp.co.soramitsu.core.models.Ecosystem
 import jp.co.soramitsu.coredb.model.ConnectionSource
 import jp.co.soramitsu.coredb.model.TonConnectionLocal
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
+import jp.co.soramitsu.testshared.submission.submissionMessages
 import jp.co.soramitsu.tonconnect.api.domain.TonConnectInteractor
 import jp.co.soramitsu.tonconnect.api.domain.TonConnectRouter
 import jp.co.soramitsu.tonconnect.api.model.AppEntity
@@ -29,10 +31,13 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import java.lang.reflect.Proxy
 
 class DappScreenViewModelTest {
+
+    @get:Rule val instantTasks = InstantTaskExecutorRule()
 
     private val interactor = FakeInteractor()
     private val router = FakeRouter()
@@ -40,7 +45,8 @@ class DappScreenViewModelTest {
         interactor = interactor,
         accountInteractor = unusedAccountInteractor(),
         tonConnectRouter = router,
-        savedStateHandle = SavedStateHandle(mapOf(DappScreenFragment.PAYLOAD_DAPP_KEY to DAPP))
+        savedStateHandle = SavedStateHandle(mapOf(DappScreenFragment.PAYLOAD_DAPP_KEY to DAPP)),
+        resourceManager = submissionMessages()
     )
 
     @Test

@@ -6,7 +6,8 @@ import jp.co.soramitsu.common.resources.ResourceManager
 
 /**
  * What a per-sender send gate allows before anything new is signed. At most one send per sender and network can be
- * unresolved; [clear] says whether that record is dropped by this decision.
+ * unresolved; [clear] says whether this decision ends that record: at once, or for one that is reported
+ * ([Action.ALREADY_SENT], [Action.OUTCOME_UNKNOWN]) once a screen showed it ([ShownSubmissions]).
  */
 data class SendGateDecision(
     val action: Action,
@@ -26,13 +27,13 @@ data class SendGateDecision(
         /** Another payment of the sender is unresolved: nothing is signed or sent. */
         REFUSE,
 
-        /** The earlier payment went through: it is reported once and this one is not sent. */
+        /** The earlier payment went through: it is reported until a screen showed it, and this one is not sent. */
         ALREADY_SENT,
 
         /** EVM only: the user's cancel of the earlier payment was included instead. Reported once; this one is not sent. */
         CANCELLED,
 
-        /** Substrate only: nothing can tell any more what became of the earlier one. Reported once; this one is not sent. */
+        /** Substrate only: nothing can tell any more what became of the earlier one. Reported as [ALREADY_SENT] is. */
         OUTCOME_UNKNOWN
     }
 
@@ -61,12 +62,15 @@ fun SendGateDecision.evmReplacementNonce(): BigInteger? = when (action) {
  */
 class PriorSendUnresolved(message: String? = null, cause: Throwable? = null) : IllegalStateException(message, cause)
 
-/** An earlier payment of this sender went through, so this one was not sent. Reported once. [message] as above. */
+/**
+ * An earlier payment of this sender went through, so this one was not sent. Reported until a screen showed it
+ * ([ShownSubmissions]). [message] as above.
+ */
 class PriorSendWentThrough(val transactionHash: String, message: String? = null) : IllegalStateException(message)
 
 /**
  * Nothing can tell any more whether an earlier transaction of this account went through, so it no longer holds the
- * account and this one was not sent. Reported once. [message] as above.
+ * account and this one was not sent. Reported until a screen showed it ([ShownSubmissions]). [message] as above.
  */
 class PriorSendUnverified(val transactionHash: String, message: String? = null) : IllegalStateException(message)
 
@@ -85,7 +89,7 @@ open class SendOutcomeUnknown(val transactionHash: String, message: String? = nu
 
 /** The user-facing text of a send-gate outcome, or null for any other failure. It names only the earlier hash. */
 fun ResourceManager.sendGateMessage(error: Throwable): String? = when (error) {
-    is PriorSendWentThrough -> getString(R.string.send_prior_went_through, error.transactionHash)
+    is PriorSendWentThrough -> priorWentThroughMessage(error.transactionHash)
     is PriorSendUnresolved -> getString(R.string.send_prior_unresolved)
     is PriorSendUnverified -> priorUnverifiedMessage(error.transactionHash)
     is PriorSendCancelled -> getString(R.string.send_prior_cancelled)
@@ -93,5 +97,10 @@ fun ResourceManager.sendGateMessage(error: Throwable): String? = when (error) {
     else -> null
 }
 
-internal fun ResourceManager.priorUnverifiedMessage(hash: String): String =
-    getString(R.string.send_solana_prior_unverified) + "\n\n" + hash
+/** The user's record of [hash] goes once a screen showed this text ([ShownSubmissions]). */
+fun ResourceManager.priorWentThroughMessage(hash: String): String =
+    ShownSubmissions.message(hash, getString(R.string.send_prior_went_through, hash))
+
+/** As [priorWentThroughMessage], for an earlier one that nobody can tell the outcome of. */
+fun ResourceManager.priorUnverifiedMessage(hash: String): String =
+    ShownSubmissions.message(hash, getString(R.string.send_solana_prior_unverified) + "\n\n" + hash)
