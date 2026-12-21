@@ -1,3 +1,9 @@
+## Android signed transactions sent once by the HTTP client — 21 December 2026
+
+A signed transaction now goes to each server once. When a server took it and the connection dropped before the answer, OkHttp sent the same request again without telling the app, which then saw only the answer to the copy. A refusal of that copy (HTTP 429 or 400, or an EVM node's "insufficient funds") released the payment as not sent, so confirming again could pay twice. The lost answer now counts as unknown and the payment stays held.
+
+This covers Bitcoin, Solana, TON (transfers and TON Connect), Iroha and EVM nodes reached over HTTP. The same requests are no longer repeated for a redirect or for a 408 or 503 answer. An address that takes no connection still gives way to the server's next one. Reads over GET and EVM reads behave as before.
+
 ## Android Bitcoin payment that can never confirm — 21 December 2026
 
 A Bitcoin payment that can never confirm no longer holds its account for good. When every service definitely refused the first broadcast, or none could be reached, and no service lists the transaction, the payment is released and shown as not sent. When a different transaction that is in a block spent one of its coins, it is released once with its own text and the next confirmation sends; this applies to a payment recorded by another wallet with the same key and in Recent payment too. Previously only a confirmation ended a record, so a payment whose coin had been spent on another device refused every later one.

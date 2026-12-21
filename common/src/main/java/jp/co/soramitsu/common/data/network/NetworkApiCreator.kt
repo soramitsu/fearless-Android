@@ -10,17 +10,20 @@ import retrofit2.converter.gson.GsonConverterFactory
 import retrofit2.converter.scalars.ScalarsConverterFactory
 import java.lang.reflect.Type
 
+/** Builds the Retrofit APIs of the app on its shared client. */
 class NetworkApiCreator(
     private val okHttpClient: OkHttpClient,
     private val baseUrl: String
 ) {
 
+    /** An API that can submit something signed is created with [submitsOnce]; see [submittingOnce]. */
     fun <T> create(
         service: Class<T>,
         customBaseUrl: String = baseUrl,
         customFieldNamingPolicy: FieldNamingPolicy? = null,
         typeAdapters: Map<Type, JsonDeserializer<*>>? = null,
-        followRedirects: Boolean = true
+        followRedirects: Boolean = true,
+        submitsOnce: Boolean = false
     ): T {
         val gson = when {
             customFieldNamingPolicy == null && typeAdapters == null -> Gson()
@@ -44,7 +47,7 @@ class NetworkApiCreator(
             okHttpClient.newBuilder().followRedirects(false).followSslRedirects(false).build()
         }
         val retrofit = Retrofit.Builder()
-            .client(requestClient)
+            .callFactory(if (submitsOnce) requestClient.bodiesSubmittedOnce() else requestClient)
             .baseUrl(customBaseUrl)
             .addConverterFactory(ScalarsConverterFactory.create())
             .addConverterFactory(GsonConverterFactory.create(gson))

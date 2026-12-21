@@ -1,3 +1,7 @@
+## Signed transactions sent once — 21 December 2026
+
+On a device behind a proxy that forwards a broadcast and then closes the connection, send Bitcoin, Solana, TON and an EVM payment through an HTTP node. Check that the proxy sees each signed transaction once per server, that the payment is shown as unconfirmed, and that another one is refused until it settles.
+
 ## Bitcoin payment that can never confirm — 21 December 2026
 
 On two devices with the same Bitcoin testnet words, load the send screen on both, pay from the first and wait for a block, then confirm on the second. Check that the second says the network refused the payment and that a new one goes out after a refresh. Repeat with the second device losing its connection just after the broadcast, and check that Recent payment releases it once the first payment is in a block, not before. Replacing a payment that waits at a low fee is not supported yet.

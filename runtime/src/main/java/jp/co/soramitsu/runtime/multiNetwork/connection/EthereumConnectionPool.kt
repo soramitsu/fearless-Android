@@ -2,6 +2,7 @@ package jp.co.soramitsu.runtime.multiNetwork.connection
 
 import android.util.Log
 import jp.co.soramitsu.common.BuildConfig
+import jp.co.soramitsu.common.data.network.submittingOnce
 import jp.co.soramitsu.common.domain.NetworkStateService
 import jp.co.soramitsu.common.utils.cycle
 import jp.co.soramitsu.core.models.ChainNode
@@ -38,6 +39,8 @@ import okhttp3.EventListener
 import okhttp3.OkHttpClient
 import org.web3j.protocol.Web3j
 import org.web3j.protocol.Web3jService
+import org.web3j.protocol.core.Request
+import org.web3j.protocol.core.Response
 import org.web3j.protocol.http.HttpService
 import org.web3j.protocol.websocket.WebSocketClient
 import org.web3j.protocol.websocket.WebSocketService
@@ -472,12 +475,24 @@ sealed class EVMConnection(
         if (!closed.get()) onStatusChanged(status)
     }
 
+    /** Reads may be sent again by OkHttp when a connection drops; a signed transaction goes out once. */
+    private class SubmittingHttpService(url: String, reads: OkHttpClient) : HttpService(url, reads) {
+        private val submissions = HttpService(url, reads.submittingOnce())
+
+        override fun <T : Response<*>> send(request: Request<*, out Response<*>>, responseType: Class<T>): T =
+            if (request.method.startsWith(SUBMISSION_PREFIX)) submissions.send(request, responseType) else super.send(request, responseType)
+
+        private companion object {
+            const val SUBMISSION_PREFIX = "eth_send"
+        }
+    }
+
     class HTTP private constructor(
         url: String,
         private val client: OkHttpClient,
         closed: AtomicBoolean,
         onStatusChanged: (EvmConnectionStatus) -> Unit
-    ) : EVMConnection(url, HttpService(url, client), onStatusChanged, closed) {
+    ) : EVMConnection(url, SubmittingHttpService(url, client), onStatusChanged, closed) {
 
         constructor(url: String, onStatusChanged: (EvmConnectionStatus) -> Unit) :
             this(url, AtomicBoolean(false), onStatusChanged)

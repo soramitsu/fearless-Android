@@ -24,6 +24,7 @@ import jp.co.soramitsu.common.data.network.iroha.IrohaTransactionSubmissionPaylo
 import jp.co.soramitsu.common.data.network.iroha.IrohaTransactionSubmissionReceipt
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import jp.co.soramitsu.common.data.network.NetworkApiCreator
 import jp.co.soramitsu.common.data.network.WalletProviderPool
 import jp.co.soramitsu.common.data.network.send.PendingWalletSend
 import jp.co.soramitsu.common.data.network.solana.RetrofitSolanaRpcClient
@@ -76,8 +77,10 @@ import jp.co.soramitsu.fearless_utils.encrypt.mnemonic.MnemonicCreator
 import jp.co.soramitsu.fearless_utils.extensions.toHexString
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
 import jp.co.soramitsu.runtime.multiNetwork.chain.remote.TonRemoteSource
+import jp.co.soramitsu.common.di.modules.NetworkModule
 import jp.co.soramitsu.testshared.any
 import jp.co.soramitsu.testshared.eq
+import jp.co.soramitsu.testshared.network.DroppingServer
 import jp.co.soramitsu.testshared.whenever
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EthereumRemoteSource
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.SubstrateRemoteSource
@@ -92,6 +95,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import okhttp3.OkHttpClient
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.mockito.Mockito.mock
 import retrofit2.HttpException
@@ -1268,6 +1272,42 @@ class BitcoinTransferServiceProviderTest {
         assertEquals(listed, seen.record?.transactionId); assertEquals(PendingWalletSend.State.Pending, seen.record?.state)
     }
 
+    @Test fun `bitcoin payment whose answer was lost is held and not sent twice by the http client`() = kotlinx.coroutines.test.runTest {
+        for (second in listOf(429 to "slow down", EsploraServices.REFUSED)) {
+            DroppingServer { DroppingServer.Reply(second.first, second.second) }.use { blockstream ->
+                val wallet = BitcoinSender(EsploraServices().apply { servers = mapOf("blockstream.info" to blockstream) })
+                val first = wallet.send()
+                assertEquals(1, blockstream.submissions.size)
+                val held = requireNotNull(wallet.record); assertEquals(PendingWalletSend.State.Pending, held.state)
+                assertEquals(held.transactionId, first.getOrNull() ?: first.sendError?.transactionId)
+                assertEquals(NativeSendException.Code.PAYMENT_PENDING, wallet.send(wallet.review("0.0004")).sendError?.code)
+                assertEquals(held, wallet.record); assertEquals(1, blockstream.submissions.size)
+            }
+        }
+    }
+
+    @Test fun `solana payment whose answer was lost is held and not sent twice by the http client`() = kotlinx.coroutines.test.runTest {
+        val chain = solanaChain()
+        val account = accountRepository(solanaMetaAccount(chain), MNEMONIC)
+        for (status in listOf(429, 400)) {
+            val journal = testJournal(); val scope = "1:${chain.id.length}:${chain.id}"
+            DroppingServer({ _, body -> "sendTransaction" in body },
+                { _, body -> DroppingServer.Reply(200, solanaRead(JsonParser.parseString(body).asJsonObject).toString()) }
+            ) { DroppingServer.Reply(status, "refused") }.use { node ->
+                val api = NetworkModule().provideSolanaRpcApi(NetworkApiCreator(OkHttpClient(), "https://placeholder.com"))
+                val rpc = rpcBacked(FakeSolanaRpcClient(), RetrofitSolanaRpcClient(api, node.url, emptyList()))
+                val service = provider(account, solanaRpcClient = rpc, journal = journal).provide(chain)
+                suspend fun send(amount: String) = solanaIntent(chain, amount).let { runCatching { service.transfer(it.copy(estimateFee = service.getTransferFee(it))) } }
+                val first = send("0.001")
+                assertEquals(1, node.submissions.size)
+                val held = requireNotNull(journal.read(scope)); assertEquals(PendingWalletSend.State.Pending, held.state)
+                assertEquals(held.transactionId, first.getOrNull() ?: first.sendError?.transactionId)
+                assertEquals(NativeSendException.Code.PAYMENT_PENDING, send("0.002").sendError?.code)
+                assertEquals(held, journal.read(scope)); assertEquals(1, node.submissions.size)
+            }
+        }
+    }
+
     @Test fun `bitcoin payment whose coin a confirmed transaction spent is released once in every wallet with the key`() = kotlinx.coroutines.test.runTest {
         for (walletId in listOf(1L, 2L)) {
             val services = EsploraServices().apply { onBroadcast = { throw java.net.SocketTimeoutException("timeout") } }
@@ -1427,18 +1467,23 @@ class BitcoinTransferServiceProviderTest {
     private fun rpcBacked(quotes: FakeSolanaRpcClient = FakeSolanaRpcClient(),
         answer: suspend (url: String, method: String, body: JsonObject) -> JsonObject?): SolanaRpcClient {
         val api = object : SolanaRpcApi {
-            override suspend fun postJsonRpc(url: String, body: JsonObject): JsonObject {
-                val method = body["method"].asString
-                val id = body["id"].asLong
-                return answer(url, method, body) ?: when (method) {
-                    "getGenesisHash" -> rpcResult(id, "\"${UniversalWalletRegistry.SOLANA_MAINNET_GENESIS_HASH}\"")
-                    "getEpochInfo" -> rpcResult(id, """{"absoluteSlot":1000,"blockHeight":50,"epoch":1,"slotIndex":5,"slotsInEpoch":432000}""")
-                    "getSignatureStatuses" -> rpcResult(id, """{"context":{"slot":1000},"value":[null]}""")
-                    else -> error("Unexpected JSON-RPC method $method")
-                }
-            }
+            override suspend fun postJsonRpc(url: String, body: JsonObject): JsonObject =
+                answer(url, body["method"].asString, body) ?: solanaRead(body)
         }
-        val production = RetrofitSolanaRpcClient(api, providers = WalletProviderPool { 0L })
+        return rpcBacked(quotes, RetrofitSolanaRpcClient(api, providers = WalletProviderPool { 0L }))
+    }
+
+    private fun solanaRead(body: JsonObject): JsonObject {
+        val id = body["id"].asLong
+        return when (val method = body["method"].asString) {
+            "getGenesisHash" -> rpcResult(id, "\"${UniversalWalletRegistry.SOLANA_MAINNET_GENESIS_HASH}\"")
+            "getEpochInfo" -> rpcResult(id, """{"absoluteSlot":1000,"blockHeight":50,"epoch":1,"slotIndex":5,"slotsInEpoch":432000}""")
+            "getSignatureStatuses" -> rpcResult(id, """{"context":{"slot":1000},"value":[null]}""")
+            else -> error("Unexpected JSON-RPC method $method")
+        }
+    }
+
+    private fun rpcBacked(quotes: FakeSolanaRpcClient, production: SolanaRpcClient): SolanaRpcClient {
         return object : SolanaRpcClient by quotes {
             override fun withGenesisHash(expectedGenesisHash: String): SolanaRpcClient = this
             override fun withEndpoints(rpcUrls: List<String>): SolanaRpcClient = this

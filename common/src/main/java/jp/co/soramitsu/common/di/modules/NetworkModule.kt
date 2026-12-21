@@ -13,6 +13,7 @@ import jp.co.soramitsu.common.data.network.AndroidLogger
 import jp.co.soramitsu.common.data.network.AppLinksProvider
 import jp.co.soramitsu.common.data.network.HttpExceptionHandler
 import jp.co.soramitsu.common.data.network.NetworkApiCreator
+import jp.co.soramitsu.common.data.network.bodiesSubmittedOnce
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinIndexerApi
 import jp.co.soramitsu.common.data.network.config.signed.RemoteConfigInterceptor
 import jp.co.soramitsu.common.data.network.config.signed.RemoteConfigManifestFetcher
@@ -219,7 +220,7 @@ class NetworkModule {
     @Provides
     @Singleton
     fun provideBitcoinIndexerApi(apiCreator: NetworkApiCreator): BitcoinIndexerApi {
-        return apiCreator.create(BitcoinIndexerApi::class.java)
+        return apiCreator.create(BitcoinIndexerApi::class.java, submitsOnce = true)
     }
 
     @Provides
@@ -249,7 +250,7 @@ class NetworkModule {
     @Provides
     @Singleton
     fun provideSolanaRpcApi(apiCreator: NetworkApiCreator): SolanaRpcApi {
-        return apiCreator.create(SolanaRpcApi::class.java)
+        return apiCreator.create(SolanaRpcApi::class.java, submitsOnce = true)
     }
 
     @Provides
@@ -285,7 +286,7 @@ class NetworkModule {
     @Provides
     @Singleton
     fun provideIrohaToriiApi(apiCreator: NetworkApiCreator): IrohaToriiApi {
-        return apiCreator.create(IrohaToriiApi::class.java, followRedirects = false)
+        return apiCreator.create(IrohaToriiApi::class.java, followRedirects = false, submitsOnce = true)
     }
 
     @Provides
@@ -410,7 +411,7 @@ class NetworkModule {
         val gson = Gson()
 
         val retrofit = Retrofit.Builder()
-            .client(tonApiHttpClient)
+            .callFactory(tonApiHttpClient.bodiesSubmittedOnce())
             .baseUrl("https://tonapi.io/")
             .addConverterFactory(ScalarsConverterFactory.create())
             .addConverterFactory(GsonConverterFactory.create(gson))

@@ -2,9 +2,11 @@ package jp.co.soramitsu.wallet.impl.data.repository.tranfser
 
 import jp.co.soramitsu.common.data.network.NetworkApiCreator
 import jp.co.soramitsu.common.data.network.WalletProviderPool
-import jp.co.soramitsu.common.data.network.bitcoin.BitcoinIndexerApi
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinIndexerClient
 import jp.co.soramitsu.common.data.network.bitcoin.RetrofitBitcoinIndexerClient
+import jp.co.soramitsu.common.di.modules.NetworkModule
+import jp.co.soramitsu.testshared.network.DroppingServer
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
@@ -20,17 +22,27 @@ class EsploraServices {
     /** The status and text of a service's reply to a broadcast, or a connection failure. */
     var onBroadcast: (host: String) -> Pair<Int, String> = { REFUSED }
 
+    /** Takes the broadcasts to its host in place of [onBroadcast], over a real connection. */
+    var servers: Map<String, DroppingServer> = emptyMap()
+
     /** JSON by path below the API's root; everything else is 404. */
     val found = mutableMapOf<String, String>()
 
     val client: BitcoinIndexerClient = RetrofitBitcoinIndexerClient(
-        NetworkApiCreator(OkHttpClient.Builder().addInterceptor { answer(it.request()) }.build(), "https://blockstream.info/")
-            .create(BitcoinIndexerApi::class.java),
+        NetworkModule().provideBitcoinIndexerApi(NetworkApiCreator(OkHttpClient.Builder().addInterceptor(::reply).build(), "https://blockstream.info/")),
         // Time moves on between two requests, so that no service stays excluded after a failure.
         WalletProviderPool { now.also { now += 60_000 } }
     )
 
     private var now = 0L
+
+    private fun reply(chain: Interceptor.Chain): Response {
+        val request = chain.request()
+        val server = servers[request.url.host]?.takeIf { request.method == "POST" } ?: return answer(request)
+        // A read first, so that the broadcast finds an open connection.
+        chain.proceed(Request.Builder().url(server.url).build()).close()
+        return chain.proceed(request.newBuilder().url("${server.url}/tx").build())
+    }
 
     private fun answer(request: Request): Response {
         val path = request.url.encodedPath.removePrefix("/api")

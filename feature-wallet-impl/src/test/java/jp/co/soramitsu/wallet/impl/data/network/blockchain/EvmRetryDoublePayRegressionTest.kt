@@ -10,11 +10,15 @@ import jp.co.soramitsu.core.models.ChainAssetType
 import jp.co.soramitsu.core.models.Ecosystem
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
 import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumChainConnection
+import jp.co.soramitsu.runtime.multiNetwork.connection.EVMConnection
 import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumConnectionPool
+import jp.co.soramitsu.testshared.network.DroppingServer
+import jp.co.soramitsu.testshared.network.DroppingServer.Reply
 import jp.co.soramitsu.wallet.impl.WalletTestModels
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.balance.InMemoryPreferences
 import jp.co.soramitsu.wallet.impl.domain.model.Transfer
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.web3j.crypto.Credentials
@@ -86,6 +90,24 @@ class EvmRetryDoublePayRegressionTest {
 
         assertTrue(other.isFailure)
         verify(exactly = 1) { web3j.ethSendRawTransaction(any()) }
+    }
+
+    @Test
+    fun shouldHoldThePayment_whenItsAnswerIsLostAndTheNodeRefusesACopy(): Unit = runBlocking {
+        // The node counts the payment it took, so a copy of it has too little left: that refusal must not reach the app.
+        val refusal = """{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"insufficient funds for gas * price + value"}}"""
+        DroppingServer({ _, body -> "eth_sendRawTransaction" in body }, { _, _ -> Reply(200, """{"jsonrpc":"2.0","id":0,"result":"0x1"}""") }) {
+            Reply(200, refusal)
+        }.use { server ->
+            val http = EVMConnection.HTTP(server.url) {}
+            every { web3j.ethSendRawTransaction(any()) } answers { http.web3j.also { it.ethChainId().send() }.ethSendRawTransaction(firstArg()) }
+
+            assertTrue(source.performTransfer(chain, transfer(BigDecimal("12.34")), key()).exceptionOrNull() is EvmBroadcastUnknown)
+            assertTrue(source.performTransfer(chain, transfer(BigDecimal("12.35")), key()).isFailure)
+
+            assertEquals(1, server.submissions.size)
+            http.close()
+        }
     }
 
     private fun transfer(amount: BigDecimal, recipient: String = RECIPIENT) =
