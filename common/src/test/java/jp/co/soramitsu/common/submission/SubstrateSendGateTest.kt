@@ -61,7 +61,17 @@ class SubstrateSendGateTest {
         assertEquals(SendGateDecision.REFUSE, decideSubstrateSend(record, read(head = 100, nonce = 5)))
         assertEquals(SendGateDecision.REFUSE, decideSubstrateSend(record, read(head = 162, nonce = 5)))
         assertEquals(clearAndSend, decideSubstrateSend(record, read(head = 163, nonce = 5)))
-        assertEquals(clearAndSend, decideSubstrateSend(record, read(head = 900, nonce = 4)))
+        assertEquals(clearAndSend, decideSubstrateSend(record, read(head = 900, nonce = 5)))
+    }
+
+    @Test fun aNonceOfZeroOrBelowTheRecordedOneProvesNothingBecauseARemovedAccountAnswersZero() {
+        assertEquals(SendGateDecision.REFUSE, decideSubstrateSend(record, read(head = 162, nonce = 0)))
+        assertEquals(unknown, decideSubstrateSend(record, read(head = 163, nonce = 0)))
+        assertEquals(unknown, decideSubstrateSend(record, read(head = 900, nonce = 4)))
+        val first = record.copy(nonce = 0.big)
+        assertEquals(unknown, decideSubstrateSend(first, read(head = 163, nonce = 0)))
+        assertEquals(wentThrough, decideSubstrateSend(first, read(head = 163, nonce = 1)))
+        assertEquals(clearAndSend, decideSubstrateSend(record.copy(toldSent = true), read(head = 163, nonce = 0)))
     }
 
     @Test fun anyUnresolvedRecordOfTheAccountRefusesAndNothingIsDropped() {
@@ -73,7 +83,7 @@ class SubstrateSendGateTest {
     }
 
     @Test fun eachUsedNonceIsReportedInItsTurnAndDeadRecordsGoWithTheFirst() {
-        val dead = record.copy(nonce = 9.big)
+        val dead = record.copy(nonce = 6.big)
         val other = record.copy(transactionHash = "0x" + "cd".repeat(32), nonce = 4.big)
         assertEquals(
             AccountSubmissionDecision(SendGateDecision.Action.ALREADY_SENT, settled = setOf(0), reported = 1, hash = hash),

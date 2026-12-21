@@ -1,3 +1,7 @@
+## Removed Substrate account — 21 December 2026
+
+On a device, send all of a Westend account's balance, accept the warning that the account will be removed, and cut the connection just after the broadcast. Fund the account again after the validity window and confirm the same payment. Check that the app says it cannot verify the earlier one and shows its hash, and that the confirmation after that sends.
+
 ## Earlier payment told before the next one — 21 December 2026
 
 On a device, for a Bitcoin, Solana, ETH, TON and DOT payment and for bond extra and a swap: cut the connection just after the broadcast, close the app, wait for the network to confirm it and confirm the same payment again. Check that it is refused with the earlier hash, that killing the app at that moment makes the next confirmation say it again, and that the one after the message was seen sends. Lock the app with the PIN while the message is open and check that it is said again. Check that a payment whose success sheet was seen never stops the next one.

@@ -31,9 +31,11 @@ sealed interface SubstrateGateLookup {
  * - a lookup failure: refuse and keep it;
  * - found in a finalized block, or the finalized nonce passed the recorded one: it was included or replaced, so report
  *   it once, clear, and stop;
- * - otherwise refuse until the finalized head reached its last valid block. An unused nonce then proves that it can
- *   never be included: clear and send. Without a nonce, or without a mortal era, nothing tells what became of it:
- *   report that once, clear, and stop, so that no record holds an account for good;
+ * - otherwise refuse until the finalized head reached its last valid block. A finalized nonce equal to the recorded one
+ *   then proves that it can never be included: clear and send. Nothing tells what became of it without a nonce, without
+ *   a mortal era, or when the finalized nonce is 0 or below the recorded one: a payment that takes the balance under
+ *   the existential deposit removes the account, and a removed account answers 0. Report that once, clear, and stop, so
+ *   that no record holds an account for good. The cost is one extra stop for a first transaction that never landed;
  * - one the user was already told was sent ([SubstratePendingSend.toldSent]) is cleared wherever the others are
  *   reported, and does not stop this extrinsic.
  */
@@ -44,8 +46,8 @@ fun decideSubstrateSend(record: SubstratePendingSend?, lookup: SubstrateGateLook
     val action = when {
         record.included || record.nonce != null && read.accountNonce > record.nonce -> SendGateDecision.Action.ALREADY_SENT
         record.lastValidBlock == null || read.finalizedHead < record.lastValidBlock -> return SendGateDecision.REFUSE
-        record.nonce == null || record.withoutEra -> SendGateDecision.Action.OUTCOME_UNKNOWN
-        else -> SendGateDecision.Action.SEND
+        record.nonce == read.accountNonce && read.accountNonce.signum() > 0 && !record.withoutEra -> SendGateDecision.Action.SEND
+        else -> SendGateDecision.Action.OUTCOME_UNKNOWN
     }
     return if (record.toldSent || action == SendGateDecision.Action.SEND) {
         SendGateDecision(SendGateDecision.Action.SEND, clear = true)

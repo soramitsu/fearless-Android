@@ -116,6 +116,28 @@ class AccountSubmissionGateTest {
     }
 
     @Test
+    fun `a payment that emptied and removed its account is reported as unknown, not called unsent`() = runBlocking<Unit> {
+        node.finalizeNonce(SCOPE.accountId, BigInteger.valueOf(7))
+        node.nextReply = ExtrinsicNode.Reply.LOST
+        val sent = submit("Balances.transfer").exceptionOrNull() as SendOutcomeUnknown
+        assertEquals(BigInteger.valueOf(7), node.executed.single().nonce)
+
+        // Included, and the balance left was under the existential deposit: the account's nonce starts again at 0.
+        node.finalizeNonce(SCOPE.accountId, BigInteger.ZERO)
+        assertTrue(submit("Balances.transfer").exceptionOrNull() is PriorSendUnresolved)
+        node.expire()
+        repeat(2) {
+            assertEquals(ExtrinsicNode.unverified(sent.transactionHash), submit("Balances.transfer").exceptionOrNull()?.message)
+            UserScreen.restarts()
+        }
+        assertEquals(1, node.executed.size)
+
+        UserScreen.shows(submit("Balances.transfer").exceptionOrNull()?.message)
+        submit("Balances.transfer").getOrThrow()
+        assertEquals(2, node.executed.size)
+    }
+
+    @Test
     fun `the same account in another wallet is held, another account is not`() = runBlocking<Unit> {
         node.nextReply = ExtrinsicNode.Reply.LOST
         extrinsics.submitExtrinsicForWallet(chain, ACCOUNT, walletId = 1) { call("Staking", "bond_extra", emptyMap()) }

@@ -1,3 +1,7 @@
+## Android removed Substrate account — 21 December 2026
+
+A payment that takes a Substrate account's balance under the existential deposit removes the account, and its finalized nonce then reads 0. The app took that for proof that the payment was never included, dropped its record and signed the next one. Once the validity window is over, only a finalized nonce equal to the recorded one, and above 0, now proves that. A lower nonce, or 0, is reported once as an outcome that cannot be verified, with the hash, and the confirmation after that sends. The first transaction of an account that never landed is stopped once in the same way, which is one confirmation more than before.
+
 ## Android earlier payment told before the next one — 21 December 2026
 
 The record of a transaction that went through, or whose outcome nobody can tell, now stays until a screen told the user so. Previously it was dropped when a node answered or when the message was thrown. With the screen closed, the wallet locked or the app killed before the message was shown, the next confirmation paid again without a word. Bitcoin and Solana were worst: a payment whose reply was lost and which then confirmed was settled in silence, also from another wallet with the same key and also by a status check in Recent payment. Now the next confirmation of any other payment stops, names the earlier one and signs nothing, and it says so again after a restart until a screen showed it. The one after that sends. Iroha says the same instead of asking for a new review.
