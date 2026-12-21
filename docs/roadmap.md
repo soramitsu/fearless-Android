@@ -1,3 +1,9 @@
+## Account transaction gate checks — 21 December 2026
+
+On a device, cut the connection just after broadcasting an add-liquidity, a Demeter deposit, a bond extra, a pool unbond and a swap. Check that each shows its hash as unconfirmed, that any other operation of the account on that network is refused, also from another wallet with the same account, and that the earlier one is reported once and the next goes through when it is finalized. Update a build that holds an unsettled DOT transfer and check that the hold remains.
+
+Bitcoin and Solana keep one unsettled payment per wallet. The same words imported twice with different Substrate and Ethereum paths share a Bitcoin and a Solana address, so key those records by address as well.
+
 ## EVM refused re-send check — 21 December 2026
 
 On a device with two nodes for one EVM network, lose the reply to a payment's broadcast on the first, then make the second refuse the same payment sent again (for example with a base fee above its cap). Check that another payment is still refused until the first settles. Repeat for an NFT transfer and a WalletConnect request.

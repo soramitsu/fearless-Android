@@ -1,3 +1,11 @@
+## Android one unresolved transaction per account — 21 December 2026
+
+Every Substrate transaction the app sends now goes through one gate in `ExtrinsicService`: transfers, cross-chain transfers, swaps, liquidity, Demeter farming, every staking and pool operation, vesting claims and Polkamarkt orders. Before broadcast the account's record keeps the hash, nonce and validity window, under a key made from the network and the account. While one outcome is unknown, the account's next transaction on that network is refused in every wallet that has the account, whatever kind it is. The finalized nonce or the end of the validity window settles it, and one that went through is reported once. Each transaction is mortal and is written to a node once; it is no longer repeated after a reconnect.
+
+A lost reply now shows the transaction hash as unconfirmed, and a held operation says that an earlier one is being settled. Previously a retry of add or remove liquidity, a Demeter deposit or withdrawal, bond extra, unbond, rebond, the pool versions of these or a Polkamarkt order was signed with the next nonce, and both could execute. Setting up staking no longer opens the success screen after a failed submission, and a failed controller change shows its error.
+
+The swap, pool and cross-chain records stay for their own recovery screens. Records kept by an earlier version are read where they are: an unsettled transfer or cross-chain transfer still holds its account after the update, now in every wallet. An unsettled swap or pool operation from an earlier version has no nonce, so it holds only its own kind until its screen settles it. Bitcoin, Solana, TON and EVM records are unchanged.
+
 ## Android EVM refused re-send fix — 21 December 2026
 
 When a node definitely refuses a re-sent EVM payment that is the same signed bytes as an earlier broadcast, the account's record now stays. Wallet sends, NFT transfers and WalletConnect forget only a copy that the refused broadcast added, because the first broadcast may still be in another node's pool. No other send is signed with the next nonce until the network settles it.
@@ -363,7 +371,7 @@ failed before its fix.
   sort was discarded; later history pages ignored the active filters; cached swaps lost their module; a cancelled
   Google backup lookup was shown as a backup error.
 - `RpcCalls.extrinsicStatusFlow()` threw before listening (no unsubscribe method for
-  `author_submitAndWatchExtrinsic`); nothing calls that path today.
+  `author_submitAndWatchExtrinsic`); nothing called that path, and it was removed on 21 December 2026.
 - The hidden PIN recovery panel kept an indeterminate spinner animating under the PIN pad.
 - Previews only: AccountInfo and join-pool previews passed a `Painter` to Coil.
 
