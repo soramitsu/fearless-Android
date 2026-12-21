@@ -473,8 +473,9 @@ class TonConnectInteractorImpl(
             }
             when (decision.action) {
                 SendGateDecision.Action.ALREADY_SENT -> throw PriorSendWentThrough(requireNotNull(decision.hash))
-                // A TON record is never cancelled: CANCELLED is an EVM decision.
-                SendGateDecision.Action.REFUSE, SendGateDecision.Action.CANCELLED -> throw PriorSendUnresolved()
+                // A TON record is never cancelled and its seqno always tells: these are EVM and Substrate decisions.
+                SendGateDecision.Action.REFUSE, SendGateDecision.Action.CANCELLED,
+                SendGateDecision.Action.OUTCOME_UNKNOWN -> throw PriorSendUnresolved()
                 SendGateDecision.Action.RESEND_SAME -> requireNotNull(record).let { it.boc to it.hash }
                 SendGateDecision.Action.SEND -> {
                     val signed = signTransfers(chain, signRequest, tonPublicKey, validUntil)

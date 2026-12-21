@@ -89,7 +89,7 @@ class CrossChainSubmissionMigrationTest {
         assertTrue(submit().exceptionOrNull() is PriorSendUnresolved)
 
         node.finalizeNonce(ACCOUNT, BigInteger.valueOf(6))
-        assertEquals(record.hash, (submit().exceptionOrNull() as PriorSendWentThrough).transactionHash)
+        // The node took it, so the user was told then that it was sent: nothing is stopped.
         submit().getOrThrow()
 
         val kept = CrossChainSubmissionJournal(preferences).read(CrossChainSubmissionJournal.Scope(1, CHAIN, ACCOUNT))
@@ -99,15 +99,82 @@ class CrossChainSubmissionMigrationTest {
     }
 
     @Test
-    fun `a cross-chain transfer kept before nonces were holds until its own screen settles it`() = runBlocking<Unit> {
-        store(OldTransferRecord(1, CHAIN, ACCOUNT, nonce = null, birthBlock = 1_000, destinationChainId = "7e".repeat(32)))
-        node.finalizeNonce(ACCOUNT, BigInteger.valueOf(9))
-        node.expire()
+    fun `a cross-chain transfer kept before nonces were settles by the nonce in its bytes, in any wallet`() = runBlocking<Unit> {
+        val record = store(crossChain(signed(birthBlock = 1_000)))
         assertTrue(submit().exceptionOrNull() is PriorSendUnresolved)
 
-        val journal = CrossChainSubmissionJournal(preferences)
-        journal.settleIncluded(checkNotNull(journal.read(CrossChainSubmissionJournal.Scope(1, CHAIN, ACCOUNT))))
+        node.finalizeNonce(ACCOUNT, BigInteger.valueOf(6))
+        assertEquals(record.hash, (submit().exceptionOrNull() as PriorSendWentThrough).transactionHash)
         submit().getOrThrow()
+        assertKeptForItsOwnScreen(record)
+    }
+
+    @Test
+    fun `one kept before nonces were whose nonce is unused holds until its era ends and then stops nothing`() = runBlocking<Unit> {
+        val record = store(crossChain(signed(birthBlock = 1_000)))
+        node.expire(blocks = 62)
+        assertTrue(submit().exceptionOrNull() is PriorSendUnresolved)
+
+        node.expire(blocks = 1)
+        submit().getOrThrow()
+        assertKeptForItsOwnScreen(record)
+    }
+
+    @Test
+    fun `one kept before nonces were that a node acknowledged holds until it is settled and then stops nothing`() = runBlocking<Unit> {
+        for (bytes in listOf(signed(birthBlock = 1_000), UNREADABLE_BYTES)) {
+            val record = store(crossChain(bytes, acknowledged = true, birthBlock = node.finalizedHead.toInt()))
+            assertTrue(submit().exceptionOrNull() is PriorSendUnresolved)
+
+            node.expire()
+            submit().getOrThrow()
+            assertKeptForItsOwnScreen(record)
+        }
+    }
+
+    @Test
+    fun `bytes that do not show their nonce are reported once as unknown when their era ended`() = runBlocking<Unit> {
+        // The second is signed for another era than its record says, so its nonce is not trusted either.
+        for (bytes in listOf(UNREADABLE_BYTES, signed(birthBlock = 998))) {
+            val record = store(crossChain(bytes, birthBlock = node.finalizedHead.toInt()))
+            node.expire(blocks = 62)
+            assertTrue(submit().exceptionOrNull() is PriorSendUnresolved)
+
+            node.expire(blocks = 1)
+            assertEquals(ExtrinsicNode.unverified(record.hash), submit().exceptionOrNull()?.message)
+            submit().getOrThrow()
+            assertKeptForItsOwnScreen(record)
+        }
+    }
+
+    @Test
+    fun `one signed without an era settles by its nonce, or is reported once as unknown after some hours`() = runBlocking<Unit> {
+        val used = store(crossChain(signed(birthBlock = null), mortal = false))
+        node.expire(blocks = 4_095)
+        assertTrue(submit().exceptionOrNull() is PriorSendUnresolved)
+        node.finalizeNonce(ACCOUNT, BigInteger.valueOf(6))
+        assertEquals(used.hash, (submit().exceptionOrNull() as PriorSendWentThrough).transactionHash)
+
+        val unused = store(crossChain(signed(birthBlock = null, nonce = 6), mortal = false))
+        assertEquals(ExtrinsicNode.unverified(unused.hash), submit().exceptionOrNull()?.message)
+        submit().getOrThrow()
+        assertKeptForItsOwnScreen(unused)
+    }
+
+    @Test
+    fun `one without an era or a readable nonce is looked for by its bytes and reported once`() = runBlocking<Unit> {
+        val found = store(crossChain(UNREADABLE_BYTES, mortal = false))
+        assertTrue(submit().exceptionOrNull() is PriorSendUnresolved)
+        node.finalizedBytes += UNREADABLE_BYTES
+        assertEquals(found.hash, (submit().exceptionOrNull() as PriorSendWentThrough).transactionHash)
+        submit().getOrThrow()
+
+        node.finalizedBytes.clear()
+        val missed = store(crossChain(UNREADABLE_BYTES, mortal = false))
+        node.expire(blocks = 4_096)
+        assertEquals(ExtrinsicNode.unverified(missed.hash), submit().exceptionOrNull()?.message)
+        submit().getOrThrow()
+        assertKeptForItsOwnScreen(missed)
     }
 
     @Test
@@ -123,6 +190,18 @@ class CrossChainSubmissionMigrationTest {
         assertEquals(0, node.executed.size)
     }
 
+    /** Version 1, as the app wrote it for wallet 1. The operations of these tests are another wallet's, or any. */
+    private fun crossChain(signed: String, acknowledged: Boolean = false, birthBlock: Int = 1_000, mortal: Boolean = true) =
+        OldTransferRecord(1, CHAIN, ACCOUNT, nonce = null, birthBlock, acknowledged, "7e".repeat(32), signed, mortal)
+
+    private fun signed(birthBlock: Int?, nonce: Int = 5) = OldTransferRecord.signedBytes(ACCOUNT, nonce, birthBlock)
+
+    private fun assertKeptForItsOwnScreen(record: OldTransferRecord) {
+        val kept = CrossChainSubmissionJournal(preferences).read(CrossChainSubmissionJournal.Scope(1, CHAIN, ACCOUNT))
+        assertEquals(record.hash, kept?.transactionHash)
+        assertEquals(true, kept?.heldByAccount)
+    }
+
     private fun store(record: OldTransferRecord) = record.also { preferences.putString(it.key, it.encoded) }
 
     private suspend fun submit(): Result<String> =
@@ -133,5 +212,6 @@ class CrossChainSubmissionMigrationTest {
     private companion object {
         val CHAIN = "6b".repeat(32)
         val ACCOUNT = "01".repeat(32)
+        const val UNREADABLE_BYTES = "0x04010707"
     }
 }

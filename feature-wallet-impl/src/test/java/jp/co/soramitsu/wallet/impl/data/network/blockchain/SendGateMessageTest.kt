@@ -4,6 +4,7 @@ import io.mockk.every
 import io.mockk.mockk
 import jp.co.soramitsu.common.resources.ResourceManager
 import jp.co.soramitsu.common.submission.PriorSendUnresolved
+import jp.co.soramitsu.common.submission.PriorSendUnverified
 import jp.co.soramitsu.common.submission.PriorSendWentThrough
 import jp.co.soramitsu.common.submission.SendOutcomeUnknown
 import jp.co.soramitsu.common.submission.sendGateMessage
@@ -21,6 +22,7 @@ class SendGateMessageTest {
 
     @Test fun eachGateOutcomeHasItsOwnMessageNamingOnlyTheEarlierHash() {
         assertEquals("text-${R.string.send_prior_went_through}-$hash", resources.sendGateMessage(PriorSendWentThrough(hash)))
+        assertEquals("text-${R.string.send_solana_prior_unverified}\n\n$hash", resources.sendGateMessage(PriorSendUnverified(hash)))
         assertEquals("text-${R.string.send_prior_unresolved}", resources.sendGateMessage(PriorSendUnresolved()))
         assertEquals("text-${R.string.signing_transaction_unconfirmed}-$hash", resources.sendGateMessage(SendOutcomeUnknown(hash)))
         assertEquals("text-${R.string.signing_transaction_unconfirmed}-$hash", resources.sendGateMessage(EvmBroadcastUnknown(hash)))

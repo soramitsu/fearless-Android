@@ -18,7 +18,9 @@ internal class OldTransferRecord(
     birthBlock: Int,
     acknowledged: Boolean = false,
     destinationChainId: String = chainId,
-    signed: String = "0x04${"%02x".format(walletId)}0707"
+    private val signed: String = "0x04${"%02x".format(walletId)}0707",
+    /** False for one signed without an era, as version 1 could be when the block it was to start from was not readable. */
+    mortal: Boolean = true
 ) {
     val hash = signed.fromHex().blake2b256().toHexString(withPrefix = true)
 
@@ -43,10 +45,20 @@ internal class OldTransferRecord(
         "$acknowledged",
         "$birthBlock",
         "0x" + "bb".repeat(32),
-        "$birthBlock",
-        "64",
+        if (mortal) "$birthBlock" else "",
+        if (mortal) "64" else "",
         nonce?.toString()
     ).joinToString("\n")
 
     private fun String.hex() = toByteArray().toHexString(withPrefix = false)
+
+    companion object {
+        /** What the app signs for [accountId]: a version 4 Sr25519 extrinsic of period 64, or without an era. */
+        fun signedBytes(accountId: String, nonce: Int, birthBlock: Int?): String {
+            val era = birthBlock?.let { (it % 64 shl 4) or 5 }?.let { "%02x%02x".format(it and 0xFF, it shr 8) } ?: "00"
+            val body = "8400${accountId}01" + "5e".repeat(64) + era + "%02x".format(nonce shl 2) + "00" + "0403"
+            val length = (body.length / 2 shl 2) or 1
+            return "0x%02x%02x".format(length and 0xFF, length shr 8) + body
+        }
+    }
 }

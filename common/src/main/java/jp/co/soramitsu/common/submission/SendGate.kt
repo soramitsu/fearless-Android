@@ -11,7 +11,7 @@ import jp.co.soramitsu.common.resources.ResourceManager
 data class SendGateDecision(
     val action: Action,
     val clear: Boolean = false,
-    /** The earlier send, for [Action.ALREADY_SENT]; the included cancel, for [Action.CANCELLED]. */
+    /** The earlier send, for [Action.ALREADY_SENT] and [Action.OUTCOME_UNKNOWN]; the included cancel, for [Action.CANCELLED]. */
     val hash: String? = null,
     /** For an EVM [Action.RESEND_SAME]: the nonce the replacement is signed with. */
     val nonce: BigInteger? = null
@@ -30,7 +30,10 @@ data class SendGateDecision(
         ALREADY_SENT,
 
         /** EVM only: the user's cancel of the earlier payment was included instead. Reported once; this one is not sent. */
-        CANCELLED
+        CANCELLED,
+
+        /** Substrate only: nothing can tell any more what became of the earlier one. Reported once; this one is not sent. */
+        OUTCOME_UNKNOWN
     }
 
     companion object {
@@ -49,7 +52,7 @@ fun SendGateDecision.evmReplacementNonce(): BigInteger? = when (action) {
     SendGateDecision.Action.RESEND_SAME -> requireNotNull(nonce)
     SendGateDecision.Action.ALREADY_SENT -> throw PriorSendWentThrough(requireNotNull(hash))
     SendGateDecision.Action.CANCELLED -> throw PriorSendCancelled()
-    SendGateDecision.Action.REFUSE -> throw PriorSendUnresolved()
+    SendGateDecision.Action.REFUSE, SendGateDecision.Action.OUTCOME_UNKNOWN -> throw PriorSendUnresolved()
 }
 
 /**
@@ -60,6 +63,12 @@ class PriorSendUnresolved(message: String? = null, cause: Throwable? = null) : I
 
 /** An earlier payment of this sender went through, so this one was not sent. Reported once. [message] as above. */
 class PriorSendWentThrough(val transactionHash: String, message: String? = null) : IllegalStateException(message)
+
+/**
+ * Nothing can tell any more whether an earlier transaction of this account went through, so it no longer holds the
+ * account and this one was not sent. Reported once. [message] as above.
+ */
+class PriorSendUnverified(val transactionHash: String, message: String? = null) : IllegalStateException(message)
 
 /** The user's cancel of the sender's earlier EVM payment was included, so that payment did not go through. Reported once. */
 class PriorSendCancelled : IllegalStateException()
@@ -78,7 +87,11 @@ open class SendOutcomeUnknown(val transactionHash: String, message: String? = nu
 fun ResourceManager.sendGateMessage(error: Throwable): String? = when (error) {
     is PriorSendWentThrough -> getString(R.string.send_prior_went_through, error.transactionHash)
     is PriorSendUnresolved -> getString(R.string.send_prior_unresolved)
+    is PriorSendUnverified -> priorUnverifiedMessage(error.transactionHash)
     is PriorSendCancelled -> getString(R.string.send_prior_cancelled)
     is SendOutcomeUnknown -> getString(R.string.signing_transaction_unconfirmed, error.transactionHash)
     else -> null
 }
+
+internal fun ResourceManager.priorUnverifiedMessage(hash: String): String =
+    getString(R.string.send_solana_prior_unverified) + "\n\n" + hash

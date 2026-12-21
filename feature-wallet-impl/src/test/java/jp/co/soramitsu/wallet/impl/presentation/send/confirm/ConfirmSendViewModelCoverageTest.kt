@@ -21,6 +21,7 @@ import jp.co.soramitsu.common.feedback.TransferSeal
 import jp.co.soramitsu.common.resources.ResourceManager
 import jp.co.soramitsu.common.submission.PriorSendCancelled
 import jp.co.soramitsu.common.submission.PriorSendUnresolved
+import jp.co.soramitsu.common.submission.PriorSendUnverified
 import jp.co.soramitsu.common.submission.PriorSendWentThrough
 import jp.co.soramitsu.common.submission.SendOutcomeUnknown
 import jp.co.soramitsu.core.models.Ecosystem
@@ -360,6 +361,20 @@ class ConfirmSendViewModelCoverageTest {
         verify { resources.getString(R.string.send_prior_went_through, hash) }
         vm.onNextClick()
         assertEquals(1, performed.size)
+    }
+
+    @Test fun `an earlier send whose outcome nothing can tell is reported with its hash and this one can be confirmed again`() {
+        val hash = "0x" + "c".repeat(64)
+        submission = Result.failure(PriorSendUnverified(hash))
+        val vm = viewModel()
+        vm.onNextClick()
+        await { vm.errorLiveData.value != null && !vm.state.value.isLoading }
+        verify { resources.getString(R.string.send_solana_prior_unverified) }
+        verify(exactly = 0) { router.finishSendFlow() }
+
+        submission = Result.success(HASH)
+        vm.onNextClick()
+        await { performed.size == 2 }
     }
 
     @Test fun `an unresolved earlier send refuses this one with a fixed message`() {

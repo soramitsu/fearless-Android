@@ -1,3 +1,9 @@
+## Android cross-chain records of earlier versions — 21 December 2026
+
+A cross-chain transfer that an earlier version recorded no longer holds its account for good. Such a record has no nonce, so after the update every other operation of the account on that network was refused, in every wallet, until the transfer's own screen settled it; a wallet deleted and imported again had no such screen. The nonce is now read from the signed bytes in the record, and the finalized nonce or the end of the validity window settles it as for any other transaction. Bytes that do not match the record are reported once as an unknown outcome when the window has ended, and the next confirmation sends. A transfer that a node accepted was already shown as sent, so settling it stops nothing. The transfer's own screen still shows it.
+
+A record without a validity window was signed without an era. A used nonce or its bytes in a finalized block settle it; after 4,096 blocks it is reported once as unknown. Until then all of them hold as before.
+
 ## Android Bitcoin and Solana payments of one account in two wallets — 21 December 2026
 
 A Bitcoin or Solana payment that is still pending now holds its account in every wallet with the same key, and two such wallets cannot send at the same moment. Previously the record counted only for the wallet that wrote it, so the same words in another wallet, or a wallet deleted and imported again, signed a second payment while the first could still land. The records stay where they are and need no migration: each one already names its network and sender. Recent payment shows and checks the payment that holds the account, whichever wallet sent it. A record that names the account but cannot be read refuses the send.

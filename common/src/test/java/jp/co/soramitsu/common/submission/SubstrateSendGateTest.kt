@@ -9,6 +9,7 @@ class SubstrateSendGateTest {
     private val record = SubstratePendingSend(hash, nonce = 5.big, lastValidBlock = 163.big, acknowledged = false)
     private val send = SendGateDecision.SEND
     private val clearAndSend = SendGateDecision(SendGateDecision.Action.SEND, clear = true)
+    private val unknown = SendGateDecision(SendGateDecision.Action.OUTCOME_UNKNOWN, clear = true, hash = hash)
     private val wentThrough = SendGateDecision(SendGateDecision.Action.ALREADY_SENT, clear = true, hash = hash)
 
     @Test fun withoutARecordTheTransferIsSent() {
@@ -21,11 +22,33 @@ class SubstrateSendGateTest {
         assertEquals(clearAndSend, decideSubstrateSend(record.copy(acknowledged = true), SubstrateGateLookup.Failed))
     }
 
-    @Test fun aLookupFailureOrARecordWithoutItsNonceOrWindowRefusesAndKeepsIt() {
+    @Test fun aLookupFailureOrARecordWithoutAnEndRefusesAndKeepsIt() {
         assertEquals(SendGateDecision.REFUSE, decideSubstrateSend(record, null))
         assertEquals(SendGateDecision.REFUSE, decideSubstrateSend(record, SubstrateGateLookup.Failed))
-        assertEquals(SendGateDecision.REFUSE, decideSubstrateSend(record.copy(nonce = null), read(head = 500, nonce = 9)))
         assertEquals(SendGateDecision.REFUSE, decideSubstrateSend(record.copy(lastValidBlock = null), read(head = 500, nonce = 5)))
+        assertEquals(SendGateDecision.REFUSE, decideSubstrateSend(record.copy(toldSent = true), SubstrateGateLookup.Failed))
+    }
+
+    @Test fun withoutANonceOrAnEraTheOutcomeIsUnknownOnceItsLastBlockIsFinal() {
+        for (one in listOf(record.copy(nonce = null), record.copy(withoutEra = true), record.copy(nonce = null, withoutEra = true))) {
+            assertEquals(SendGateDecision.REFUSE, decideSubstrateSend(one, read(head = 162, nonce = 5)))
+            assertEquals(unknown, decideSubstrateSend(one, read(head = 163, nonce = 5)))
+        }
+        // A nonce answers whenever it is used; without one the finalized nonce says nothing about it.
+        assertEquals(wentThrough, decideSubstrateSend(record.copy(withoutEra = true), read(head = 900, nonce = 6)))
+        assertEquals(SendGateDecision.REFUSE, decideSubstrateSend(record.copy(nonce = null), read(head = 162, nonce = 9)))
+    }
+
+    @Test fun bytesFoundInAFinalizedBlockWentThrough() {
+        assertEquals(wentThrough, decideSubstrateSend(record.copy(nonce = null, included = true), read(head = 100, nonce = 0)))
+    }
+
+    @Test fun oneTheUserWasToldWasSentHoldsUntilItIsSettledAndThenStopsNothing() {
+        val told = record.copy(toldSent = true)
+        assertEquals(SendGateDecision.REFUSE, decideSubstrateSend(told, read(head = 162, nonce = 5)))
+        assertEquals(clearAndSend, decideSubstrateSend(told, read(head = 120, nonce = 6)))
+        assertEquals(clearAndSend, decideSubstrateSend(told, read(head = 163, nonce = 5)))
+        assertEquals(clearAndSend, decideSubstrateSend(told.copy(nonce = null), read(head = 163, nonce = 5)))
     }
 
     @Test fun aUsedNonceMeansTheTransferWentThroughOrWasReplaced() {
@@ -59,6 +82,10 @@ class SubstrateSendGateTest {
         assertEquals(
             AccountSubmissionDecision(SendGateDecision.Action.ALREADY_SENT, settled = setOf(0), hash = other.transactionHash),
             decideAccountSubmission(listOf(other), read(head = 163, nonce = 6))
+        )
+        assertEquals(
+            AccountSubmissionDecision(SendGateDecision.Action.OUTCOME_UNKNOWN, settled = setOf(0, 1), hash = hash),
+            decideAccountSubmission(listOf(record.copy(nonce = null), dead, other), read(head = 163, nonce = 6))
         )
     }
 

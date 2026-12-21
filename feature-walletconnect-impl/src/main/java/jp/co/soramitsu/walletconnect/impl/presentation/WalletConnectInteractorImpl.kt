@@ -412,6 +412,8 @@ class WalletConnectInteractorImpl internal constructor(
         val otherNonce = recorded != null && dappNonce != null && dappNonce != recorded
         val refusal = when {
             decision.action == SendGateDecision.Action.REFUSE || otherNonce -> EvmSendRefused()
+            // A Substrate decision; anything but a send or a resend signs nothing.
+            decision.action == SendGateDecision.Action.OUTCOME_UNKNOWN -> EvmSendRefused()
             decision.action == SendGateDecision.Action.ALREADY_SENT -> EvmSendWentThrough(requireNotNull(decision.hash))
             decision.action == SendGateDecision.Action.CANCELLED -> EvmSendCancelled()
             else -> null

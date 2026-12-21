@@ -26,8 +26,10 @@ import jp.co.soramitsu.common.feedback.TransferMoments
 import jp.co.soramitsu.common.resources.ResourceManager
 import jp.co.soramitsu.common.submission.PriorSendCancelled
 import jp.co.soramitsu.common.submission.PriorSendUnresolved
+import jp.co.soramitsu.common.submission.PriorSendUnverified
 import jp.co.soramitsu.common.submission.PriorSendWentThrough
 import jp.co.soramitsu.common.submission.SendOutcomeUnknown
+import jp.co.soramitsu.common.submission.sendGateMessage
 import jp.co.soramitsu.common.utils.Event
 import jp.co.soramitsu.common.utils.applyFiatRate
 import jp.co.soramitsu.common.utils.flowOf
@@ -607,6 +609,12 @@ class ConfirmSendViewModel @Inject constructor(
                 // Reported once: the user's cancel was included instead of the earlier payment; this one was not sent.
                 TransferSeal.failed(TransferSeal.nowMs())
                 showError(resourceManager.getString(R.string.send_prior_cancelled))
+                return
+            }
+            if (error is PriorSendUnverified) {
+                // Reported once: nothing can tell what became of the earlier one; this one was not sent.
+                TransferSeal.failed(TransferSeal.nowMs())
+                showError(resourceManager.sendGateMessage(error).orEmpty())
                 return
             }
             if (error is PriorSendUnresolved) {

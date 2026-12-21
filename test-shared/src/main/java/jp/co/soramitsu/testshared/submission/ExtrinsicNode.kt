@@ -40,6 +40,8 @@ class ExtrinsicNode(private val runtime: RuntimeSnapshot? = null) {
     var nextReply = Reply.ACKNOWLEDGED
     var finalizedHead: BigInteger = BigInteger.valueOf(1_000)
         private set
+    /** The bytes of extrinsics in finalized blocks, for a search by bytes. */
+    val finalizedBytes = mutableSetOf<String>()
     private val finalizedNonces = mutableMapOf<String, BigInteger>()
     private val signed = mutableMapOf<String, Executed>()
 
@@ -61,9 +63,9 @@ class ExtrinsicNode(private val runtime: RuntimeSnapshot? = null) {
         finalizedNonces[account] = next
     }
 
-    /** Finalizes blocks past the era of everything signed so far, without including any of it. */
-    fun expire() {
-        finalizedHead += PERIOD.toBigInteger()
+    /** Finalizes [blocks], by default past the era of everything signed so far, without including any of it. */
+    fun expire(blocks: Int = PERIOD) {
+        finalizedHead += blocks.toBigInteger()
     }
 
     /** Fails when there is no connection to write the next extrinsic to. */
@@ -157,6 +159,7 @@ class ExtrinsicNode(private val runtime: RuntimeSnapshot? = null) {
 
         fun unconfirmed(hash: String) = "not confirmed: $hash"
         fun wentThrough(hash: String) = "went through: $hash"
+        fun unverified(hash: String) = "outcome unknown\n\n$hash"
         private fun id(number: Int) = byteArrayOf(4, (number shr 8).toByte(), number.toByte(), 7).toHexString(withPrefix = true)
         private fun hashOf(extrinsic: String) = extrinsic.fromHex().blake2b256().toHexString(withPrefix = true)
     }

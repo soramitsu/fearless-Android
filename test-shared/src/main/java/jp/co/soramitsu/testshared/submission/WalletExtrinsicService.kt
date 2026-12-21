@@ -52,11 +52,15 @@ fun ExtrinsicNode.finality(): FinalizedExtrinsicReader = mockk {
         val account = secondArg<ByteArray>().toHexString(withPrefix = false)
         FinalizedExtrinsicReader.FinalizedNonce(finalizedHead, this@finality.finalizedNonce(account))
     }
+    coEvery { search(any(), any(), any(), any(), any()) } answers {
+        FinalizedExtrinsicReader.SearchResult(mockk<FinalizedExtrinsicReader.Inclusion>().takeIf { secondArg<String>() in finalizedBytes }, null, 1)
+    }
 }
 
-/** The texts of the three outcomes, told apart by the constants of [ExtrinsicNode]. */
+/** The texts of the outcomes, told apart by the constants of [ExtrinsicNode]. */
 fun submissionMessages(): ResourceManager = mockk {
     every { getString(R.string.send_prior_unresolved) } returns ExtrinsicNode.UNRESOLVED
+    every { getString(R.string.send_solana_prior_unverified) } returns ExtrinsicNode.unverified("").trimEnd()
     every { getString(R.string.send_prior_went_through, *anyVararg()) } answers {
         ExtrinsicNode.wentThrough(secondArg<Array<Any>>().single().toString())
     }

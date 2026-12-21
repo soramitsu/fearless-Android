@@ -22,8 +22,9 @@ import kotlinx.coroutines.withContext
  * earlier one is resolved from the finalized head and then the account's nonce in that block: a used nonce means it
  * went through (or was replaced), reported once with [PriorSendWentThrough]; an unused nonce past its mortal era means
  * it never can, so the new one goes on; anything else, a failed lookup or another submission of the account that is
- * still running refuses with [PriorSendUnresolved]. An extrinsic that may have left the wallet without an
- * acknowledgement stays recorded and fails with [SendOutcomeUnknown] and its hash.
+ * still running refuses with [PriorSendUnresolved]. An earlier version could keep one without its nonce or without an
+ * era: when nothing can settle it any more it is reported once with [PriorSendUnverified]. An extrinsic that may have
+ * left the wallet without an acknowledgement stays recorded and fails with [SendOutcomeUnknown] and its hash.
  *
  * The failures carry the text for the user, so every screen that shows a failure's message tells them the truth.
  */
@@ -72,12 +73,13 @@ class AccountSubmissionGate(
                 earlier.unresolved(scope)
         }
         if (records.isEmpty()) return
-        val pending = records.map(HeldSubmission::pending)
+        val pending = records.map { record -> record.pending.copy(included = record.search?.let { wasIncluded(scope, it) } == true) }
         val decision = decideAccountSubmission(pending, if (pending.all { it.acknowledged }) null else finalizedNonce(scope))
         keepingUnresolved { decision.settled.forEach { records[it].settle() } }
         when (decision.action) {
             SendGateDecision.Action.SEND -> Unit
             SendGateDecision.Action.ALREADY_SENT -> throw wentThrough(requireNotNull(decision.hash))
+            SendGateDecision.Action.OUTCOME_UNKNOWN -> throw unverified(requireNotNull(decision.hash))
             // The others are EVM and TON decisions; an extrinsic is never signed again nor cancelled.
             SendGateDecision.Action.REFUSE, SendGateDecision.Action.RESEND_SAME, SendGateDecision.Action.CANCELLED -> throw unresolved()
         }
@@ -93,6 +95,16 @@ class AccountSubmissionGate(
         SubstrateGateLookup.Failed
     }
 
+    /** Looks where it would be: in the first blocks after it was signed. A miss, or a failure, proves nothing. */
+    private suspend fun wasIncluded(scope: AccountHoldJournal.Scope, search: InclusionSearch): Boolean = try {
+        val before = search.after.number + SEARCHED_BLOCKS.toBigInteger()
+        finality.search(scope.chainId, search.signedExtrinsic, before, SEARCHED_BLOCKS, search.after).inclusion != null
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        false
+    }
+
     /** A record that cannot be read or dropped may still be unresolved. */
     private inline fun <T> keepingUnresolved(storage: () -> T): T = try {
         storage()
@@ -105,6 +117,8 @@ class AccountSubmissionGate(
 
     private fun wentThrough(hash: String) =
         PriorSendWentThrough(hash, resources.getString(R.string.send_prior_went_through, hash))
+
+    private fun unverified(hash: String) = PriorSendUnverified(hash, resources.priorUnverifiedMessage(hash))
 
     private fun unknown(hash: String, cause: Throwable) =
         SendOutcomeUnknown(hash, resources.getString(R.string.signing_transaction_unconfirmed, hash), cause)
@@ -182,6 +196,7 @@ class AccountSubmissionGate(
     }
 
     private companion object {
+        const val SEARCHED_BLOCKS = 64
         val submissions = ConcurrentHashMap<String, Mutex>()
     }
 }

@@ -4,6 +4,7 @@ import jp.co.soramitsu.common.data.storage.Preferences
 import jp.co.soramitsu.common.submission.AccountHoldJournal
 import jp.co.soramitsu.common.submission.EarlierSubmissions
 import jp.co.soramitsu.common.submission.HeldSubmission
+import jp.co.soramitsu.common.submission.InclusionSearch
 import jp.co.soramitsu.common.submission.SubstratePendingSend
 import jp.co.soramitsu.core.extrinsic.mortality.ExtrinsicValidity
 import jp.co.soramitsu.core.rpc.FinalizedExtrinsicReader
@@ -123,18 +124,26 @@ class CrossChainSubmissionJournal(private val preferences: Preferences) : Earlie
 
     /**
      * The transfers an earlier version left unresolved. A settled plain one is dropped. A cross-chain one is only
-     * marked: it stays for its own screen, which has not told the user what became of it yet. One that a node
-     * acknowledged still holds the account until its nonce is final, as it did before the update.
+     * marked: it stays for its own screen. One that a node acknowledged still holds the account until it is settled, as
+     * it did before the update, but the user was told that it was sent, so settling it stops nothing.
+     *
+     * Version 1 kept no nonce: it is read from the signed bytes ([signedExtrinsicNonce]). One without a window was
+     * signed without an era, so only a used nonce or its bytes in a block settle it. It is not waited for without end:
+     * after [HELD_WITHOUT_ERA] blocks it is reported once as unknown and holds nothing any more.
      */
     override fun unresolved(scope: AccountHoldJournal.Scope): List<HeldSubmission> =
         heldBefore(scope.chainId, scope.accountId).map { record ->
+            val nonce = record.nonce ?: signedExtrinsicNonce(record.signedExtrinsic, record.scope.accountId, record.validity)
             HeldSubmission(
                 pending = SubstratePendingSend(
                     transactionHash = record.transactionHash,
-                    nonce = record.nonce,
-                    lastValidBlock = record.validity?.deathBlock?.minus(BigInteger.ONE),
-                    acknowledged = record.acknowledged && record.isPlainTransfer
+                    nonce = nonce,
+                    lastValidBlock = record.validity?.deathBlock?.minus(BigInteger.ONE) ?: (record.anchor.number + HELD_WITHOUT_ERA),
+                    acknowledged = record.acknowledged && record.isPlainTransfer,
+                    toldSent = record.acknowledged && !record.isPlainTransfer,
+                    withoutEra = record.validity == null
                 ),
+                search = InclusionSearch(record.signedExtrinsic, record.anchor).takeIf { nonce == null && record.validity == null },
                 settle = {
                     if (record.isPlainTransfer) release(record) else synchronized(storageLock) {
                         persist(record.scope, record, record.copy(heldByAccount = true))
@@ -341,6 +350,9 @@ class CrossChainSubmissionJournal(private val preferences: Preferences) : Earlie
         const val PREFIX = "wallet.crosschain.pending.v1."
         const val INCLUDED_PREFIX = "wallet.crosschain.included.v1."
         const val MAX_EXTRINSIC_LENGTH = 1_000_000
+
+        /** Blocks. No extrinsic with an era can outlast this on Polkadot or Kusama, which keep as many block hashes. */
+        val HELD_WITHOUT_ERA: BigInteger = BigInteger.valueOf(4_096)
         const val MAX_RECORD_LENGTH = 1_010_000
         val locks = ConcurrentHashMap<String, Mutex>()
         val storageLock = Any()

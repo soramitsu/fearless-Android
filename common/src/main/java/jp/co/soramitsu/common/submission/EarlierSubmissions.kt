@@ -1,7 +1,17 @@
 package jp.co.soramitsu.common.submission
 
+import jp.co.soramitsu.core.rpc.FinalizedExtrinsicReader
+
 /** One unresolved extrinsic of an account, and how to drop its record once it is settled. */
-class HeldSubmission(val pending: SubstratePendingSend, val settle: () -> Unit)
+class HeldSubmission(
+    val pending: SubstratePendingSend,
+    /** Set when neither a nonce nor an era can settle it, so that only its bytes in a finalized block can. */
+    val search: InclusionSearch? = null,
+    val settle: () -> Unit
+)
+
+/** The exact bytes to look for in the finalized blocks after [after], which was finalized before they were signed. */
+class InclusionSearch(val signedExtrinsic: String, val after: FinalizedExtrinsicReader.Anchor)
 
 /**
  * Unresolved extrinsics recorded outside [AccountHoldJournal]: those an earlier version of the app kept per wallet.
