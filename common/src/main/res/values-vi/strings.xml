@@ -1498,12 +1498,14 @@
     <string name="send_recent_payment">Thanh toán gần đây</string>
     <string name="send_pending_message">Chưa xác định được kết quả thanh toán này. Kiểm tra trạng thái hoặc gửi lại đúng thanh toán đó. Không tạo thanh toán thay thế.</string>
     <string name="send_pending_expired">Blockhash của thanh toán này đã hết hạn, nhưng thanh toán có thể đã được xử lý. Tiếp tục kiểm tra trạng thái hoặc trình khám phá. Fearless sẽ không ký thanh toán thay thế khi chưa biết kết quả.</string>
-    <string name="send_solana_not_sent">Thanh toán này không đến được mạng Solana, nên chưa có gì được gửi và không có tiền nào rời khỏi ví của bạn. Hãy kiểm tra kết nối và gửi lại.</string>
-    <string name="send_solana_refused">Mạng Solana đã từ chối thanh toán này trước khi chuyển tiếp, nên chưa có gì được gửi và không có tiền nào rời khỏi ví của bạn. Hãy xem lại thanh toán và thử lại.</string>
+    <string name="send_solana_not_sent">Thanh toán này không đến được mạng, nên chưa có gì được gửi và không có tiền nào rời khỏi ví của bạn. Hãy kiểm tra kết nối và gửi lại.</string>
+    <string name="send_solana_refused">Mạng đã từ chối thanh toán này trước khi chuyển tiếp, nên chưa có gì được gửi và không có tiền nào rời khỏi ví của bạn. Hãy xem lại thanh toán và thử lại.</string>
     <string name="send_solana_expired_not_sent">Thanh toán này đã hết hạn trước khi mạng ghi nhận, nên chưa có gì được gửi và không có tiền nào rời khỏi ví của bạn. Bạn có thể tạo thanh toán mới.</string>
     <string name="send_solana_payment_unverified">Fearless không thể xác minh thanh toán này đã được xử lý hay chưa và đã ngừng theo dõi nó. Hãy kiểm tra số dư và trình khám phá trước khi gửi lại.</string>
     <string name="send_solana_prior_expired">Một thanh toán trước đó đã hết hạn trước khi mạng ghi nhận, nên chưa có gì được gửi cho thanh toán đó. Thanh toán này chưa được gửi. Hãy xem lại và xác nhận lần nữa.</string>
     <string name="send_solana_prior_unverified">Fearless không thể xác minh thanh toán trước đó đã được xử lý hay chưa và đã ngừng theo dõi nó. Hãy kiểm tra số dư và trình khám phá trước khi gửi lại. Thanh toán này chưa được gửi.</string>
+    <string name="send_bitcoin_replaced">Một giao dịch khác đã được xác nhận đã dùng số coin của thanh toán này, nên thanh toán này sẽ không bao giờ được xác nhận. Chưa có gì được gửi bằng thanh toán này. Hãy kiểm tra số dư và tạo thanh toán mới.</string>
+    <string name="send_bitcoin_prior_replaced">Một giao dịch khác đã được xác nhận đã dùng số coin của một thanh toán trước đó, nên thanh toán đó sẽ không bao giờ được xác nhận và chưa có gì được gửi. Thanh toán này chưa được gửi. Hãy xem lại và xác nhận lần nữa.</string>
     <string name="send_confirmed_message">Thanh toán này đã được mạng xác nhận.</string>
     <string name="send_failed_message">Mạng báo thanh toán này thất bại. Giao dịch gốc vẫn được giữ lại.</string>
     <string name="send_check_status">Kiểm tra trạng thái</string>

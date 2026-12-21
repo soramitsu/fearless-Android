@@ -1615,12 +1615,14 @@
     <string name="send_recent_payment">Pagamento recente</string>
     <string name="send_pending_message">O resultado deste pagamento ainda é desconhecido. Verifique o estado ou reenvie o mesmo pagamento. Não crie um pagamento substituto.</string>
     <string name="send_pending_expired">O blockhash deste pagamento expirou, mas ele pode já ter sido processado. Continue verificando o estado ou o explorador. A Fearless não assinará um substituto enquanto o resultado for desconhecido.</string>
-    <string name="send_solana_not_sent">Este pagamento não chegou à rede Solana, então nada foi enviado e nada saiu da sua carteira. Verifique sua conexão e envie novamente.</string>
-    <string name="send_solana_refused">A rede Solana recusou este pagamento antes de retransmiti-lo, então nada foi enviado e nada saiu da sua carteira. Revise o pagamento e tente novamente.</string>
+    <string name="send_solana_not_sent">Este pagamento não chegou à rede, então nada foi enviado e nada saiu da sua carteira. Verifique sua conexão e envie novamente.</string>
+    <string name="send_solana_refused">A rede recusou este pagamento antes de retransmiti-lo, então nada foi enviado e nada saiu da sua carteira. Revise o pagamento e tente novamente.</string>
     <string name="send_solana_expired_not_sent">Este pagamento expirou antes de a rede registrá-lo, então nada foi enviado e nada saiu da sua carteira. Você pode fazer um novo pagamento.</string>
     <string name="send_solana_payment_unverified">A Fearless não conseguiu verificar se este pagamento foi processado e deixou de acompanhá-lo. Verifique seu saldo e o explorador antes de enviar novamente.</string>
     <string name="send_solana_prior_expired">Um pagamento anterior expirou antes de a rede registrá-lo, então nada foi enviado por ele. Este pagamento ainda não foi enviado. Revise-o e confirme novamente.</string>
     <string name="send_solana_prior_unverified">A Fearless não conseguiu verificar se um pagamento anterior foi processado e deixou de acompanhá-lo. Verifique seu saldo e o explorador antes de enviar novamente. Este pagamento ainda não foi enviado.</string>
+    <string name="send_bitcoin_replaced">Outra transação confirmada gastou as moedas deste pagamento, então ele nunca poderá ser confirmado. Nada foi enviado por ele. Verifique seu saldo e faça um novo pagamento.</string>
+    <string name="send_bitcoin_prior_replaced">Outra transação confirmada gastou as moedas de um pagamento anterior, então ele nunca poderá ser confirmado e nada foi enviado por ele. Este pagamento ainda não foi enviado. Revise-o e confirme novamente.</string>
     <string name="send_confirmed_message">Este pagamento foi confirmado pela rede.</string>
     <string name="send_failed_message">A rede informou que este pagamento falhou. A transação original foi preservada.</string>
     <string name="send_check_status">Verificar estado</string>

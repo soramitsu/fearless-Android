@@ -80,7 +80,7 @@ class NativeSendExecutor(
         } catch (proof: NativeSendNeverLandedException) {
             // Only the first submission can prove that no node has the payment. A refused retry proves nothing
             // about earlier attempts, which stay pending until the chain decides.
-            if (firstSubmission && proof.reason != NativeSendNeverLandedException.Reason.EXPIRED) {
+            if (firstSubmission && proof.reason in listOf(NativeSendNeverLandedException.Reason.NOT_SENT, NativeSendNeverLandedException.Reason.REFUSED)) {
                 release(payment, requireCurrentWallet, verified = true)
                 throw NativeSendException(
                     if (proof.reason == NativeSendNeverLandedException.Reason.NOT_SENT) NativeSendException.Code.PAYMENT_NOT_SENT
@@ -99,9 +99,9 @@ class NativeSendExecutor(
     private class Observed(val payment: PendingWalletSend, val expired: Boolean = false)
 
     /**
-     * Settles a pending payment that the network decided. An expiry follows [decideExpiry]: a release ends the call,
-     * because these bytes can never be sent again and a different payment may proceed only once the user, who now
-     * knows, confirms it again.
+     * Settles a pending payment that the network decided. An expiry follows [decideExpiry], and one whose coins a
+     * confirmed transaction spent can never land. A release ends the call, because these bytes can never be sent again
+     * and a different payment may proceed only once the user, who now knows, confirms it again.
      */
     private suspend fun observe(
         quoteId: String?,
@@ -112,7 +112,8 @@ class NativeSendExecutor(
         val state = try {
             safely { status(pending) }
         } catch (proof: NativeSendNeverLandedException) {
-            val decision = decideExpiry(pending.expiryVerifiable(nowMillis()), proof.corroborated)
+            val replaced = proof.reason == NativeSendNeverLandedException.Reason.REPLACED
+            val decision = if (replaced) ExpiryDecision.RELEASE_EXPIRED else decideExpiry(pending.expiryVerifiable(nowMillis()), proof.corroborated)
             if (decision == ExpiryDecision.KEEP_PENDING) {
                 requireCurrentWallet()
                 return Observed(pending, expired = true)
@@ -121,6 +122,8 @@ class NativeSendExecutor(
             release(pending, requireCurrentWallet, verified)
             throw NativeSendException(
                 when {
+                    replaced && pending.quoteId == quoteId -> NativeSendException.Code.PAYMENT_REPLACED
+                    replaced -> NativeSendException.Code.PRIOR_PAYMENT_REPLACED
                     pending.quoteId == quoteId && verified -> NativeSendException.Code.PAYMENT_EXPIRED
                     pending.quoteId == quoteId -> NativeSendException.Code.PAYMENT_UNVERIFIED
                     verified -> NativeSendException.Code.PRIOR_PAYMENT_EXPIRED
@@ -167,7 +170,7 @@ class NativeSendExecutor(
 
 /** What an expiry with no trace of the payment allows. */
 enum class ExpiryDecision {
-    /** Two hosts proved it while they still hold the history: nothing left the wallet. */
+    /** Proven, for an expiry by two hosts while they still hold the history: nothing left the wallet. */
     RELEASE_EXPIRED,
 
     /** One host's empty lookup can come from a backend without that history, and a second one can still check it. */

@@ -13,12 +13,15 @@ class WalletProviderPool(private val nowMillis: () -> Long = { System.nanoTime()
     /**
      * Tries each eligible endpoint once. Cancellation and deterministic request failures never retry.
      * Broadcast callers must pass exactly the same signed bytes to every attempt. An endpoint for which [sticky]
-     * is false can serve a call but never becomes the preferred one, for example a rate-limited last resort.
+     * is false can serve a call but never becomes the preferred one, for example a rate-limited last resort. A
+     * transient failure for which [coolsDown] is false is the endpoint's answer: the next one is asked, and this one
+     * stays available.
      */
     suspend fun <T> execute(
         endpoints: List<String>,
         isTransient: (Throwable) -> Boolean = { false },
         sticky: (String) -> Boolean = { true },
+        coolsDown: (Throwable) -> Boolean = { true },
         operation: suspend (String) -> T
     ): T {
         require(endpoints.isNotEmpty() && endpoints.size <= MAX_ENDPOINTS)
@@ -44,6 +47,8 @@ class WalletProviderPool(private val nowMillis: () -> Long = { System.nanoTime()
                 val transient = error is IOException || http?.code() == 408 || http?.code() == 429 ||
                     http?.code() in 500..599 || isTransient(error)
                 if (!transient) throw error
+                lastFailure = error
+                if (!coolsDown(error)) continue
                 val cooldown = if (http?.code() == 429) {
                     http.response()?.headers()?.get("Retry-After")?.toLongOrNull()
                         ?.coerceIn(1, MAX_RATE_LIMIT_SECONDS)?.times(1_000) ?: DEFAULT_RATE_LIMIT_MILLIS
@@ -55,7 +60,6 @@ class WalletProviderPool(private val nowMillis: () -> Long = { System.nanoTime()
                     if (blockedUntil.size >= MAX_TRACKED_ENDPOINTS) blockedUntil.remove(blockedUntil.keys.first())
                     blockedUntil[endpoint] = nowMillis() + cooldown
                 }
-                lastFailure = error
             }
         }
         throw lastFailure ?: WalletProviderUnavailableException()

@@ -3,6 +3,8 @@ package jp.co.soramitsu.wallet.impl.data.repository.tranfser
 import jp.co.soramitsu.account.api.domain.interfaces.AccountRepository
 import jp.co.soramitsu.account.api.domain.model.address
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinIndexerClient
+import jp.co.soramitsu.common.data.network.bitcoin.BitcoinPaymentState
+import jp.co.soramitsu.common.data.network.bitcoin.paymentState
 import jp.co.soramitsu.common.data.network.send.PendingWalletSend
 import jp.co.soramitsu.common.data.network.send.WalletSendAccount
 import jp.co.soramitsu.common.data.network.send.WalletSendJournal
@@ -82,12 +84,16 @@ class NativeSendRecovery @Inject constructor(
                 if (payment.state != PendingWalletSend.State.Pending) return
                 requireCurrent(expected, chain)
                 var expiredUnseen = false
+                var replaced = false
                 var corroborated = false
                 val observed = safely {
                     when (payment.kind) {
-                        PendingWalletSend.Kind.Bitcoin -> bitcoin.transactionStatus(payment.transactionId,
-                            requireNotNull(chain.universalWalletBitcoinIndexerNetwork()), bitcoinUrl(chain))
-                            ?.takeIf { it.confirmed }?.let { PendingWalletSend.State.Confirmed }
+                        PendingWalletSend.Kind.Bitcoin -> when (bitcoin.paymentState(payment.transactionId, payment.signedPayload,
+                            requireNotNull(chain.universalWalletBitcoinIndexerNetwork()), bitcoinUrl(chain))) {
+                            BitcoinPaymentState.CONFIRMED -> PendingWalletSend.State.Confirmed
+                            BitcoinPaymentState.UNDECIDED -> null
+                            BitcoinPaymentState.REPLACED -> null.also { replaced = true }
+                        }
                         PendingWalletSend.Kind.Solana -> when (val outcome = requireNotNull(rpc).signatureOutcome(payment.transactionId,
                             requireNotNull(payment.lastValidBlockHeight))) {
                             is SolanaSignatureOutcome.Seen -> outcome.status.takeIf { it.isConfirmed }
@@ -99,10 +105,12 @@ class NativeSendRecovery @Inject constructor(
                 }
                 requireCurrent(expected, chain)
                 if (observed != null) payment = journal.settle(payment, observed)
-                else if (expiredUnseen) {
+                else if (expiredUnseen || replaced) {
                     // Final past its blockhash height with no trace: it can't land any more. Until a second host proves
-                    // it, or none can any longer, the payment stays pending. A release closes the row first.
-                    val decision = decideExpiry(payment.expiryVerifiable(System.currentTimeMillis()), corroborated)
+                    // it, or none can any longer, the payment stays pending. One whose coins a confirmed transaction
+                    // spent never can. A release closes the row first.
+                    val decision = if (replaced) ExpiryDecision.RELEASE_EXPIRED
+                        else decideExpiry(payment.expiryVerifiable(System.currentTimeMillis()), corroborated)
                     provenExpired = true
                     if (decision == ExpiryDecision.KEEP_PENDING) return
                     val verified = decision == ExpiryDecision.RELEASE_EXPIRED

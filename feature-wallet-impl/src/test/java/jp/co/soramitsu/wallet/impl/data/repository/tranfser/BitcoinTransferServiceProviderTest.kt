@@ -87,6 +87,7 @@ import kotlinx.coroutines.async
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import jp.co.soramitsu.common.utils.v4r2tonAddress
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -1198,6 +1199,108 @@ class BitcoinTransferServiceProviderTest {
         assertEquals(NativeSendException.Code.PAYMENT_PENDING, (second as? NativeSendException)?.code)
         assertEquals(first, (second as NativeSendException).transactionId)
         assertEquals(1, client.broadcastCalls)
+    }
+
+    /** Quotes with the canned client, while broadcast and status go through the production client to [services]. */
+    private inner class BitcoinSender(
+        val services: EsploraServices,
+        val journal: WalletSendJournal = WalletSendJournal(jp.co.soramitsu.testshared.InMemoryKeyringPreferences()),
+        walletId: Long = 1
+    ) {
+        private val chain = bitcoinChain()
+        val scope = "$walletId:${chain.id.length}:${chain.id}"
+        private val service = provider(accountRepository(bitcoinMetaAccount(chain).copy(id = walletId), MNEMONIC),
+            bitcoinIndexerClient = object : BitcoinIndexerClient by services.client {
+                private val quotes = FakeBitcoinIndexerClient()
+                override suspend fun address(address: String, network: BitcoinIndexerRoutes.Network, baseUrl: String?) = quotes.address(address, network, baseUrl)
+                override suspend fun utxos(address: String, network: BitcoinIndexerRoutes.Network, baseUrl: String?) = quotes.utxos(address, network, baseUrl)
+                override suspend fun feeEstimates(network: BitcoinIndexerRoutes.Network, baseUrl: String?) = quotes.feeEstimates(network, baseUrl)
+            }, journal = journal).provide(chain)
+        fun review(amount: String = "0.0005") =
+            Transfer(MAINNET_ADDRESS, MAINNET_RECIPIENT, BigDecimal(amount), chain.assets.single(), quoteId = UUID.randomUUID().toString())
+        suspend fun send(intent: Transfer = review()) = runCatching { service.transfer(intent.copy(estimateFee = service.getTransferFee(intent))) }
+        val record get() = journal.read(scope)
+    }
+
+    private val Result<String>.sendError get() = exceptionOrNull() as? NativeSendException
+
+    @Test fun `bitcoin payment that every service refused is released and the next one goes out`() = kotlinx.coroutines.test.runTest {
+        // Its coin was spent on another device: no service takes it, and no block or mempool has it.
+        val wallet = BitcoinSender(EsploraServices())
+        val refused = wallet.send()
+        assertEquals(NativeSendException.Code.PAYMENT_REFUSED, refused.sendError?.code)
+        assertNull(wallet.record)
+        assertEquals(listOf("blockstream.info", "mempool.space"), wallet.services.broadcasts.map { it.first })
+        wallet.services.onBroadcast = { 200 to requireNotNull(wallet.record).transactionId }
+        val sent = wallet.send(wallet.review("0.0004")).getOrThrow()
+        assertEquals(sent, wallet.record?.transactionId); assertNotEquals(refused.sendError?.transactionId, sent)
+        assertEquals(3, wallet.services.broadcasts.size)
+
+        // No service could be reached at all.
+        val offline = BitcoinSender(EsploraServices().apply { onBroadcast = { throw java.net.UnknownHostException(it) } })
+        assertEquals(NativeSendException.Code.PAYMENT_NOT_SENT, offline.send().sendError?.code)
+        assertNull(offline.record)
+    }
+
+    @Test fun `bitcoin payment that one service may have taken stays pending whatever the other one says`() = kotlinx.coroutines.test.runTest {
+        val answers = listOf<(String) -> Pair<Int, String>>(
+            { if (it == "blockstream.info") throw java.net.SocketTimeoutException("timeout") else EsploraServices.REFUSED },
+            { if (it == "blockstream.info") EsploraServices.REFUSED else throw java.net.SocketTimeoutException("timeout") },
+            { if (it == "blockstream.info") EsploraServices.REFUSED else 503 to "" },
+            { if (it == "blockstream.info") EsploraServices.REFUSED else 400 to "txn-already-in-mempool" })
+        for (answer in answers) {
+            val wallet = BitcoinSender(EsploraServices().apply { onBroadcast = answer })
+            val first = wallet.review()
+            val sent = wallet.send(first).getOrThrow()
+            assertEquals(PendingWalletSend.State.Pending, wallet.record?.state); assertEquals(sent, wallet.record?.transactionId)
+            // Now every service refuses it, which says nothing about the first time, and a different payment has to wait.
+            wallet.services.onBroadcast = { EsploraServices.REFUSED }
+            assertEquals(sent, wallet.send(first).getOrThrow())
+            val before = wallet.services.broadcasts.size
+            assertEquals(NativeSendException.Code.PAYMENT_PENDING, wallet.send(wallet.review("0.0004")).sendError?.code)
+            assertEquals(before, wallet.services.broadcasts.size); assertEquals(sent, wallet.record?.transactionId)
+            assertEquals(1, wallet.services.broadcasts.map { it.second }.distinct().size)
+        }
+        // Every service refused it, but one lists it: it is out.
+        val seen = BitcoinSender(EsploraServices())
+        seen.services.onBroadcast = { seen.services.found["/tx/${seen.record!!.transactionId}/status"] = """{"confirmed":false}"""; EsploraServices.REFUSED }
+        val listed = seen.send().getOrThrow()
+        assertEquals(listed, seen.record?.transactionId); assertEquals(PendingWalletSend.State.Pending, seen.record?.state)
+    }
+
+    @Test fun `bitcoin payment whose coin a confirmed transaction spent is released once in every wallet with the key`() = kotlinx.coroutines.test.runTest {
+        for (walletId in listOf(1L, 2L)) {
+            val services = EsploraServices().apply { onBroadcast = { throw java.net.SocketTimeoutException("timeout") } }
+            val recorded = BitcoinSender(services); val wallet = BitcoinSender(services, recorded.journal, walletId)
+            val lost = recorded.send().getOrThrow()
+            // The other transaction is only in the mempool: a miner can still take either of them.
+            services.spend(TXID, 1, by = "33".repeat(32), confirmed = false)
+            assertEquals(NativeSendException.Code.PAYMENT_PENDING, wallet.send(wallet.review("0.0004")).sendError?.code)
+            assertEquals(lost, recorded.record?.transactionId)
+            services.spend(TXID, 1, by = "33".repeat(32), confirmed = true)
+            val before = services.broadcasts.size
+            val released = wallet.send(wallet.review("0.0004")).sendError
+            assertEquals("PRIOR_PAYMENT_REPLACED", released?.code?.name); assertEquals(lost, released?.transactionId)
+            assertNull(recorded.record); assertEquals(before, services.broadcasts.size)
+            services.found.clear()
+            services.onBroadcast = { 200 to requireNotNull(wallet.record).transactionId }
+            assertEquals(wallet.send(wallet.review("0.0004")).getOrThrow(), wallet.record?.transactionId)
+            assertEquals(before + 1, services.broadcasts.size)
+        }
+    }
+
+    @Test fun `bitcoin payment that spent its own coin was sent and is never called replaced`() = kotlinx.coroutines.test.runTest {
+        val wallet = BitcoinSender(EsploraServices().apply { onBroadcast = { throw java.net.SocketTimeoutException("timeout") } })
+        val first = wallet.review(); val sent = wallet.send(first).getOrThrow()
+        wallet.services.spend(TXID, 1, by = sent, confirmed = false)
+        assertEquals(sent, wallet.send(first).getOrThrow()); assertEquals(PendingWalletSend.State.Pending, wallet.record?.state)
+        wallet.services.spend(TXID, 1, by = sent, confirmed = true)
+        assertEquals(sent, wallet.send(first).getOrThrow()); assertEquals(PendingWalletSend.State.Confirmed, wallet.record?.state)
+        // The same review again when another transaction took the coin: that payment is over and nothing is sent.
+        val replaced = BitcoinSender(EsploraServices().apply { onBroadcast = { throw java.net.SocketTimeoutException("timeout") } })
+        val lost = replaced.review(); replaced.send(lost).getOrThrow()
+        replaced.services.spend(TXID, 1, by = "33".repeat(32), confirmed = true)
+        assertEquals("PAYMENT_REPLACED", replaced.send(lost).sendError?.code?.name); assertNull(replaced.record)
     }
 
     @Test fun `solana payment found expired before a new one stops that call and the next confirmation sends`() = kotlinx.coroutines.test.runTest {

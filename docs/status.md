@@ -1,3 +1,9 @@
+## Android Bitcoin payment that can never confirm — 21 December 2026
+
+A Bitcoin payment that can never confirm no longer holds its account for good. When every service definitely refused the first broadcast, or none could be reached, and no service lists the transaction, the payment is released and shown as not sent. When a different transaction that is in a block spent one of its coins, it is released once with its own text and the next confirmation sends; this applies to a payment recorded by another wallet with the same key and in Recent payment too. Previously only a confirmation ended a record, so a payment whose coin had been spent on another device refused every later one.
+
+A timeout, a server error or an unreadable reply from any service, a service that already has the transaction, a competing transaction that is only in the mempool, and a refused retry all keep the payment pending. A payment that waits at a low fee can still only be sent again unchanged.
+
 ## Android cross-chain records of earlier versions — 21 December 2026
 
 A cross-chain transfer that an earlier version recorded no longer holds its account for good. Such a record has no nonce, so after the update every other operation of the account on that network was refused, in every wallet, until the transfer's own screen settled it; a wallet deleted and imported again had no such screen. The nonce is now read from the signed bytes in the record, and the finalized nonce or the end of the validity window settles it as for any other transaction. Bytes that do not match the record are reported once as an unknown outcome when the window has ended, and the next confirmation sends. A transfer that a node accepted was already shown as sent, so settling it stops nothing. The transfer's own screen still shows it.

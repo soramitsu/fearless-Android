@@ -58,6 +58,8 @@ class NativeSendPresentationTest {
         assertEquals(R.string.send_solana_payment_unverified, NativeSendError.message(NativeSendException(NativeSendException.Code.PAYMENT_UNVERIFIED)))
         assertEquals(R.string.send_solana_prior_expired, NativeSendError.message(NativeSendException(NativeSendException.Code.PRIOR_PAYMENT_EXPIRED)))
         assertEquals(R.string.send_solana_prior_unverified, NativeSendError.message(NativeSendException(NativeSendException.Code.PRIOR_PAYMENT_UNVERIFIED)))
+        assertEquals(R.string.send_bitcoin_replaced, NativeSendError.message(NativeSendException(NativeSendException.Code.PAYMENT_REPLACED)))
+        assertEquals(R.string.send_bitcoin_prior_replaced, NativeSendError.message(NativeSendException(NativeSendException.Code.PRIOR_PAYMENT_REPLACED)))
         assertEquals(R.string.send_storage_unavailable, NativeSendError.message(WalletSendJournalException(WalletSendJournalException.Code.CORRUPT_RECORD)))
         assertEquals(R.string.fee_calculation_error, NativeSendError.message(IllegalArgumentException("untrusted provider text")))
         // Every declared protocol code has a safe resource mapping, including future generic failures.

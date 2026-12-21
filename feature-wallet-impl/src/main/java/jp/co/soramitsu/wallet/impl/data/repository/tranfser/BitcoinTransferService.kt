@@ -2,12 +2,15 @@ package jp.co.soramitsu.wallet.impl.data.repository.tranfser
 
 import jp.co.soramitsu.core.utils.toLongExact
 import jp.co.soramitsu.account.api.domain.interfaces.AccountRepository
+import jp.co.soramitsu.common.data.network.bitcoin.BitcoinBroadcastFailure
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinIndexerClient
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinIndexerRoutes
+import jp.co.soramitsu.common.data.network.bitcoin.BitcoinPaymentState
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinSendPlanner
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinSendRequest
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinSendService
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinSpendableAccountScanner
+import jp.co.soramitsu.common.data.network.bitcoin.paymentState
 import jp.co.soramitsu.common.data.network.send.ReviewedWalletSend
 import jp.co.soramitsu.common.data.network.send.PendingWalletSend
 import jp.co.soramitsu.common.data.network.send.WalletSendJournal
@@ -117,11 +120,28 @@ class BitcoinTransferService(
                 PendingWalletSend.Kind.Bitcoin, signed.transaction.txid, signed.transaction.txHex, quoted.plan.feeSats.toString(), "0", null,
                 System.currentTimeMillis(), reviewed = ReviewedWalletSend(chain.id, chain.name, binding.assetId, binding.currencyId,
                     transfer.chainAsset.symbol, binding.precision, binding.sender, binding.recipient, quoted.plan.amountSats.toString()))
-        }, submit = { retained ->
-            val response = client.broadcastTransaction(retained.signedPayload, network, baseUrl).trim().lowercase()
-            require(response == retained.transactionId)
-        }, status = { retained ->
-            client.transactionStatus(retained.transactionId, network, baseUrl)?.takeIf { it.confirmed }?.let { PendingWalletSend.State.Confirmed }
+        }, submit = ::submit, status = { retained ->
+            when (client.paymentState(retained.transactionId, retained.signedPayload, network, baseUrl)) {
+                BitcoinPaymentState.CONFIRMED -> PendingWalletSend.State.Confirmed
+                BitcoinPaymentState.UNDECIDED -> null
+                BitcoinPaymentState.REPLACED -> throw NativeSendNeverLandedException(NativeSendNeverLandedException.Reason.REPLACED)
+            }
         })
+    }
+
+    private suspend fun submit(retained: PendingWalletSend) {
+        val response = try {
+            client.broadcastTransaction(retained.signedPayload, network, baseUrl)
+        } catch (failure: BitcoinBroadcastFailure) {
+            throw when (failure.outcome) {
+                BitcoinBroadcastFailure.Outcome.NOT_SENT -> NativeSendNeverLandedException(NativeSendNeverLandedException.Reason.NOT_SENT)
+                // Refused by every service that was asked. A lookup that fails, or finds it, leaves the payment in doubt.
+                BitcoinBroadcastFailure.Outcome.REFUSED -> if (client.transactionStatus(retained.transactionId, network, baseUrl) == null) {
+                    NativeSendNeverLandedException(NativeSendNeverLandedException.Reason.REFUSED)
+                } else failure
+                BitcoinBroadcastFailure.Outcome.AMBIGUOUS -> failure
+            }
+        }
+        require(response.trim().lowercase() == retained.transactionId)
     }
 }

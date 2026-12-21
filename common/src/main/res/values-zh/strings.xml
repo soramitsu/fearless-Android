@@ -1539,12 +1539,14 @@
     <string name="send_recent_payment">最近付款</string>
     <string name="send_pending_message">此付款的结果尚未确定。请检查状态或重新提交同一笔付款。请勿创建替代付款。</string>
     <string name="send_pending_expired">此付款的区块哈希已过期，但付款可能已经完成。请继续检查状态或区块浏览器。结果未知时，Fearless 不会签署替代付款。</string>
-    <string name="send_solana_not_sent">此付款未到达 Solana 网络，因此没有发送任何内容，您的钱包也没有资金转出。请检查网络连接后重新发送。</string>
-    <string name="send_solana_refused">Solana 网络在转发之前拒绝了此付款，因此没有发送任何内容，您的钱包也没有资金转出。请检查付款后重试。</string>
+    <string name="send_solana_not_sent">此付款未到达网络，因此没有发送任何内容，您的钱包也没有资金转出。请检查网络连接后重新发送。</string>
+    <string name="send_solana_refused">网络在转发之前拒绝了此付款，因此没有发送任何内容，您的钱包也没有资金转出。请检查付款后重试。</string>
     <string name="send_solana_expired_not_sent">此付款在网络记录之前已过期，因此没有发送任何内容，您的钱包也没有资金转出。您可以发起新的付款。</string>
     <string name="send_solana_payment_unverified">Fearless 无法确认此付款是否已完成，已停止跟踪。再次发送之前，请检查您的余额和区块浏览器。</string>
     <string name="send_solana_prior_expired">之前的一笔付款在网络记录之前已过期，因此该付款没有发送任何内容。此付款尚未发送。请检查后再次确认。</string>
     <string name="send_solana_prior_unverified">Fearless 无法确认之前的一笔付款是否已完成，已停止跟踪。再次发送之前，请检查您的余额和区块浏览器。此付款尚未发送。</string>
+    <string name="send_bitcoin_replaced">另一笔已确认的交易花费了此付款所需的币，因此此付款永远无法确认，也没有发送任何内容。请查看余额并发起新的付款。</string>
+    <string name="send_bitcoin_prior_replaced">另一笔已确认的交易花费了之前一笔付款所需的币，因此那笔付款永远无法确认，也没有发送任何内容。此付款尚未发送。请检查后再次确认。</string>
     <string name="send_confirmed_message">此付款已获得网络确认。</string>
     <string name="send_failed_message">网络报告此付款失败。原始交易仍已保留。</string>
     <string name="send_check_status">检查状态</string>

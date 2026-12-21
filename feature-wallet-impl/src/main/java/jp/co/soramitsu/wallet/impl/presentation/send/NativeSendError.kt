@@ -26,6 +26,8 @@ object NativeSendError {
             NativeSendException.Code.PAYMENT_REFUSED -> R.string.send_solana_refused
             NativeSendException.Code.PAYMENT_EXPIRED -> R.string.send_solana_expired_not_sent
             NativeSendException.Code.PAYMENT_UNVERIFIED -> R.string.send_solana_payment_unverified
+            NativeSendException.Code.PAYMENT_REPLACED -> R.string.send_bitcoin_replaced
+            NativeSendException.Code.PRIOR_PAYMENT_REPLACED -> R.string.send_bitcoin_prior_replaced
             NativeSendException.Code.PRIOR_PAYMENT_EXPIRED -> R.string.send_solana_prior_expired
             NativeSendException.Code.PRIOR_PAYMENT_UNVERIFIED -> R.string.send_solana_prior_unverified
             else -> R.string.fee_calculation_error

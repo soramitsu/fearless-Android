@@ -10,6 +10,7 @@ import com.google.gson.JsonPrimitive
 import jp.co.soramitsu.common.model.UniversalWalletRegistry
 import jp.co.soramitsu.common.data.network.WalletProviderPool
 import jp.co.soramitsu.common.data.network.WalletProviderUnavailableException
+import jp.co.soramitsu.common.data.network.neverConnected
 import jp.co.soramitsu.common.utils.SolanaTransactionSigner
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
@@ -17,11 +18,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import retrofit2.HttpException
-import java.net.ConnectException
-import java.net.NoRouteToHostException
-import java.net.UnknownHostException
 import java.util.concurrent.atomic.AtomicLong
-import javax.net.ssl.SSLHandshakeException
 import java.math.BigInteger
 import java.net.MalformedURLException
 import java.net.URL
@@ -454,8 +451,7 @@ class RetrofitSolanaRpcClient(
     /** An answer given before the request reached a node: an HTTP refusal or a connection that was never made. */
     private fun refusedBeforeSending(error: Throwable): Boolean = when (error) {
         is HttpException -> error.code() in HTTP_CLIENT_ERRORS && error.code() != HTTP_REQUEST_TIMEOUT && error.code() != HTTP_TOO_MANY_REQUESTS
-        is UnknownHostException, is ConnectException, is NoRouteToHostException, is SSLHandshakeException -> true
-        else -> false
+        else -> error.neverConnected()
     }
 
     private fun isAlreadyProcessed(error: SolanaJsonRpcErrorPayload): Boolean =

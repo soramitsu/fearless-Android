@@ -287,6 +287,30 @@ class NativeSendRecoveryTest {
         }
     }
 
+    @Test fun `Bitcoin payment whose coin a confirmed transaction spent is released and its history row closed`() = runTest {
+        val coin = "22".repeat(32); val other = "33".repeat(32)
+        for (viewer in listOf(1L, 2L)) {
+            val services = EsploraServices()
+            val f = Fixture(client = services.client); f.initialize()
+            // One input, coin:1, and one output.
+            val original = f.journal.retain(f.scope, f.payment().copy(signedPayload = "0200000001" + coin + "01000000" + "00" + "fdffffff" + "01" + "00".repeat(9) + "00000000"))
+            val row = f.historyRow(original).copy(address = MAINNET_ADDRESS)
+            whenever(f.operations.getOperation(original.transactionId)).thenReturn(row)
+            whenever(f.accounts.getSelectedMetaAccount()).thenReturn(f.wallet.copy(id = viewer))
+            val handle = requireNotNull(f.recovery.peek(f.chain.id, viewer))
+            // A competing transaction that is only in the mempool can still lose.
+            services.spend(coin, 1, by = other, confirmed = false)
+            val waiting = f.recovery.refresh(handle, retry = false)
+            assertEquals(PendingWalletSend.State.Pending, waiting.state); assertFalse(waiting.notSent || waiting.expired)
+            assertEquals(original, f.journal.read(f.scope)); verify(f.operations, never()).insert(any<OperationLocal>())
+            services.spend(coin, 1, by = other, confirmed = true)
+            val released = f.recovery.refresh(handle, retry = true)
+            assertTrue(released.notSent); assertFalse(released.unverified)
+            assertNull(f.journal.read(f.scope)); assertNull(f.recovery.peek(f.chain.id, viewer)); assertEquals(emptyList<Any>(), services.broadcasts)
+            verify(f.operations).insert(row.copy(status = OperationLocal.Status.FAILED))
+        }
+    }
+
     @Test fun `a wallet's own pending payment is shown first and another account's never`() = runTest {
         val f = Fixture(); f.initialize(); val first = f.journal.retain(f.scope, f.payment())
         val scope = "2:${f.chain.id.length}:${f.chain.id}"
@@ -304,7 +328,7 @@ class NativeSendRecoveryTest {
         assertEquals(own.transactionId, f.recovery.peek(f.chain.id, 2)?.transactionId)
     }
 
-    private class Fixture(val isSolana: Boolean = false, alias: Boolean = false) {
+    private class Fixture(val isSolana: Boolean = false, alias: Boolean = false, client: BitcoinIndexerClient? = null) {
         val chain = (if (isSolana) solanaChain() else bitcoinChain()).let { original ->
             if (alias) original.copy(id = "solana-audit-alias", assets = original.assets.map { it.copy(chainId = "solana-audit-alias") }) else original
         }
@@ -327,7 +351,7 @@ class NativeSendRecoveryTest {
         val solana = mock(SolanaRpcClient::class.java)
         val operations = mock(OperationDao::class.java)
         val journal = WalletSendJournal(preferences)
-        val recovery = NativeSendRecovery(accounts, registry, bitcoin, solana, preferences, operations, SendPausePolicy.Unrestricted)
+        val recovery = NativeSendRecovery(accounts, registry, client ?: bitcoin, solana, preferences, operations, SendPausePolicy.Unrestricted)
         val signedAt = System.currentTimeMillis()
         fun historyRow(payment: PendingWalletSend) = OperationLocal.manualTransfer(hash = payment.transactionId, address = SOLANA_ADDRESS,
             chainAssetId = "SOL", chainId = chain.id, amount = java.math.BigInteger.ONE, senderAddress = SOLANA_ADDRESS,

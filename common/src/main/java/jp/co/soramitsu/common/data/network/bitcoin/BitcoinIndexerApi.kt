@@ -23,6 +23,9 @@ interface BitcoinIndexerApi {
     @GET
     suspend fun getTransactionStatus(@Url url: String): BitcoinEsploraTxStatus
 
+    @GET
+    suspend fun getOutspend(@Url url: String): BitcoinEsploraOutspend
+
     @Headers("Content-Type: text/plain")
     @POST
     suspend fun broadcastTransaction(

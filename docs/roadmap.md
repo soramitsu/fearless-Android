@@ -1,3 +1,7 @@
+## Bitcoin payment that can never confirm — 21 December 2026
+
+On two devices with the same Bitcoin testnet words, load the send screen on both, pay from the first and wait for a block, then confirm on the second. Check that the second says the network refused the payment and that a new one goes out after a refresh. Repeat with the second device losing its connection just after the broadcast, and check that Recent payment releases it once the first payment is in a block, not before. Replacing a payment that waits at a low fee is not supported yet.
+
 ## Cross-chain record of an earlier version — 21 December 2026
 
 On a device, install a debug build of 4.3.10 with cross-chain transfers enabled, cut the connection just after broadcasting one, and update. Check that bond extra on that network is refused until the transfer is finalized, that it is then reported once and the next confirmation sends, also from another wallet with the same account, and that the cross-chain screen still shows the transfer.

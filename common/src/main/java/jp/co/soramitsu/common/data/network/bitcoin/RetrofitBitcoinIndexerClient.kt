@@ -1,8 +1,12 @@
 package jp.co.soramitsu.common.data.network.bitcoin
 
+import java.io.IOException
 import jp.co.soramitsu.common.data.network.WalletProviderPool
+import jp.co.soramitsu.common.data.network.neverConnected
+import kotlinx.coroutines.CancellationException
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
+import retrofit2.HttpException
 
 /** Esplora client with network-scoped sticky failover and bounded rate-limit cooldowns. */
 class RetrofitBitcoinIndexerClient(
@@ -32,22 +36,82 @@ class RetrofitBitcoinIndexerClient(
         require(Regex("^[0-9a-f]{64}$").matches(txid))
         return providers.execute(endpoints(network, baseUrl)) { endpoint ->
             try {
-                api.getTransactionStatus("$endpoint/tx/$txid/status").also { status ->
-                    require(!status.confirmed || (status.blockHeight != null && status.blockHeight >= 0 &&
-                        status.blockHash?.matches(Regex("^[0-9a-f]{64}$")) == true))
-                }
-            } catch (error: retrofit2.HttpException) {
+                api.getTransactionStatus("$endpoint/tx/$txid/status").also { require(!it.confirmed || it.namesItsBlock()) }
+            } catch (error: HttpException) {
                 if (error.code() == 404) null else throw error
             }
         }
     }
 
+    override suspend fun outspend(txid: String, vout: Long, network: BitcoinIndexerRoutes.Network, baseUrl: String?): BitcoinEsploraOutspend {
+        require(BitcoinIndexerRoutes.normalizeTxid(txid) == txid && vout >= 0)
+        return providers.execute(endpoints(network, baseUrl)) { endpoint ->
+            api.getOutspend("$endpoint/tx/$txid/outspend/$vout").also { outspend ->
+                require(!outspend.spent || BitcoinIndexerRoutes.normalizeTxid(requireNotNull(outspend.txid)) == outspend.txid)
+                require(outspend.status?.confirmed != true || outspend.status.namesItsBlock())
+            }
+        }
+    }
+
+    private fun BitcoinEsploraTxStatus.namesItsBlock() =
+        blockHeight != null && blockHeight >= 0 && blockHash?.matches(Regex("^[0-9a-f]{64}$")) == true
+
     override suspend fun broadcastTransaction(txHex: String, network: BitcoinIndexerRoutes.Network, baseUrl: String?): String {
         // A fallback may only resubmit these exact signed bytes, never rebuild a transaction.
         val body = BitcoinIndexerRoutes.normalizeBroadcastTransactionBody(txHex).encodeToByteArray().toRequestBody(TEXT_PLAIN_MEDIA_TYPE)
-        return providers.execute(endpoints(network, baseUrl)) {
-            api.broadcastTransaction(BitcoinIndexerRoutes.broadcastTransactionUrl(network, it), body)
+        var mayHaveReachedNode = false
+        var refusedByNode = false
+        return try {
+            providers.execute(endpoints(network, baseUrl), isTransient = { it is Refused }, coolsDown = { it !is Refused }) { endpoint ->
+                try {
+                    api.broadcastTransaction(BitcoinIndexerRoutes.broadcastTransactionUrl(network, endpoint), body)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    when (attemptOutcome(error)) {
+                        BitcoinBroadcastFailure.Outcome.AMBIGUOUS -> mayHaveReachedNode = true
+                        BitcoinBroadcastFailure.Outcome.REFUSED -> {
+                            refusedByNode = true
+                            // Another service may still take it, or know that it is out already.
+                            throw Refused(error)
+                        }
+                        BitcoinBroadcastFailure.Outcome.NOT_SENT -> Unit
+                    }
+                    throw error
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            throw BitcoinBroadcastFailure(
+                when {
+                    mayHaveReachedNode -> BitcoinBroadcastFailure.Outcome.AMBIGUOUS
+                    refusedByNode -> BitcoinBroadcastFailure.Outcome.REFUSED
+                    else -> BitcoinBroadcastFailure.Outcome.NOT_SENT
+                },
+                error
+            )
         }
+    }
+
+    private class Refused(cause: Throwable) : Exception(cause)
+
+    /** Whether a failed attempt can have delivered the bytes to a node. Whatever does not disprove it is ambiguous. */
+    private fun attemptOutcome(error: Exception): BitcoinBroadcastFailure.Outcome = when {
+        error is HttpException && error.code() == HTTP_TOO_MANY_REQUESTS -> BitcoinBroadcastFailure.Outcome.NOT_SENT
+        error is HttpException && error.code() in HTTP_CLIENT_ERRORS && error.code() != HTTP_REQUEST_TIMEOUT && !nodeAlreadyHasIt(error) ->
+            BitcoinBroadcastFailure.Outcome.REFUSED
+        error.neverConnected() -> BitcoinBroadcastFailure.Outcome.NOT_SENT
+        else -> BitcoinBroadcastFailure.Outcome.AMBIGUOUS
+    }
+
+    /**
+     * Bitcoin Core also refuses a transaction it holds ("txn-already-in-mempool", "Transaction already in block chain",
+     * "txn-same-nonwitness-data-in-mempool"). The payment is out then; a reason that cannot be read may be one of these.
+     */
+    private fun nodeAlreadyHasIt(error: HttpException): Boolean {
+        val reason = try { error.response()?.errorBody()?.string().orEmpty() } catch (_: IOException) { return true }
+        return ALREADY_KNOWN.any { reason.contains(it, ignoreCase = true) }
     }
 
     private fun endpoints(network: BitcoinIndexerRoutes.Network, baseUrl: String?): List<String> {
@@ -65,5 +129,9 @@ class RetrofitBitcoinIndexerClient(
 
     private companion object {
         val TEXT_PLAIN_MEDIA_TYPE = "text/plain".toMediaType()
+        val HTTP_CLIENT_ERRORS = 400..499
+        const val HTTP_REQUEST_TIMEOUT = 408
+        const val HTTP_TOO_MANY_REQUESTS = 429
+        val ALREADY_KNOWN = listOf("already", "same-nonwitness-data")
     }
 }

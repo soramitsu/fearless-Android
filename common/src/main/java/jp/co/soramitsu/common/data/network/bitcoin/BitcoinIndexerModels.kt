@@ -45,6 +45,16 @@ data class BitcoinEsploraTxStatus(
     val blockTime: Long? = null
 )
 
+/** Who spent an output; [txid] and [status] are absent while it is unspent. */
+data class BitcoinEsploraOutspend(
+    @SerializedName("spent")
+    val spent: Boolean,
+    @SerializedName("txid")
+    val txid: String? = null,
+    @SerializedName("status")
+    val status: BitcoinEsploraTxStatus? = null
+)
+
 data class BitcoinEsploraUtxo(
     @SerializedName("txid")
     val txid: String,

@@ -124,6 +124,21 @@ class NativeSendExecutorTest {
         assertTrue(fixture.released.isEmpty())
     }
 
+    @Test fun `a payment whose coins a confirmed transaction spent is released however old it is`() = runTest {
+        for (same in listOf(true, false)) {
+            // No expiry rule applies: a block holds the proof, so neither a second host nor the payment's age matters.
+            val fixture = Fixture().apply { now += 100 * NativeSendExecutor.VERIFIABLE_FOR_MILLIS }; val payment = fixture.payment()
+            fixture.journal.retain(binding.scope, payment)
+            val quoteId = if (same) payment.quoteId else "22222222-2222-4222-8222-222222222222"
+            val stopped = runCatching { fixture.executor.execute(binding, quoteId, payment.kind, {}, { error("Nothing new is signed") },
+                { error("Nothing is sent") }, { throw NativeSendNeverLandedException(NativeSendNeverLandedException.Reason.REPLACED) }) }
+                .exceptionOrNull() as NativeSendException
+            assertEquals(if (same) NativeSendException.Code.PAYMENT_REPLACED else NativeSendException.Code.PRIOR_PAYMENT_REPLACED, stopped.code)
+            assertEquals(payment.transactionId, stopped.transactionId)
+            assertNull(fixture.journal.read(binding.scope)); assertEquals(listOf(payment to true), fixture.released)
+        }
+    }
+
     @Test fun `a pending payment proven expired is released and stops the call that found it`() = runTest {
         val fixture = Fixture(); val payment = fixture.payment()
         fixture.journal.retain(binding.scope, payment)

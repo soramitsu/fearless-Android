@@ -1550,12 +1550,14 @@
     <string name="send_recent_payment">Son ödeme</string>
     <string name="send_pending_message">Bu ödemenin sonucu henüz bilinmiyor. Durumunu kontrol edin veya aynı ödemeyi yeniden gönderin. Yerine yeni bir ödeme oluşturmayın.</string>
     <string name="send_pending_expired">Bu ödemenin blockhash süresi doldu, ancak ödeme işlenmiş olabilir. Durumu veya gezgini kontrol etmeye devam edin. Sonuç bilinmiyorken Fearless yeni bir ödeme imzalamaz.</string>
-    <string name="send_solana_not_sent">Bu ödeme Solana ağına ulaşmadı; bu yüzden hiçbir şey gönderilmedi ve cüzdanınızdan para çıkmadı. Bağlantınızı kontrol edip yeniden gönderin.</string>
-    <string name="send_solana_refused">Solana ağı bu ödemeyi iletmeden önce reddetti; bu yüzden hiçbir şey gönderilmedi ve cüzdanınızdan para çıkmadı. Ödemeyi gözden geçirip yeniden deneyin.</string>
+    <string name="send_solana_not_sent">Bu ödeme ağa ulaşmadı; bu yüzden hiçbir şey gönderilmedi ve cüzdanınızdan para çıkmadı. Bağlantınızı kontrol edip yeniden gönderin.</string>
+    <string name="send_solana_refused">Ağ bu ödemeyi iletmeden önce reddetti; bu yüzden hiçbir şey gönderilmedi ve cüzdanınızdan para çıkmadı. Ödemeyi gözden geçirip yeniden deneyin.</string>
     <string name="send_solana_expired_not_sent">Bu ödemenin süresi ağ tarafından kaydedilmeden önce doldu; bu yüzden hiçbir şey gönderilmedi ve cüzdanınızdan para çıkmadı. Yeni bir ödeme yapabilirsiniz.</string>
     <string name="send_solana_payment_unverified">Fearless bu ödemenin işlenip işlenmediğini doğrulayamadı ve takibini bıraktı. Yeniden göndermeden önce bakiyenizi ve gezgini kontrol edin.</string>
     <string name="send_solana_prior_expired">Önceki bir ödemenin süresi ağ tarafından kaydedilmeden önce doldu; bu yüzden onun için hiçbir şey gönderilmedi. Bu ödeme henüz gönderilmedi. Gözden geçirip yeniden onaylayın.</string>
     <string name="send_solana_prior_unverified">Fearless önceki bir ödemenin işlenip işlenmediğini doğrulayamadı ve takibini bıraktı. Yeniden göndermeden önce bakiyenizi ve gezgini kontrol edin. Bu ödeme henüz gönderilmedi.</string>
+    <string name="send_bitcoin_replaced">Onaylanmış başka bir işlem bu ödemenin paralarını harcadı; bu yüzden bu ödeme hiçbir zaman onaylanamaz. Bu ödemeyle hiçbir şey gönderilmedi. Bakiyenizi kontrol edip yeni bir ödeme yapın.</string>
+    <string name="send_bitcoin_prior_replaced">Onaylanmış başka bir işlem önceki bir ödemenin paralarını harcadı; bu yüzden o ödeme hiçbir zaman onaylanamaz ve onunla hiçbir şey gönderilmedi. Bu ödeme henüz gönderilmedi. Gözden geçirip yeniden onaylayın.</string>
     <string name="send_confirmed_message">Bu ödeme ağ tarafından onaylandı.</string>
     <string name="send_failed_message">Ağ bu ödemenin başarısız olduğunu bildirdi. Orijinal işlem saklanıyor.</string>
     <string name="send_check_status">Durumu kontrol et</string>

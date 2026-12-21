@@ -1539,12 +1539,14 @@
     <string name="send_recent_payment">最近の送金</string>
     <string name="send_pending_message">この送金の結果はまだ確定していません。状態を確認するか、同じ送金を再送してください。代わりの送金を作成しないでください。</string>
     <string name="send_pending_expired">この送金のブロックハッシュは期限切れですが、すでに処理された可能性があります。状態やエクスプローラーを確認してください。結果が不明な間、Fearlessは代わりの送金に署名しません。</string>
-    <string name="send_solana_not_sent">この送金はSolanaネットワークに届かなかったため、何も送信されておらず、ウォレットから資金は出ていません。接続を確認して、もう一度送金してください。</string>
-    <string name="send_solana_refused">Solanaネットワークが中継前にこの送金を拒否したため、何も送信されておらず、ウォレットから資金は出ていません。送金内容を確認して、もう一度お試しください。</string>
+    <string name="send_solana_not_sent">この送金はネットワークに届かなかったため、何も送信されておらず、ウォレットから資金は出ていません。接続を確認して、もう一度送金してください。</string>
+    <string name="send_solana_refused">ネットワークが中継前にこの送金を拒否したため、何も送信されておらず、ウォレットから資金は出ていません。送金内容を確認して、もう一度お試しください。</string>
     <string name="send_solana_expired_not_sent">この送金はネットワークに記録される前に期限切れになったため、何も送信されておらず、ウォレットから資金は出ていません。新しい送金を作成できます。</string>
     <string name="send_solana_payment_unverified">Fearlessはこの送金が処理されたかどうかを確認できず、追跡を終了しました。もう一度送金する前に、残高とエクスプローラーを確認してください。</string>
     <string name="send_solana_prior_expired">以前の送金はネットワークに記録される前に期限切れになったため、何も送信されていません。この送金はまだ送信されていません。内容を確認して、もう一度確定してください。</string>
     <string name="send_solana_prior_unverified">Fearlessは以前の送金が処理されたかどうかを確認できず、追跡を終了しました。もう一度送金する前に、残高とエクスプローラーを確認してください。この送金はまだ送信されていません。</string>
+    <string name="send_bitcoin_replaced">承認済みの別の取引がこの送金に必要なコインを使用したため、この送金が承認されることはありません。この送金では何も送信されていません。残高を確認して、新しい送金を作成してください。</string>
+    <string name="send_bitcoin_prior_replaced">承認済みの別の取引が以前の送金に必要なコインを使用したため、その送金が承認されることはなく、何も送信されていません。この送金はまだ送信されていません。内容を確認して、もう一度確定してください。</string>
     <string name="send_confirmed_message">この送金はネットワークで承認されました。</string>
     <string name="send_failed_message">ネットワークから送金失敗が報告されました。元のトランザクションは保持されています。</string>
     <string name="send_check_status">状態を確認</string>
