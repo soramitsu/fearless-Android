@@ -1,3 +1,5 @@
+@file:OptIn(UngatedSubmission::class)
+
 package jp.co.soramitsu.staking.impl.data.repository
 
 import jp.co.soramitsu.core.extrinsic.SigningRuntime
@@ -8,7 +10,11 @@ import jp.co.soramitsu.core.extrinsic.mortality.Mortality
 import jp.co.soramitsu.core.extrinsic.mortality.MortalityConstructor
 import jp.co.soramitsu.core.models.CryptoType
 import jp.co.soramitsu.core.rpc.RpcCalls
+import jp.co.soramitsu.core.rpc.UngatedSubmission
 import jp.co.soramitsu.core.runtime.IChainRegistry
+import jp.co.soramitsu.fearless_utils.extensions.fromHex
+import jp.co.soramitsu.fearless_utils.extensions.toHexString
+import jp.co.soramitsu.fearless_utils.hash.Hasher.blake2b256
 import jp.co.soramitsu.fearless_utils.runtime.RuntimeSnapshot
 import jp.co.soramitsu.fearless_utils.runtime.definitions.dynamic.DynamicTypeResolver
 import jp.co.soramitsu.fearless_utils.runtime.definitions.registry.TypeRegistry
@@ -27,6 +33,7 @@ import jp.co.soramitsu.fearless_utils.runtime.metadata.module.FunctionArgument
 import jp.co.soramitsu.fearless_utils.runtime.metadata.module.MetadataFunction
 import jp.co.soramitsu.fearless_utils.runtime.metadata.module.Module
 import jp.co.soramitsu.fearless_utils.wsrpc.request.runtime.chain.RuntimeVersion
+import jp.co.soramitsu.testshared.submission.PassThroughSubmissionGate
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -90,7 +97,8 @@ class StakingPoolMemberSubmissionTest {
 
     private suspend fun success(unbond: Boolean) {
         val h = Harness()
-        assertEquals("0xfixture", h.submit(unbond).getOrThrow())
+        val hash = h.submit(unbond).getOrThrow()
+        assertEquals(checkNotNull(h.sentHash), hash)
         assertEquals(1, h.submissions)
         assertEquals(0, h.fees)
     }
@@ -122,10 +130,11 @@ class StakingPoolMemberSubmissionTest {
         val laterRuntime = memberRuntime(false)
         var runtimeReads = 0
         var submissions = 0
+        var sentHash: String? = null
         var fees = 0
         val registry = mock<IChainRegistry>()
         val mortality = mock<MortalityConstructor>()
-        val service = ExtrinsicService(rpc, provider, ExtrinsicBuilderFactory(rpc, registry, mortality, fixtureSigningRuntimes(registry)))
+        val service = ExtrinsicService(rpc, provider, ExtrinsicBuilderFactory(rpc, registry, mortality, fixtureSigningRuntimes(registry)), PassThroughSubmissionGate)
         val selection = mock<StakingSharedState>()
         val api = StakingPoolApi(service, selection, mock(), PoolJoinPreferencesFixture().journal(), mock())
         init {
@@ -142,14 +151,14 @@ class StakingPoolMemberSubmissionTest {
                     feeError?.let { throw it }
                     FEE
                 }
-                whenever(rpc.submitExtrinsic(eq(GENESIS), any())).doSuspendableAnswer {
+                whenever(rpc.submitAuthorizedExtrinsic(eq(GENESIS), any(), any(), any())).doSuspendableAnswer { call ->
                     submissions++
                     if (submissions == 1) submitError?.let { throw it }
-                    "0xfixture"
+                    call.getArgument<String>(1).fromHex().blake2b256().toHexString(withPrefix = true).also { sentHash = it }
                 }
                 whenever(mortality.construct(chain)).thenReturn(Mortality(Era.Mortal(64, 12), BLOCK_HASH))
                 whenever(provider.getCryptoTypeFor(any(), any())).thenReturn(CryptoType.ED25519)
-                whenever(provider.getKeypairFor(any(), any())).thenReturn(BaseKeypair(ByteArray(32) { 7 }, account))
+                whenever(provider.getAuthorizedKeypairFor(any(), any(), any(), any())).thenReturn(BaseKeypair(ByteArray(32) { 7 }, account))
             }
         }
         suspend fun submit(unbond: Boolean) = if (unbond) api.unbond(account.toAddress(42), BigInteger.TEN) else api.withdrawUnbonded(account.toAddress(42))

@@ -1,9 +1,10 @@
 package jp.co.soramitsu.wallet.impl.data.network.blockchain
 
 import java.math.BigInteger
-import jp.co.soramitsu.wallet.impl.data.network.blockchain.SendGateDecision.Action
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import jp.co.soramitsu.common.submission.SendGateDecision
+import jp.co.soramitsu.common.submission.SendGateDecision.Action
 
 class EvmSendGateTest {
     private val nonce = BigInteger.valueOf(9)

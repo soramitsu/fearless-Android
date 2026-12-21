@@ -1,6 +1,7 @@
 package jp.co.soramitsu.wallet.impl.data.network.blockchain
 
 import java.math.BigInteger
+import jp.co.soramitsu.common.submission.SendGateDecision
 
 /**
  * The one unresolved EVM send of a sender on a network, whatever sent it: the wallet, an NFT transfer or a

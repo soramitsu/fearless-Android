@@ -1,3 +1,5 @@
+@file:OptIn(UngatedSubmission::class)
+
 package jp.co.soramitsu.staking.impl.data.repository
 
 import jp.co.soramitsu.core.extrinsic.SigningRuntime
@@ -8,6 +10,7 @@ import jp.co.soramitsu.core.extrinsic.mortality.Mortality
 import jp.co.soramitsu.core.extrinsic.mortality.MortalityConstructor
 import jp.co.soramitsu.core.models.CryptoType
 import jp.co.soramitsu.core.rpc.RpcCalls
+import jp.co.soramitsu.core.rpc.UngatedSubmission
 import jp.co.soramitsu.core.runtime.IChainRegistry
 import jp.co.soramitsu.fearless_utils.runtime.RuntimeSnapshot
 import jp.co.soramitsu.fearless_utils.runtime.definitions.dynamic.DynamicTypeResolver
@@ -27,6 +30,7 @@ import jp.co.soramitsu.fearless_utils.runtime.metadata.module.FunctionArgument
 import jp.co.soramitsu.fearless_utils.runtime.metadata.module.MetadataFunction
 import jp.co.soramitsu.fearless_utils.runtime.metadata.module.Module
 import jp.co.soramitsu.fearless_utils.wsrpc.request.runtime.chain.RuntimeVersion
+import jp.co.soramitsu.testshared.submission.PassThroughSubmissionGate
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -137,7 +141,7 @@ class StakingPoolPublicFeeTest {
         val runtime = runtime(POLKADOT_EXTENSIONS, listOf(POOL))
         val registry = mock<IChainRegistry>()
         private val mortality = mock<MortalityConstructor>()
-        private val service = ExtrinsicService(rpc, wallets, ExtrinsicBuilderFactory(rpc, registry, mortality, fixtureSigningRuntimes(registry)))
+        private val service = ExtrinsicService(rpc, wallets, ExtrinsicBuilderFactory(rpc, registry, mortality, fixtureSigningRuntimes(registry)), PassThroughSubmissionGate)
         private val selection = mock<StakingSharedState>()
         private val api = StakingPoolApi(service, selection, mock(), PoolJoinPreferencesFixture().journal(), mock())
 
@@ -165,7 +169,6 @@ class StakingPoolPublicFeeTest {
             verify(wallets, never()).getAuthorizedKeypairFor(any(), any(), any(), any())
             verify(provider, never()).getKeypairFor(any(), any())
             verify(provider, never()).getAuthorizedKeypairFor(any(), any(), any(), any())
-            verify(rpc, never()).submitExtrinsic(any(), any())
             verify(rpc, never()).submitAuthorizedExtrinsic(any(), any(), any(), any())
             verify(selection, never()).chain()
         }

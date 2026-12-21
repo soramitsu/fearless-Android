@@ -19,14 +19,10 @@ import jp.co.soramitsu.fearless_utils.wsrpc.mappers.nonNull
 import jp.co.soramitsu.fearless_utils.wsrpc.mappers.pojo
 import jp.co.soramitsu.fearless_utils.wsrpc.mappers.string
 import jp.co.soramitsu.fearless_utils.wsrpc.request.runtime.RuntimeRequest
-import jp.co.soramitsu.fearless_utils.wsrpc.request.runtime.author.SubmitAndWatchExtrinsicRequest
 import jp.co.soramitsu.fearless_utils.wsrpc.request.runtime.author.SubmitExtrinsicRequest
 import jp.co.soramitsu.fearless_utils.wsrpc.request.runtime.chain.RuntimeVersion
 import jp.co.soramitsu.fearless_utils.wsrpc.request.runtime.chain.RuntimeVersionRequest
 import jp.co.soramitsu.fearless_utils.wsrpc.response.RpcResponse
-import jp.co.soramitsu.fearless_utils.wsrpc.subscription.response.SubscriptionChange
-import jp.co.soramitsu.fearless_utils.wsrpc.subscriptionFlow
-import kotlinx.coroutines.flow.Flow
 import java.math.BigDecimal
 import java.math.BigInteger
 
@@ -34,8 +30,6 @@ class RpcCalls(
     private val chainRegistry: IChainRegistry
 ) {
     companion object {
-        const val FINALIZED = "finalized"
-        const val IN_BLOCK = "inBlock"
         const val DEFAULT_ASSETS_PAGE_SIZE = 100
     }
 
@@ -97,14 +91,11 @@ class RpcCalls(
         )
     }
 
-    suspend fun submitExtrinsic(chainId: String, extrinsic: String): String {
-        return chainRegistry.getConnection(chainId).socketService.executeAsync(
-            SubmitExtrinsicRequest(extrinsic),
-            mapper = string().nonNull()
-        )
-    }
-
-    /** Actual WebSocket send rechecks this exact lease after every queue/reconnect delay. */
+    /**
+     * The only submission to a node: written at most once, never replayed after a reconnect. The actual WebSocket send
+     * rechecks this exact lease after every queue/reconnect delay.
+     */
+    @UngatedSubmission
     suspend fun submitAuthorizedExtrinsic(
         chainId: String, extrinsic: String, guard: MutationExecutionGuard, intentSha256: String
     ): String = chainRegistry.getConnection(chainId).socketService.executeGuardedAsync(
@@ -112,14 +103,6 @@ class RpcCalls(
         sendGuard = RequestSendGuard { send -> guard.runSubmissionIfAuthorized(intentSha256, send) },
         mapper = string().nonNull()
     )
-
-    fun extrinsicStatusFlow(chainId: String, extrinsic: String): Flow<SubscriptionChange> {
-        // Named explicitly: the default subscribe* -> unsubscribe* rule rejects author_submitAndWatchExtrinsic.
-        return chainRegistry.getConnection(chainId).socketService.subscriptionFlow(
-            SubmitAndWatchExtrinsicRequest(extrinsic),
-            unsubscribeMethod = UNWATCH_EXTRINSIC_METHOD
-        )
-    }
 }
 
 data class RpcRuntimeIdentity(
@@ -134,8 +117,6 @@ private data class RpcRuntimeIdentityResponse(
     val specVersion: Int? = null,
     val transactionVersion: Int? = null
 )
-
-private const val UNWATCH_EXTRINSIC_METHOD = "author_unwatchExtrinsic"
 
 private class AccountNextIndexRequest(accountAddress: String) : RuntimeRequest(
     method = "system_accountNextIndex",
@@ -175,13 +156,6 @@ private object BlockHashMapper : ResponseMapper<String> {
 internal fun normalizePaymentPartialFee(result: Any?): BigInteger {
     val map = result as? Map<*, *> ?: throw IllegalArgumentException("Payment info result must be an object")
     return normalizeRpcBigInteger(map["partialFee"], "partialFee")
-}
-
-internal fun normalizeAuthorStatusBlockHash(result: Any?): String? {
-    val map = result as? Map<*, *> ?: return null
-    val blockHash = map[RpcCalls.FINALIZED] ?: map[RpcCalls.IN_BLOCK] ?: return null
-    return (blockHash as? String)
-        ?.takeIf { HEX_HASH_REGEX.matches(it) }
 }
 
 internal fun normalizeRpcBlockHash(value: Any?, fieldName: String): String {

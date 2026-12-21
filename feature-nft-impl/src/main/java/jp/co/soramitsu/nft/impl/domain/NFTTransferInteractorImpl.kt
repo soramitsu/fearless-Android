@@ -5,6 +5,7 @@ import jp.co.soramitsu.account.api.domain.model.address
 import jp.co.soramitsu.common.data.secrets.v1.Keypair
 import jp.co.soramitsu.common.data.secrets.v2.KeyPairSchema
 import jp.co.soramitsu.common.data.secrets.v3.EthereumSecrets
+import jp.co.soramitsu.common.submission.evmReplacementNonce
 import jp.co.soramitsu.nft.domain.NFTTransferInteractor
 import jp.co.soramitsu.nft.domain.models.NFT
 import jp.co.soramitsu.nft.impl.domain.usecase.eth.CreateRawEthTransaction
@@ -19,7 +20,6 @@ import jp.co.soramitsu.runtime.multiNetwork.chain.model.ChainId
 import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumChainConnection
 import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumConnectionPool
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmSendJournal
-import jp.co.soramitsu.wallet.impl.data.network.blockchain.evmReplacementNonce
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.subscribeBaseFeePerGas
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow

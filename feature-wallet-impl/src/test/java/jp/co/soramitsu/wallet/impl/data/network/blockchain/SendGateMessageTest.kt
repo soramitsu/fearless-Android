@@ -3,6 +3,10 @@ package jp.co.soramitsu.wallet.impl.data.network.blockchain
 import io.mockk.every
 import io.mockk.mockk
 import jp.co.soramitsu.common.resources.ResourceManager
+import jp.co.soramitsu.common.submission.PriorSendUnresolved
+import jp.co.soramitsu.common.submission.PriorSendWentThrough
+import jp.co.soramitsu.common.submission.SendOutcomeUnknown
+import jp.co.soramitsu.common.submission.sendGateMessage
 import jp.co.soramitsu.feature_wallet_impl.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull

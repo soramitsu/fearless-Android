@@ -1,7 +1,10 @@
+@file:OptIn(UngatedSubmission::class)
+
 package jp.co.soramitsu.staking.impl.presentation.confirm.pool.create
 
 import jp.co.soramitsu.core.extrinsic.SigningRuntime
 import jp.co.soramitsu.core.extrinsic.SigningRuntimeSource
+import jp.co.soramitsu.core.rpc.UngatedSubmission
 import jp.co.soramitsu.core.runtime.IChainRegistry
 import jp.co.soramitsu.staking.impl.data.repository.PoolJoinPreferencesFixture
 import jp.co.soramitsu.fearless_utils.extensions.fromHex
@@ -28,6 +31,7 @@ import jp.co.soramitsu.fearless_utils.runtime.metadata.module.FunctionArgument
 import jp.co.soramitsu.fearless_utils.runtime.metadata.module.MetadataFunction
 import jp.co.soramitsu.fearless_utils.runtime.metadata.module.Module
 import jp.co.soramitsu.fearless_utils.wsrpc.request.runtime.chain.RuntimeVersion
+import jp.co.soramitsu.testshared.submission.PassThroughSubmissionGate
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
@@ -338,7 +342,7 @@ class ConfirmCreatePoolExecutionOwnershipTest {
         val chainRegistry = mock<ChainRegistry>()
         val staking = mock<StakingSharedState>()
         private val mortality = mock<MortalityConstructor>()
-        private val service = ExtrinsicService(rpc, wallets, ExtrinsicBuilderFactory(rpc, registry, mortality, fixtureSigningRuntimes(registry)))
+        private val service = ExtrinsicService(rpc, wallets, ExtrinsicBuilderFactory(rpc, registry, mortality, fixtureSigningRuntimes(registry)), PassThroughSubmissionGate)
         val finality = mock<jp.co.soramitsu.core.rpc.FinalizedExtrinsicReader> {
             onBlocking { anchor(any()) } doReturn jp.co.soramitsu.core.rpc.FinalizedExtrinsicReader.Anchor(
                 "0x" + GENESIS, BigInteger.ZERO, "0x" + "20".repeat(32))
@@ -372,11 +376,6 @@ class ConfirmCreatePoolExecutionOwnershipTest {
                     call.getArgument<MutationExecutionGuard>(2).runIfAuthorized(call.getArgument(3)) {
                         keys.incrementAndGet(); BaseKeypair(ByteArray(32) { 7 }, account)
                     }
-                }
-                whenever(rpc.submitExtrinsic(any(), any())).doSuspendableAnswer { call ->
-                    hold("transport")
-                    sent += call.getArgument<String>(0) to call.getArgument<String>(1)
-                    call.getArgument<String>(1).fromHex().blake2b256().toHexString(withPrefix = true)
                 }
                 whenever(rpc.submitAuthorizedExtrinsic(any(), any(), any(), any())).doSuspendableAnswer { call ->
                     hold("transport")

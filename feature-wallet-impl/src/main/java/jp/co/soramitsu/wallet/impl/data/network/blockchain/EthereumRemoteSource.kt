@@ -1,6 +1,10 @@
 package jp.co.soramitsu.wallet.impl.data.network.blockchain
 
 import java.math.BigInteger
+import jp.co.soramitsu.common.submission.PriorSendCancelled
+import jp.co.soramitsu.common.submission.PriorSendUnresolved
+import jp.co.soramitsu.common.submission.PriorSendWentThrough
+import jp.co.soramitsu.common.submission.SendGateDecision
 import jp.co.soramitsu.common.utils.failure
 import jp.co.soramitsu.common.utils.requireValue
 import jp.co.soramitsu.core.models.Asset

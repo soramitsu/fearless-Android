@@ -73,7 +73,7 @@ class RpcCallsTransportTest {
     }
 
     @Test
-    fun nonceFeeBlockAndSubmissionUseTheExactRpcParameters() = runBlocking<Unit> {
+    fun nonceFeeAndBlockUseTheExactRpcParameters() = runBlocking<Unit> {
         val chain = mock<IChain>()
         whenever(chain.id).thenReturn("chain")
         whenever(chain.addressPrefix).thenReturn(42)
@@ -81,15 +81,12 @@ class RpcCallsTransportTest {
         responses["system_accountNextIndex"] = "0x10"
         responses["payment_queryInfo"] = mapOf("partialFee" to "12345678901234567890")
         responses["chain_getBlockHash"] = hash
-        responses["author_submitExtrinsic"] = "submitted"
         assertEquals(BigInteger.valueOf(16), calls.getAccountNonce(chain, accountId))
         assertEquals(listOf(accountId.toAddress(42)), requests.last().params)
         assertEquals(BigInteger("12345678901234567890"), calls.estimateExtrinsicFee("chain", "0xextrinsic"))
         assertEquals(listOf("0xextrinsic"), requests.last().params)
         assertEquals(hash, calls.getBlockHash("chain", BigInteger.valueOf(23)))
         assertEquals(listOf(23L), requests.last().params)
-        assertEquals("submitted", calls.submitExtrinsic("chain", "0xsigned"))
-        assertEquals(listOf("0xsigned"), requests.last().params)
     }
 
     @Test

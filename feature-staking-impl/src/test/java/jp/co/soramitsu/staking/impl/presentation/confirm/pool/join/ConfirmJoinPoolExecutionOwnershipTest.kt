@@ -1,7 +1,10 @@
+@file:OptIn(UngatedSubmission::class)
+
 package jp.co.soramitsu.staking.impl.presentation.confirm.pool.join
 
 import jp.co.soramitsu.core.extrinsic.SigningRuntime
 import jp.co.soramitsu.core.extrinsic.SigningRuntimeSource
+import jp.co.soramitsu.core.rpc.UngatedSubmission
 import jp.co.soramitsu.core.runtime.IChainRegistry
 import jp.co.soramitsu.staking.impl.data.repository.PoolJoinPreferencesFixture
 import jp.co.soramitsu.fearless_utils.extensions.fromHex
@@ -28,6 +31,7 @@ import jp.co.soramitsu.fearless_utils.runtime.metadata.module.FunctionArgument
 import jp.co.soramitsu.fearless_utils.runtime.metadata.module.MetadataFunction
 import jp.co.soramitsu.fearless_utils.runtime.metadata.module.Module
 import jp.co.soramitsu.fearless_utils.wsrpc.request.runtime.chain.RuntimeVersion
+import jp.co.soramitsu.testshared.submission.PassThroughSubmissionGate
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
@@ -602,7 +606,7 @@ class ConfirmJoinPoolExecutionOwnershipTest {
         val runtime = runtime(POLKADOT_EXTENSIONS, listOf(POOL))
         val registry = mock<IChainRegistry>()
         private val mortality = mock<MortalityConstructor>()
-        private val service = ExtrinsicService(rpc, wallets, ExtrinsicBuilderFactory(rpc, registry, mortality, fixtureSigningRuntimes(registry)))
+        private val service = ExtrinsicService(rpc, wallets, ExtrinsicBuilderFactory(rpc, registry, mortality, fixtureSigningRuntimes(registry)), PassThroughSubmissionGate)
         private val finality = mock<jp.co.soramitsu.core.rpc.FinalizedExtrinsicReader> {
             onBlocking { anchor(any()) } doSuspendableAnswer {
                 hold("anchor")
@@ -645,9 +649,6 @@ class ConfirmJoinPoolExecutionOwnershipTest {
                     call.getArgument<MutationExecutionGuard>(2).runIfAuthorized(call.getArgument(3)) {
                         keys.incrementAndGet(); BaseKeypair(ByteArray(32) { 7 },account)
                     }
-                }
-                whenever(rpc.submitExtrinsic(any(),any())).doSuspendableAnswer {
-                    hold("transport"); sent.incrementAndGet(); "0xlocal-recorded-handoff"
                 }
                 whenever(rpc.submitAuthorizedExtrinsic(any(),any(),any(),any())).doSuspendableAnswer { call ->
                     hold("transport")

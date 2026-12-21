@@ -2,6 +2,10 @@ package jp.co.soramitsu.wallet.impl.data.network.blockchain
 
 import java.math.BigInteger
 import javax.inject.Inject
+import jp.co.soramitsu.common.submission.NoPriorSendToCancel
+import jp.co.soramitsu.common.submission.PriorSendCancelled
+import jp.co.soramitsu.common.submission.PriorSendUnresolved
+import jp.co.soramitsu.common.submission.PriorSendWentThrough
 import jp.co.soramitsu.core.extrinsic.keypair_provider.KeypairProvider
 import jp.co.soramitsu.core.extrinsic.keypair_provider.WalletBoundKeypairProvider
 import jp.co.soramitsu.core.models.Ecosystem

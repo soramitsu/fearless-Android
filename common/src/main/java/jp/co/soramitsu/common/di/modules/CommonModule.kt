@@ -40,12 +40,17 @@ import jp.co.soramitsu.common.resources.ContextManager
 import jp.co.soramitsu.common.resources.LanguagesHolder
 import jp.co.soramitsu.common.resources.ResourceManager
 import jp.co.soramitsu.common.resources.ResourceManagerImpl
+import jp.co.soramitsu.common.submission.AccountHoldJournal
+import jp.co.soramitsu.common.submission.AccountSubmissionGate
+import jp.co.soramitsu.common.submission.EarlierSubmissions
 import jp.co.soramitsu.common.utils.QrCodeGenerator
 import jp.co.soramitsu.common.validation.ValidationExecutor
 import jp.co.soramitsu.common.vibration.DeviceVibrator
 import jp.co.soramitsu.core.extrinsic.ExtrinsicBuilderFactory
 import jp.co.soramitsu.core.extrinsic.ExtrinsicService
+import jp.co.soramitsu.core.extrinsic.ExtrinsicSubmissionGate
 import jp.co.soramitsu.core.extrinsic.keypair_provider.KeypairProvider
+import jp.co.soramitsu.core.rpc.FinalizedExtrinsicReader
 import jp.co.soramitsu.core.rpc.RpcCalls
 import jp.co.soramitsu.fearless_utils.encrypt.Signer
 import jp.co.soramitsu.fearless_utils.icon.IconGenerator
@@ -86,14 +91,30 @@ class CommonModule {
     fun provideExtrinsicService(
         rpcCalls: RpcCalls,
         keypairProvider: KeypairProvider,
-        extrinsicBuilderFactory: ExtrinsicBuilderFactory
+        extrinsicBuilderFactory: ExtrinsicBuilderFactory,
+        submissionGate: ExtrinsicSubmissionGate
     ): ExtrinsicService {
         return ExtrinsicService(
             rpcCalls = rpcCalls,
             keypairProvider = keypairProvider,
-            extrinsicBuilderFactory = extrinsicBuilderFactory
+            extrinsicBuilderFactory = extrinsicBuilderFactory,
+            gate = submissionGate
         )
     }
+
+    @Provides
+    @Singleton
+    fun provideExtrinsicSubmissionGate(
+        preferences: Preferences,
+        rpcCalls: RpcCalls,
+        earlierSubmissions: EarlierSubmissions,
+        resourceManager: ResourceManager
+    ): ExtrinsicSubmissionGate = AccountSubmissionGate(
+        holds = AccountHoldJournal(preferences),
+        finality = FinalizedExtrinsicReader(rpcCalls),
+        earlier = earlierSubmissions,
+        resources = resourceManager
+    )
 
     @Provides
     @Singleton

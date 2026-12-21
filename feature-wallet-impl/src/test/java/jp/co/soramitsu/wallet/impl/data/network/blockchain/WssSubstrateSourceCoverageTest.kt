@@ -170,7 +170,7 @@ class WssSubstrateSourceCoverageTest {
         val hash = source().performTransfer(SENDER_ID, chain, transfer, additional = { additionalBuilders += this }, batchAll = true)
 
         assertEquals("0xsubmitted", hash)
-        coVerify { extrinsicService.submitExtrinsic(chain, SENDER_ID, true, BigInteger.TEN, BigInteger.ONE, any()) }
+        coVerify { extrinsicService.submitExtrinsicForWallet(chain, SENDER_ID, WALLET_ID, true, BigInteger.TEN, BigInteger.ONE, any()) }
         val built = buildCall(formExtrinsic.captured, runtime(allowDeath = false, address = null))
         assertEquals("EqBalances" to "transfer", built.name)
         assertEquals(BigInteger(EQ_ID), built.arguments["asset"])
@@ -235,7 +235,7 @@ class WssSubstrateSourceCoverageTest {
         val error = runCatching { source().performTransfer(SENDER_ID, chain, transfer, null, false) }.exceptionOrNull()
 
         assertTrue(error is IllegalArgumentException)
-        coVerify(exactly = 0) { extrinsicService.submitExtrinsic(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { extrinsicService.submitExtrinsicForWallet(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     private class BuiltCall(val name: Pair<String, String>, val arguments: Map<String, Any?>, val builder: ExtrinsicBuilder)
@@ -256,7 +256,7 @@ class WssSubstrateSourceCoverageTest {
     private fun stubSubmission(): CapturingSlot<suspend ExtrinsicBuilder.() -> Unit> {
         val formExtrinsic = slot<suspend ExtrinsicBuilder.() -> Unit>()
         coEvery {
-            extrinsicService.submitExtrinsic(any(), any(), any(), any(), any(), capture(formExtrinsic))
+            extrinsicService.submitExtrinsicForWallet(any(), any(), any(), any(), any(), any(), capture(formExtrinsic))
         } returns Result.success("0xsubmitted")
         return formExtrinsic
     }
@@ -268,7 +268,8 @@ class WssSubstrateSourceCoverageTest {
         return RuntimeSnapshot(registry, metadata(module("Balances", 5, *calls)))
     }
 
-    private fun source(storage: StorageDataSource = mockk()) = WssSubstrateSource(mockk<RpcCalls>(), storage, extrinsicService)
+    private fun source(storage: StorageDataSource = mockk()) =
+        WssSubstrateSource(mockk<RpcCalls>(), storage, extrinsicService, GatedSubstrateTransfers(extrinsicService) { _, _ -> WALLET_ID })
 
     private fun transfer(asset: Asset, params: SubstrateTransferParams?) = Transfer(
         sender = chain.addressOf(SENDER_ID),
@@ -324,6 +325,7 @@ class WssSubstrateSourceCoverageTest {
     }
 
     private companion object {
+        const val WALLET_ID = 7L
         const val BINDINGS = "jp.co.soramitsu.wallet.api.data.cache.AssetCacheExtKt"
         const val CHAIN_ID = "wss-coverage"
         const val EQ_ID = "25969"

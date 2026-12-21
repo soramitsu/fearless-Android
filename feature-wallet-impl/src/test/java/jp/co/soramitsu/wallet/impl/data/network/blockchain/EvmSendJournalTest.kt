@@ -8,6 +8,8 @@ import io.mockk.verify
 import java.math.BigDecimal
 import java.math.BigInteger
 import jp.co.soramitsu.common.data.storage.Preferences
+import jp.co.soramitsu.common.submission.PriorSendUnresolved
+import jp.co.soramitsu.common.submission.SendGateDecision
 import jp.co.soramitsu.coredb.dao.OperationDao
 import jp.co.soramitsu.coredb.model.OperationLocal
 import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumChainConnection

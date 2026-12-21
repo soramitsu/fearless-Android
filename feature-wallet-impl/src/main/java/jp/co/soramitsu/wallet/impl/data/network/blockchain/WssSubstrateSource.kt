@@ -63,8 +63,7 @@ class WssSubstrateSource(
     private val rpcCalls: RpcCalls,
     private val remoteStorageSource: StorageDataSource,
     private val extrinsicService: ExtrinsicService,
-    /** Sends a transfer once and keeps it until its outcome is known; without it the transfer is sent untracked. */
-    private val transferSubmitter: SubstrateTransferSubmitter? = null
+    private val transferSubmitter: SubstrateTransferSubmitter
 ) : SubstrateRemoteSource {
 
     override suspend fun getAccountFreeBalance(chainAsset: Asset, accountId: AccountId): BigInteger {
@@ -227,18 +226,14 @@ class WssSubstrateSource(
             transfer(chain, transfer, this.runtime.typeRegistry)
             additional?.invoke(this)
         }
-        transferSubmitter?.let { submitter ->
-            return submitter.submit(accountId, chain, transfer, batchAll, transferParams.tipInPlanks, transferParams.appId, formExtrinsic)
-        }
-
-        return extrinsicService.submitExtrinsic(
-            chain = chain,
+        return transferSubmitter.submit(
             accountId = accountId,
-            useBatchAll = batchAll,
+            chain = chain,
+            batchAll = batchAll,
             tip = transferParams.tipInPlanks,
             appId = transferParams.appId,
             formExtrinsic = formExtrinsic
-        ).getOrThrow()
+        )
     }
 
     override suspend fun fetchAccountTransfersInBlock(

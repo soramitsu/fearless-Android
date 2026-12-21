@@ -1,14 +1,20 @@
+@file:OptIn(UngatedSubmission::class)
+
 package jp.co.soramitsu.core.extrinsic
 
-import jp.co.soramitsu.core.extrinsic.keypair_provider.KeypairProvider
+import jp.co.soramitsu.core.extrinsic.keypair_provider.GuardedKeypairProvider
 import jp.co.soramitsu.core.extrinsic.mortality.Mortality
 import jp.co.soramitsu.core.extrinsic.mortality.MortalityConstructor
 import jp.co.soramitsu.core.models.CryptoType
 import jp.co.soramitsu.core.models.IChain
 import jp.co.soramitsu.core.rpc.RpcCalls
+import jp.co.soramitsu.core.rpc.UngatedSubmission
 import jp.co.soramitsu.core.runtime.IChainRegistry
 import jp.co.soramitsu.fearless_utils.encrypt.keypair.BaseKeypair
 import jp.co.soramitsu.fearless_utils.encrypt.keypair.Keypair
+import jp.co.soramitsu.fearless_utils.extensions.fromHex
+import jp.co.soramitsu.fearless_utils.extensions.toHexString
+import jp.co.soramitsu.fearless_utils.hash.Hasher.blake2b256
 import jp.co.soramitsu.fearless_utils.runtime.RuntimeSnapshot
 import jp.co.soramitsu.fearless_utils.runtime.definitions.dynamic.DynamicTypeResolver
 import jp.co.soramitsu.fearless_utils.runtime.definitions.registry.TypeRegistry
@@ -60,12 +66,20 @@ class ExtrinsicBuilderFactoryMetadataHashTest {
             assertEquals(SPEC_VERSION, version.specVersion)
             signing(runtime)
         })
-        val provider = object : KeypairProvider {
+        val provider = object : GuardedKeypairProvider {
+            override suspend fun hasLocalSubstrateKey(chain: IChain, accountId: ByteArray) = true
             override suspend fun getCryptoTypeFor(chain: IChain, accountId: ByteArray) = CryptoType.ED25519
             override suspend fun getKeypairFor(chain: IChain, accountId: ByteArray): Keypair {
                 keyReads++
                 return BaseKeypair(ByteArray(32) { 7 }, account)
             }
+
+            override suspend fun getAuthorizedKeypairFor(
+                chain: IChain,
+                accountId: ByteArray,
+                guard: MutationExecutionGuard,
+                intentSha256: String
+            ): Keypair = getKeypairFor(chain, accountId)
         }
 
         init {
@@ -74,15 +88,18 @@ class ExtrinsicBuilderFactoryMetadataHashTest {
                 whenever(rpc.getRuntimeVersion(GENESIS)).thenReturn(RuntimeVersion(SPEC_VERSION, 26))
                 whenever(rpc.getAccountNonce(chain, account)).thenReturn(BigInteger.valueOf(3))
                 whenever(rpc.estimateExtrinsicFee(eq(GENESIS), any())).thenReturn(BigInteger.ONE)
-                whenever(rpc.submitExtrinsic(eq(GENESIS), any())).thenReturn("0xhash")
+                whenever(rpc.submitAuthorizedExtrinsic(eq(GENESIS), any(), any(), any())).thenAnswer {
+                    it.getArgument<String>(1).fromHex().blake2b256().toHexString(withPrefix = true)
+                }
                 whenever(mortality.construct(chain)).thenReturn(Mortality(Era.Mortal(64, 12), ByteArray(32) { 0x11 }))
             }
         }
 
         fun submit(): String = runBlocking {
-            ExtrinsicService(rpc, provider, factory).submitExtrinsic(chain, account) { call("Balances", "transfer_keep_alive", mapOf("value" to BigInteger.ONE)) }
+            ExtrinsicService(rpc, provider, factory, PassThroughGate)
+                .submitExtrinsic(chain, account) { call("Balances", "transfer_keep_alive", mapOf("value" to BigInteger.ONE)) }
                 .getOrThrow()
-            argumentCaptor<String>().also { verify(rpc).submitExtrinsic(eq(GENESIS), it.capture()) }.firstValue
+            argumentCaptor<String>().also { verify(rpc).submitAuthorizedExtrinsic(eq(GENESIS), it.capture(), any(), any()) }.firstValue
         }
     }
 
@@ -104,7 +121,7 @@ class ExtrinsicBuilderFactoryMetadataHashTest {
         val harness = Harness({ throw MetadataHashUnavailableException("offline") })
         assertThrows(MetadataHashUnavailableException::class.java) { harness.submit() }
         assertEquals(0, harness.keyReads)
-        runBlocking { verify(harness.rpc, org.mockito.kotlin.never()).submitExtrinsic(any(), any()) }
+        runBlocking { verify(harness.rpc, org.mockito.kotlin.never()).submitAuthorizedExtrinsic(any(), any(), any(), any()) }
     }
 
     @Test
@@ -134,7 +151,7 @@ class ExtrinsicBuilderFactoryMetadataHashTest {
     @Test
     fun `fee estimates do not consult the signing source`() = runBlocking {
         val harness = Harness({ error("fees sign nothing") })
-        ExtrinsicService(harness.rpc, harness.provider, harness.factory)
+        ExtrinsicService(harness.rpc, harness.provider, harness.factory, PassThroughGate)
             .estimateFee(harness.chain, harness.account) { call("Balances", "transfer_keep_alive", mapOf("value" to BigInteger.ONE)) }
         assertEquals(0, harness.sourceCalls)
         assertEquals(0, harness.keyReads)

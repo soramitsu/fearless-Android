@@ -1,5 +1,6 @@
 package jp.co.soramitsu.wallet.impl.data.repository
 
+import jp.co.soramitsu.common.submission.SendOutcomeUnknown
 import jp.co.soramitsu.runtime.ext.isUniversalWalletBitcoin
 import jp.co.soramitsu.runtime.ext.isUniversalWalletIroha
 import jp.co.soramitsu.runtime.ext.isUniversalWalletSolana
@@ -55,7 +56,6 @@ import jp.co.soramitsu.fearless_utils.runtime.metadata.storageKey
 import jp.co.soramitsu.wallet.impl.data.mappers.mapCachedAssetToAsset
 import jp.co.soramitsu.wallet.impl.data.mappers.toDomainAssets
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EthereumRemoteSource
-import jp.co.soramitsu.wallet.impl.data.network.blockchain.SendOutcomeUnknown
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.SubstrateRemoteSource
 import jp.co.soramitsu.wallet.impl.data.network.phishing.PhishingApi
 import jp.co.soramitsu.wallet.impl.data.repository.tranfser.EthereumTransferService

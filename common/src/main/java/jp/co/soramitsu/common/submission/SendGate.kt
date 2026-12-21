@@ -1,8 +1,8 @@
-package jp.co.soramitsu.wallet.impl.data.network.blockchain
+package jp.co.soramitsu.common.submission
 
 import java.math.BigInteger
+import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.resources.ResourceManager
-import jp.co.soramitsu.feature_wallet_impl.R
 
 /**
  * What a per-sender send gate allows before anything new is signed. At most one send per sender and network can be
@@ -52,11 +52,14 @@ fun SendGateDecision.evmReplacementNonce(): BigInteger? = when (action) {
     SendGateDecision.Action.REFUSE -> throw PriorSendUnresolved()
 }
 
-/** An earlier payment of this sender has not settled, so this one was not signed. Names nothing private. */
-class PriorSendUnresolved : IllegalStateException()
+/**
+ * An earlier payment of this sender has not settled, so this one was not signed. Names nothing private. [message], when
+ * the thrower gives one, is the text for the user, so a screen that shows a failure's message shows this one correctly.
+ */
+class PriorSendUnresolved(message: String? = null, cause: Throwable? = null) : IllegalStateException(message, cause)
 
-/** An earlier payment of this sender went through, so this one was not sent. Reported once. */
-class PriorSendWentThrough(val transactionHash: String) : IllegalStateException()
+/** An earlier payment of this sender went through, so this one was not sent. Reported once. [message] as above. */
+class PriorSendWentThrough(val transactionHash: String, message: String? = null) : IllegalStateException(message)
 
 /** The user's cancel of the sender's earlier EVM payment was included, so that payment did not go through. Reported once. */
 class PriorSendCancelled : IllegalStateException()
@@ -64,8 +67,12 @@ class PriorSendCancelled : IllegalStateException()
 /** A cancel was asked while the sender has no earlier EVM payment that can still land. Nothing was signed. */
 class NoPriorSendToCancel : IllegalStateException()
 
-/** A payment may have been sent: its outcome is unknown until the network shows it. Check this hash first. */
-open class SendOutcomeUnknown(val transactionHash: String) : IllegalStateException()
+/**
+ * A payment may have been sent: its outcome is unknown until the network shows it. Check this hash first. [message] as
+ * for [PriorSendUnresolved].
+ */
+open class SendOutcomeUnknown(val transactionHash: String, message: String? = null, cause: Throwable? = null) :
+    IllegalStateException(message, cause)
 
 /** The user-facing text of a send-gate outcome, or null for any other failure. It names only the earlier hash. */
 fun ResourceManager.sendGateMessage(error: Throwable): String? = when (error) {

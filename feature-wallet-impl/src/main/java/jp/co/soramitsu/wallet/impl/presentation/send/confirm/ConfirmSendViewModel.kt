@@ -24,6 +24,10 @@ import jp.co.soramitsu.common.feedback.FeedbackCue
 import jp.co.soramitsu.common.feedback.TransferFeedback
 import jp.co.soramitsu.common.feedback.TransferMoments
 import jp.co.soramitsu.common.resources.ResourceManager
+import jp.co.soramitsu.common.submission.PriorSendCancelled
+import jp.co.soramitsu.common.submission.PriorSendUnresolved
+import jp.co.soramitsu.common.submission.PriorSendWentThrough
+import jp.co.soramitsu.common.submission.SendOutcomeUnknown
 import jp.co.soramitsu.common.utils.Event
 import jp.co.soramitsu.common.utils.applyFiatRate
 import jp.co.soramitsu.common.utils.flowOf
@@ -52,10 +56,6 @@ import jp.co.soramitsu.wallet.api.domain.fromValidationResult
 import jp.co.soramitsu.wallet.api.presentation.mixin.TransferValidityChecks
 import jp.co.soramitsu.wallet.impl.data.mappers.mapAssetToAssetModel
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmBroadcastUnknown
-import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendCancelled
-import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendUnresolved
-import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendWentThrough
-import jp.co.soramitsu.wallet.impl.data.network.blockchain.SendOutcomeUnknown
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmFeeChanged
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmSendJournal
 import jp.co.soramitsu.wallet.impl.presentation.send.evmStatusMessage

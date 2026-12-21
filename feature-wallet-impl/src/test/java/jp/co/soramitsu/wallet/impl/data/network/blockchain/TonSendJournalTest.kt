@@ -4,6 +4,7 @@ import io.mockk.every
 import io.mockk.mockk
 import java.util.concurrent.ConcurrentHashMap
 import jp.co.soramitsu.common.data.storage.Preferences
+import jp.co.soramitsu.common.submission.SendGateDecision
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals

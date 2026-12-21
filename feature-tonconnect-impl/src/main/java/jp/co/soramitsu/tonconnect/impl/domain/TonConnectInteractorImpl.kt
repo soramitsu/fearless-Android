@@ -7,6 +7,10 @@ import jp.co.soramitsu.account.api.domain.interfaces.AccountRepository
 import jp.co.soramitsu.common.data.Keypair
 import jp.co.soramitsu.common.data.network.ton.SendBlockchainMessageRequest
 import jp.co.soramitsu.common.data.network.ton.TonApi
+import jp.co.soramitsu.common.submission.PriorSendUnresolved
+import jp.co.soramitsu.common.submission.PriorSendWentThrough
+import jp.co.soramitsu.common.submission.SendGateDecision
+import jp.co.soramitsu.common.submission.SendOutcomeUnknown
 import jp.co.soramitsu.common.utils.base64
 import jp.co.soramitsu.common.utils.tonAccountId
 import jp.co.soramitsu.core.extrinsic.keypair_provider.KeypairProvider
@@ -48,10 +52,6 @@ import jp.co.soramitsu.tonconnect.api.model.post
 import jp.co.soramitsu.tonconnect.api.model.sse
 import jp.co.soramitsu.tonconnect.api.model.toDomain
 import jp.co.soramitsu.tonconnect.impl.data.TonConnectBridgeEventLedger
-import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendUnresolved
-import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendWentThrough
-import jp.co.soramitsu.wallet.impl.data.network.blockchain.SendGateDecision
-import jp.co.soramitsu.wallet.impl.data.network.blockchain.SendOutcomeUnknown
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.TonPendingSend
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.TonSendJournal
 import kotlinx.coroutines.CancellationException

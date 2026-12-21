@@ -1,7 +1,6 @@
 package jp.co.soramitsu.core.rpc
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.math.BigInteger
@@ -43,40 +42,6 @@ class RpcCallsTest {
         assertThrows(ArithmeticException::class.java) {
             normalizeRpcBigInteger(1.25, "nonce")
         }
-    }
-
-    @Test
-    fun `extracts finalized block hash before in block hash`() {
-        val finalizedHash = "0x" + "11".repeat(32)
-        val inBlockHash = "0x" + "22".repeat(32)
-
-        val blockHash = normalizeAuthorStatusBlockHash(
-            mapOf(
-                RpcCalls.IN_BLOCK to inBlockHash,
-                RpcCalls.FINALIZED to finalizedHash
-            )
-        )
-
-        assertEquals(finalizedHash, blockHash)
-    }
-
-    @Test
-    fun `extracts in block hash when finalized hash is absent`() {
-        val inBlockHash = "0x" + "22".repeat(32)
-
-        val blockHash = normalizeAuthorStatusBlockHash(mapOf(RpcCalls.IN_BLOCK to inBlockHash))
-
-        assertEquals(inBlockHash, blockHash)
-    }
-
-    @Test
-    fun `ignores non terminal author statuses`() {
-        assertNull(normalizeAuthorStatusBlockHash(mapOf("ready" to null)))
-    }
-
-    @Test
-    fun `rejects malformed author block hash`() {
-        assertNull(normalizeAuthorStatusBlockHash(mapOf(RpcCalls.FINALIZED to "0x1234")))
     }
 
     @Test

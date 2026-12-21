@@ -9,6 +9,9 @@ import jp.co.soramitsu.account.api.domain.interfaces.AccountRepository
 import jp.co.soramitsu.account.api.domain.model.MetaAccount
 import jp.co.soramitsu.common.data.network.ton.AccountStatus
 import jp.co.soramitsu.common.data.network.ton.TonAccountData
+import jp.co.soramitsu.common.submission.PriorSendUnresolved
+import jp.co.soramitsu.common.submission.PriorSendWentThrough
+import jp.co.soramitsu.common.submission.SendOutcomeUnknown
 import jp.co.soramitsu.common.utils.tonAccountId
 import jp.co.soramitsu.common.utils.v4r2tonAddress
 import jp.co.soramitsu.core.extrinsic.keypair_provider.KeypairProvider
@@ -17,9 +20,6 @@ import jp.co.soramitsu.core.models.ChainAssetType
 import jp.co.soramitsu.fearless_utils.encrypt.keypair.BaseKeypair
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
 import jp.co.soramitsu.runtime.multiNetwork.chain.remote.TonRemoteSource
-import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendUnresolved
-import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendWentThrough
-import jp.co.soramitsu.wallet.impl.data.network.blockchain.SendOutcomeUnknown
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.TON_EXPIRY_MARGIN_SECONDS
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.TonSendJournal
 import jp.co.soramitsu.wallet.impl.domain.model.Transfer

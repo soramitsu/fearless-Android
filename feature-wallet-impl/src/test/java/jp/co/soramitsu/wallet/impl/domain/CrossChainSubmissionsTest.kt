@@ -5,21 +5,19 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import java.math.BigInteger
-import java.util.concurrent.ConcurrentHashMap
-import jp.co.soramitsu.common.data.storage.Preferences
-import jp.co.soramitsu.core.extrinsic.ExtrinsicSubmissionTracking
+import jp.co.soramitsu.common.submission.PriorSendUnresolved
+import jp.co.soramitsu.common.submission.SendOutcomeUnknown
 import jp.co.soramitsu.core.extrinsic.MutationExecutionGuard
 import jp.co.soramitsu.core.extrinsic.keypair_provider.KeypairProvider
 import jp.co.soramitsu.core.rpc.FinalizedExtrinsicReader
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
-import jp.co.soramitsu.wallet.impl.data.network.blockchain.FakeSubstrateNode
-import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendUnresolved
-import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendWentThrough
-import jp.co.soramitsu.wallet.impl.data.network.blockchain.SendOutcomeUnknown
-import jp.co.soramitsu.wallet.impl.data.network.blockchain.finality
-import jp.co.soramitsu.wallet.impl.data.network.blockchain.submitTracked
+import jp.co.soramitsu.testshared.InMemoryKeyringPreferences
+import jp.co.soramitsu.testshared.submission.ExtrinsicNode
+import jp.co.soramitsu.testshared.submission.accountSubmissionGate
+import jp.co.soramitsu.testshared.submission.walletExtrinsicService
 import jp.co.soramitsu.wallet.impl.data.repository.CrossChainSubmissionJournal
 import jp.co.soramitsu.wallet.impl.data.repository.CrossChainSubmissionPendingException
+import jp.co.soramitsu.wallet.impl.data.repository.CrossChainSubmissionReconciler
 import jp.co.soramitsu.wallet.impl.data.repository.CrossChainSubmissionTracking
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -30,21 +28,15 @@ import org.junit.Test
 
 class CrossChainSubmissionsTest {
 
-    private val values = ConcurrentHashMap<String, String>()
-    private val preferences = mockk<Preferences> {
-        every { durableStorageIdentity } returns Any()
-        every { getString(any()) } answers { values[firstArg()] }
-        every { replaceStringsDurably(any(), any()) } answers {
-            secondArg<Set<String>>().forEach(values::remove)
-            values.putAll(firstArg<Map<String, String>>())
-            true
-        }
-    }
+    private val preferences = InMemoryKeyringPreferences()
     private val journal = CrossChainSubmissionJournal(preferences)
     private val reader = mockk<FinalizedExtrinsicReader> {
         coEvery { anchor(CHAIN) } returns ANCHOR
     }
-    private val submissions = CrossChainSubmissions(journal, reader)
+    private val node = ExtrinsicNode()
+    private val extrinsics = walletExtrinsicService(node, preferences, journal)
+    private val submissions = CrossChainSubmissions(journal, reader, accountSubmissionGate(node, preferences, journal))
+    private val chain = mockk<Chain> { every { id } returns CHAIN }
     private val provider = mockk<KeypairProvider>()
 
     @Test
@@ -84,137 +76,60 @@ class CrossChainSubmissionsTest {
     }
 
     @Test
-    fun `a plain transfer is kept with its nonce while it is sent and dropped once a node acknowledges it`() = runBlocking<Unit> {
-        val node = FakeSubstrateNode()
-        val gated = CrossChainSubmissions(journal, node.finality())
-        var kept: CrossChainSubmissionJournal.Submission? = null
+    fun `an unanswered cross-chain transfer holds every other operation until its own screen shows the outcome`() = runBlocking<Unit> {
+        node.nextReply = ExtrinsicNode.Reply.LOST
+        assertThrows(SendOutcomeUnknown::class.java) { runBlocking { sendCrossChain() } }
+        val pending = checkNotNull(submissions.pending(SCOPE))
+        assertEquals(node.executed.single().hash, pending.transactionHash)
 
-        val hash = gated.sendTransfer(SCOPE, PLAIN) { tracking ->
-            node.submitTracked(object : ExtrinsicSubmissionTracking by tracking {
-                override fun acknowledged(transactionHash: String) {
-                    kept = journal.read(SCOPE)
-                    tracking.acknowledged(transactionHash)
-                }
-            }).getOrThrow()
-        }
+        assertTrue(extrinsics.submitExtrinsic(chain, ACCOUNT) {}.exceptionOrNull() is PriorSendUnresolved)
+        assertThrows(CrossChainSubmissionPendingException::class.java) { runBlocking { sendCrossChain() } }
 
-        assertEquals(kept?.transactionHash, hash)
-        assertEquals(BigInteger.valueOf(5), kept?.nonce)
-        assertEquals(null, journal.read(SCOPE))
+        // The cross-chain screen finds it in a finalized block, so the next operation need not report it again.
+        val inclusion = inclusionOf(pending)
+        coEvery { reader.search(CHAIN, pending.signedExtrinsic, any(), any(), any()) } returns
+            FinalizedExtrinsicReader.SearchResult(inclusion, null, 1)
+        assertEquals(CrossChainSubmissionReconciler.Outcome.Included(pending, inclusion), submissions.check(SCOPE, pending.attemptId))
+        extrinsics.submitExtrinsic(chain, ACCOUNT) {}.getOrThrow()
+        assertEquals(2, node.executed.size)
     }
 
     @Test
-    fun `an unanswered plain transfer is in doubt and refuses the next one until its nonce or window settles it`() = runBlocking<Unit> {
-        val node = FakeSubstrateNode()
-        val gated = CrossChainSubmissions(journal, node.finality())
-        node.loseNextReply = true
-        val unknown = assertThrows(SendOutcomeUnknown::class.java) { runBlocking { gated.sendTransfer(SCOPE, PLAIN) { node.submitTracked(it).getOrThrow() } } }
-        val record = checkNotNull(journal.read(SCOPE))
-        assertEquals(record.transactionHash, unknown.transactionHash)
+    fun `an acknowledged cross-chain transfer stays for its own screen and holds nothing else`() = runBlocking<Unit> {
+        sendCrossChain()
 
-        // Pooled, not final: the nonce in the finalized head has not moved and the window is open.
-        assertThrows(PriorSendUnresolved::class.java) { runBlocking { gated.sendTransfer(SCOPE, OTHER) { node.submitTracked(it).getOrThrow() } } }
-        // A lookup that fails keeps the record.
-        coEvery { reader.anchor(CHAIN) } throws IllegalStateException("offline")
-        assertThrows(PriorSendUnresolved::class.java) {
-            runBlocking { CrossChainSubmissions(journal, reader).sendTransfer(SCOPE, OTHER) { error("must not sign") } }
-        }
-        assertEquals(record, journal.read(SCOPE))
-        assertEquals(1, node.submitted.size)
-
-        // Finalized with its nonce: reported once with its hash, then the next transfer goes on.
-        node.finalizedNonce += BigInteger.ONE
-        val reported = assertThrows(PriorSendWentThrough::class.java) {
-            runBlocking { gated.sendTransfer(SCOPE, OTHER) { error("must not sign") } }
-        }
-        assertEquals(record.transactionHash, reported.transactionHash)
-        assertEquals(null, journal.read(SCOPE))
-        gated.sendTransfer(SCOPE, OTHER) { node.submitTracked(it).getOrThrow() }
-        assertEquals(2, node.submitted.size)
+        assertEquals(true, submissions.pending(SCOPE)?.acknowledged)
+        extrinsics.submitExtrinsic(chain, ACCOUNT) {}.getOrThrow()
+        assertEquals(2, node.executed.size)
     }
 
     @Test
-    fun `an unused nonce past the finalized window lets the next transfer go on`() = runBlocking<Unit> {
-        val node = FakeSubstrateNode()
-        val gated = CrossChainSubmissions(journal, node.finality())
-        node.loseNextReply = true
-        assertThrows(SendOutcomeUnknown::class.java) { runBlocking { gated.sendTransfer(SCOPE, PLAIN) { node.submitTracked(it).getOrThrow() } } }
-        val lastValid = checkNotNull(journal.read(SCOPE)?.validity).deathBlock - BigInteger.ONE
+    fun `an unanswered operation also holds back a cross-chain transfer, which keeps no record of its own`() = runBlocking<Unit> {
+        node.nextReply = ExtrinsicNode.Reply.LOST
+        extrinsics.submitExtrinsic(chain, ACCOUNT) {}
 
-        node.finalizedHead = lastValid - BigInteger.ONE
-        assertThrows(PriorSendUnresolved::class.java) { runBlocking { gated.sendTransfer(SCOPE, PLAIN) { error("must not sign") } } }
-        node.finalizedHead = lastValid
-        node.submitted.clear()
-        gated.sendTransfer(SCOPE, PLAIN) { node.submitTracked(it).getOrThrow() }
+        assertThrows(PriorSendUnresolved::class.java) { runBlocking { sendCrossChain() } }
 
-        assertEquals(1, node.submitted.size)
-        assertEquals(null, journal.read(SCOPE))
+        assertEquals(null, submissions.pending(SCOPE))
+        assertEquals(1, node.executed.size)
     }
 
-    @Test
-    fun `a failure before the bytes leave is not in doubt and keeps nothing`() = runBlocking<Unit> {
-        val node = FakeSubstrateNode()
-        val gated = CrossChainSubmissions(journal, node.finality())
-        val refused = assertThrows(IllegalStateException::class.java) {
-            runBlocking {
-                gated.sendTransfer(SCOPE, PLAIN) { tracking ->
-                    try {
-                        tracking.validity(jp.co.soramitsu.core.extrinsic.mortality.ExtrinsicValidity(BigInteger.valueOf(100), 64))
-                        tracking.nonce(BigInteger.valueOf(5))
-                        tracking.guard("0x04010707", "aa".repeat(32), allowAll)
-                        error("socket closed before the write")
-                    } finally {
-                        tracking.finished()
-                    }
-                }
-            }
-        }
-        assertEquals("socket closed before the write", refused.message)
-        assertEquals(null, journal.read(SCOPE))
+    private suspend fun sendCrossChain(): String = submissions.send(SCOPE, DETAILS, provider) { submission ->
+        extrinsics.submitTrackedExtrinsicForWallet(chain, ACCOUNT, SCOPE.walletId, { AllowAll }, submission.tracking) {}.getOrThrow()
     }
 
-    @Test
-    fun `a transfer without a known nonce or window is never retained or sent`() = runBlocking<Unit> {
-        val node = FakeSubstrateNode()
-        val gated = CrossChainSubmissions(journal, node.finality())
-        assertThrows(IllegalStateException::class.java) {
-            runBlocking {
-                gated.sendTransfer(SCOPE, PLAIN) { tracking ->
-                    try {
-                        tracking.nonce(BigInteger.valueOf(5))
-                        tracking.guard("0x04010707", "aa".repeat(32), allowAll)
-                        "0x"
-                    } finally {
-                        tracking.finished()
-                    }
-                }
-            }
-        }
-        assertEquals(null, journal.read(SCOPE))
-    }
+    private fun inclusionOf(submission: CrossChainSubmissionJournal.Submission) = FinalizedExtrinsicReader.Inclusion(
+        genesisHash = "0x$CHAIN",
+        transactionHash = submission.transactionHash,
+        blockHash = "0x" + "ee".repeat(32),
+        blockNumber = BigInteger.valueOf(1_001),
+        extrinsicIndex = 2,
+        finalizedHeadHash = "0x" + "bb".repeat(32),
+        finalizedHeadNumber = BigInteger.valueOf(1_010)
+    )
 
-    @Test
-    fun `an unsettled cross-chain transfer refuses a plain one and stays`() = runBlocking<Unit> {
-        val retained = journal.retain(SCOPE, DETAILS, "0x01020304", "aa".repeat(32), ANCHOR, null)
-
-        assertThrows(PriorSendUnresolved::class.java) {
-            runBlocking { submissions.sendTransfer(SCOPE, PLAIN) { error("must not sign") } }
-        }
-
-        assertEquals(retained, journal.read(SCOPE))
-    }
-
-    @Test
-    fun `a plain transfer record also holds back a cross-chain transfer`() = runBlocking<Unit> {
-        val node = FakeSubstrateNode()
-        node.loseNextReply = true
-        assertThrows(SendOutcomeUnknown::class.java) {
-            runBlocking { CrossChainSubmissions(journal, node.finality()).sendTransfer(SCOPE, PLAIN) { node.submitTracked(it).getOrThrow() } }
-        }
-
-        assertThrows(CrossChainSubmissionPendingException::class.java) {
-            runBlocking { submissions.send(SCOPE, DETAILS, provider) { error("must not sign") } }
-        }
+    private object AllowAll : MutationExecutionGuard {
+        override fun <T> runIfAuthorized(intentSha256: String, operation: () -> T): T = operation()
     }
 
     private companion object {
@@ -229,10 +144,6 @@ class CrossChainSubmissionsTest {
             amountInPlanks = BigInteger.TEN
         )
         val ANCHOR = FinalizedExtrinsicReader.Anchor("0x$CHAIN", BigInteger.valueOf(1_000), "0x" + "bb".repeat(32))
-        val PLAIN = DETAILS.copy(destinationChainId = CHAIN)
-        val OTHER = PLAIN.copy(recipient = "another recipient", amountInPlanks = BigInteger.ONE)
-        val allowAll = object : MutationExecutionGuard {
-            override fun <T> runIfAuthorized(intentSha256: String, operation: () -> T): T = operation()
-        }
+        val ACCOUNT = ByteArray(32) { 1 }
     }
 }

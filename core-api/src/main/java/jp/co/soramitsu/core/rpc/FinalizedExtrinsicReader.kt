@@ -123,6 +123,25 @@ class FinalizedExtrinsicReader(private val rpcCalls: RpcCalls) {
         return nonce
     }
 
+    /**
+     * The finalized head, then the nonce of [accountId] in its state. The head is matched to the canonical hash at its
+     * height, not hashed again from its fields, so networks that extend the header (Avail) can be read too.
+     */
+    suspend fun finalizedNonce(chainId: String, accountId: ByteArray): FinalizedNonce {
+        val genesis = hash("0x" + chainId.removePrefix("0x"), "chain genesis")
+        val socket = rpcCalls.socketFor(chainId)
+        check(blockHash(socket, BigInteger.ZERO) == genesis) { "Reconciliation network changed" }
+        val headHash = hash(socket.read("chain_getFinalizedHead"), "finalized head")
+        val head = socket.read("chain_getHeader", headHash) as? Map<*, *> ?: error("Block header is missing")
+        val number = normalizeRpcBigInteger(head["number"], "block number")
+        require(number.bitLength() <= 63)
+        check(blockHash(socket, number) == headHash) { "Finalized head is not canonical" }
+        return FinalizedNonce(number, accountNonceAt(Anchor(genesis, number, headHash), accountId))
+    }
+
+    /** [nonce] counts only transactions in blocks up to the finalized block [head]. */
+    data class FinalizedNonce(val head: BigInteger, val nonce: BigInteger)
+
     class DispatchEvents(val parentMetadata: String, val events: String)
 
     data class Anchor(val genesisHash: String, val number: BigInteger, val blockHash: String) {

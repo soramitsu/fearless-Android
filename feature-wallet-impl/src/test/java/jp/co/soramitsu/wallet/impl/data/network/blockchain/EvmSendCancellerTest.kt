@@ -6,6 +6,9 @@ import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
 import java.math.BigInteger
+import jp.co.soramitsu.common.submission.NoPriorSendToCancel
+import jp.co.soramitsu.common.submission.PriorSendUnresolved
+import jp.co.soramitsu.common.submission.SendGateDecision
 import jp.co.soramitsu.core.extrinsic.keypair_provider.WalletBoundKeypairProvider
 import jp.co.soramitsu.core.models.Ecosystem
 import jp.co.soramitsu.fearless_utils.encrypt.keypair.BaseKeypair

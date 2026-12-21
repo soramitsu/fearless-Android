@@ -1,9 +1,9 @@
 package jp.co.soramitsu.walletconnect.impl.presentation
 
+import jp.co.soramitsu.common.submission.PriorSendUnresolved
 import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumConnectionPool
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EthereumRequestError
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmSendJournal
-import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendUnresolved
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.awaitTransactionNode
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.broadcastEvmTransaction
 import kotlinx.coroutines.CancellationException

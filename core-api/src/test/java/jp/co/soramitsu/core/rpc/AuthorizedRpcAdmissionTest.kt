@@ -1,3 +1,5 @@
+@file:OptIn(UngatedSubmission::class)
+
 package jp.co.soramitsu.core.rpc
 
 import com.google.gson.Gson

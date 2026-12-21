@@ -38,10 +38,12 @@ import jp.co.soramitsu.common.domain.SelectedFiat
 import jp.co.soramitsu.common.interfaces.FileProvider
 import jp.co.soramitsu.common.resources.ContextManager
 import jp.co.soramitsu.common.resources.ResourceManager
+import jp.co.soramitsu.common.submission.EarlierSubmissions
 import jp.co.soramitsu.common.utils.QrBitmapDecoder
 import jp.co.soramitsu.core.extrinsic.ExtrinsicBuilderFactory
 import jp.co.soramitsu.core.extrinsic.mortality.MortalityConstructor
 import jp.co.soramitsu.core.extrinsic.ExtrinsicService
+import jp.co.soramitsu.core.extrinsic.ExtrinsicSubmissionGate
 import jp.co.soramitsu.core.rpc.FinalizedExtrinsicReader
 import jp.co.soramitsu.core.rpc.RpcCalls
 import jp.co.soramitsu.core.updater.UpdateSystem
@@ -227,13 +229,12 @@ class WalletFeatureModule {
         rpcCalls: RpcCalls,
         @Named(REMOTE_STORAGE_SOURCE) remoteStorageSource: StorageDataSource,
         extrinsicService: ExtrinsicService,
-        crossChainSubmissions: CrossChainSubmissions,
         accountRepository: AccountRepository
     ): SubstrateRemoteSource = WssSubstrateSource(
         rpcCalls,
         remoteStorageSource,
         extrinsicService,
-        GatedSubstrateTransfers(crossChainSubmissions, extrinsicService, GatedSubstrateTransfers.selectedWallet(accountRepository))
+        GatedSubstrateTransfers(extrinsicService, GatedSubstrateTransfers.selectedWallet(accountRepository))
     )
 
     @Provides
@@ -449,12 +450,22 @@ class WalletFeatureModule {
 
     @Provides
     @Singleton
+    fun provideCrossChainSubmissionJournal(preferences: Preferences) = CrossChainSubmissionJournal(preferences)
+
+    /** Sends an earlier version kept per wallet still hold their account. */
+    @Provides
+    fun provideEarlierSubmissions(journal: CrossChainSubmissionJournal): EarlierSubmissions = journal
+
+    @Provides
+    @Singleton
     fun provideCrossChainSubmissions(
-        preferences: Preferences,
-        rpcCalls: RpcCalls
+        journal: CrossChainSubmissionJournal,
+        rpcCalls: RpcCalls,
+        submissionGate: ExtrinsicSubmissionGate
     ): CrossChainSubmissions = CrossChainSubmissions(
-        CrossChainSubmissionJournal(preferences),
-        FinalizedExtrinsicReader(rpcCalls)
+        journal,
+        FinalizedExtrinsicReader(rpcCalls),
+        submissionGate
     )
 
     @Provides
@@ -476,10 +487,12 @@ class WalletFeatureModule {
         rpcCalls: RpcCalls,
         extrinsicBuilderFactory: ExtrinsicBuilderFactory,
         mortalityConstructor: MortalityConstructor,
+        submissionGate: ExtrinsicSubmissionGate,
         authorization: MutationAuthorizationStore
     ): XcmExtrinsicSubmitter = ExtrinsicServiceXcmSubmitter(
         rpcCalls = rpcCalls,
         extrinsicBuilderFactory = extrinsicBuilderFactory,
+        submissionGate = submissionGate,
         mortalityConstructor = mortalityConstructor,
         authorize = { intent ->
             check(BuildConfig.ENABLE_PRODUCTION_XCM_TRANSFERS) { "Cross-chain transfers are disabled in this release" }
@@ -539,12 +552,13 @@ class WalletFeatureModule {
         rpcCalls: RpcCalls,
         extrinsicBuilderFactory: ExtrinsicBuilderFactory,
         mortalityConstructor: MortalityConstructor,
+        submissionGate: ExtrinsicSubmissionGate,
         authorization: MutationAuthorizationStore,
         productFeatureToggleStore: ProductFeatureToggleStore
     ): ReviewedPolkaswapBridgeExecutor = ReviewedPolkaswapBridgeExecutor(
         runtimeResolver = reviewedBridgeRuntimeResolver,
         balanceReader = reviewedBridgeBalanceReader,
-        submitter = ExtrinsicServiceXcmSubmitter(rpcCalls, extrinsicBuilderFactory, mortalityConstructor) { intent ->
+        submitter = ExtrinsicServiceXcmSubmitter(rpcCalls, extrinsicBuilderFactory, submissionGate, mortalityConstructor) { intent ->
             check(BuildConfig.ENABLE_PRODUCTION_BRIDGE_TRANSFERS) { "Bridge transfers are disabled in this release" }
             authorization.acquire(MutationCapability.POLKASWAP_BRIDGE, intent)
         },

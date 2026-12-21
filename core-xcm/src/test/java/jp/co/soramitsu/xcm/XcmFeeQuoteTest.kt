@@ -70,7 +70,7 @@ class XcmFeeQuoteTest {
         `when`(mortality.construct(chain)).thenReturn(Mortality(era, ByteArray(32)))
         `when`(rpc.estimateExtrinsicFee("origin", encoded)).thenReturn(BigInteger.valueOf(123))
 
-        val fee = ExtrinsicServiceXcmSubmitter(rpc, factory, mortality)
+        val fee = ExtrinsicServiceXcmSubmitter(rpc, factory, RefusingSubmissionGate, mortality)
             .estimateFee(chain, accountId, keypairProvider, call())
 
         assertEquals(BigInteger.valueOf(123), fee)

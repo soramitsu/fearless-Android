@@ -38,16 +38,17 @@ class CrossChainSubmissionJournalTest {
     }
 
     @Test
-    fun `a transfer's nonce survives a restart in a second record version, and a first version record still reads`() {
+    fun `a transfer survives a restart in the third record version, with its nonce or without one`() {
         val withNonce = store.journal().retain(SCOPE, DETAILS, SIGNED, INTENT, ANCHOR, VALIDITY, BigInteger.valueOf(7))
 
         assertEquals(BigInteger.valueOf(7), store.journal().read(SCOPE)?.nonce)
         assertEquals(withNonce, store.journal().read(SCOPE))
-        assertTrue(store.values.values.single().startsWith("2\n"))
+        // Records of the first two versions hold their account by themselves: see CrossChainSubmissionMigrationTest.
+        assertTrue(store.values.values.single().startsWith("3\n"))
         store.journal().release(withNonce)
 
         val without = store.journal().retain(SCOPE, DETAILS, SIGNED, INTENT, ANCHOR, VALIDITY)
-        assertTrue(store.values.values.single().startsWith("1\n"))
+        assertTrue(store.values.values.single().startsWith("3\n"))
         assertNull(store.journal().read(SCOPE)?.nonce)
         assertEquals(without, store.journal().read(SCOPE))
         assertFalse(without.isPlainTransfer)

@@ -15,6 +15,7 @@ import jp.co.soramitsu.core.extrinsic.keypair_provider.KeypairProvider
 import jp.co.soramitsu.core.models.CryptoType
 import jp.co.soramitsu.core.rpc.FinalizedExtrinsicReader
 import jp.co.soramitsu.runtime.multiNetwork.ChainRegistry
+import jp.co.soramitsu.testshared.submission.PassThroughSubmissionGate
 import jp.co.soramitsu.wallet.impl.WalletTestModels
 import jp.co.soramitsu.wallet.impl.data.repository.CrossChainSubmissionJournal
 import jp.co.soramitsu.xcm.ReviewedBridgeQuote
@@ -47,7 +48,7 @@ class ReviewedPolkaswapBridgeInteractorCoverageTest {
         }
     }
     private val reader = mockk<FinalizedExtrinsicReader> { coEvery { anchor(ORIGIN_ID) } returns ANCHOR }
-    private val submissions = CrossChainSubmissions(CrossChainSubmissionJournal(preferences), reader)
+    private val submissions = CrossChainSubmissions(CrossChainSubmissionJournal(preferences), reader, PassThroughSubmissionGate)
 
     private val lld = WalletTestModels.asset(id = "lld", symbol = "LLD", chainId = ORIGIN_ID, precision = 12)
     private val origin = WalletTestModels.chain(id = ORIGIN_ID, assets = listOf(lld))

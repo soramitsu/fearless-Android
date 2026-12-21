@@ -95,4 +95,5 @@ dependencies {
     testImplementation libs.arch.core.testing
     // Exercise the same source-pinned final writer handle with a local OutputStream.
     testImplementation project(':runtime-websocket')
+    testImplementation project(':test-shared')
 }

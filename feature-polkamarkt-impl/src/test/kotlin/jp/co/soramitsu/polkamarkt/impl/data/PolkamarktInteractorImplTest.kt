@@ -39,6 +39,8 @@ import jp.co.soramitsu.polkaswap.api.domain.PolkaswapInteractor
 import jp.co.soramitsu.runtime.multiNetwork.ChainRegistry
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.soraMainChainId
+import jp.co.soramitsu.testshared.submission.ExtrinsicNode
+import jp.co.soramitsu.testshared.submission.walletExtrinsicService
 import jp.co.soramitsu.wallet.impl.domain.interfaces.WalletRepository
 import jp.co.soramitsu.wallet.impl.domain.model.Asset
 import kotlinx.coroutines.test.runTest
@@ -308,6 +310,20 @@ class PolkamarktInteractorImplTest {
         assertEquals(BigInteger("1500000000000000000"), args["collateral_in"])
         assertEquals(BigInteger("1980000000000000000"), args["min_shares_out"])
         coVerify { runtime.markets("100") }
+    }
+
+    /** Its nonce used to count the pool and nothing kept it, so confirming a buy again after a lost reply bought twice. */
+    @Test fun aBuyConfirmedAgainAfterALostReplyIsSentOnce() = runTest {
+        stubBuyQuote()
+        every { authorization.acquire(any(), any()) } returns object : MutationExecutionGuard {
+            override fun <T> runIfAuthorized(intentSha256: String, operation: () -> T): T = operation()
+        }
+        val node = ExtrinsicNode()
+        val interactor = PolkamarktInteractorImpl(
+            chainRegistry, indexer, runtime, accounts, wallets, walletExtrinsicService(node), polkaswap, toggles, authorization
+        )
+
+        node.assertSentOnceThoughConfirmedTwice("Polkamarkt.buy") { interactor.mutate(buy) }
     }
 
     @Test fun sellTradeCountsExactIndexedSharesForTheOutcome() = runTest {

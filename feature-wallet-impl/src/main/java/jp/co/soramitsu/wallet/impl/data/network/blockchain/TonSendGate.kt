@@ -1,5 +1,8 @@
 package jp.co.soramitsu.wallet.impl.data.network.blockchain
 
+import jp.co.soramitsu.common.submission.SendGateDecision
+
+
 /**
  * The last external message of a TON wallet, kept from before it is handed to a node. A V4R2 wallet processes at
  * most one message per seqno, and none after [validUntil].

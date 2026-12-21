@@ -2,6 +2,7 @@ package jp.co.soramitsu.wallet.impl.data.network.blockchain
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import jp.co.soramitsu.common.submission.SendGateDecision
 
 class TonSendGateTest {
     private val intent = "a".repeat(64)

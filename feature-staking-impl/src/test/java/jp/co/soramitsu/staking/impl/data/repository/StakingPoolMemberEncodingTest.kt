@@ -1,3 +1,5 @@
+@file:OptIn(UngatedSubmission::class)
+
 package jp.co.soramitsu.staking.impl.data.repository
 
 import jp.co.soramitsu.core.extrinsic.SigningRuntime
@@ -8,7 +10,10 @@ import jp.co.soramitsu.core.extrinsic.mortality.Mortality
 import jp.co.soramitsu.core.extrinsic.mortality.MortalityConstructor
 import jp.co.soramitsu.core.models.CryptoType
 import jp.co.soramitsu.core.rpc.RpcCalls
+import jp.co.soramitsu.core.rpc.UngatedSubmission
 import jp.co.soramitsu.core.runtime.IChainRegistry
+import jp.co.soramitsu.fearless_utils.extensions.fromHex
+import jp.co.soramitsu.fearless_utils.hash.Hasher.blake2b256
 import jp.co.soramitsu.fearless_utils.runtime.RuntimeSnapshot
 import jp.co.soramitsu.fearless_utils.runtime.definitions.dynamic.DynamicTypeResolver
 import jp.co.soramitsu.fearless_utils.runtime.definitions.registry.TypeRegistry
@@ -27,6 +32,7 @@ import jp.co.soramitsu.fearless_utils.runtime.metadata.module.FunctionArgument
 import jp.co.soramitsu.fearless_utils.runtime.metadata.module.MetadataFunction
 import jp.co.soramitsu.fearless_utils.runtime.metadata.module.Module
 import jp.co.soramitsu.fearless_utils.wsrpc.request.runtime.chain.RuntimeVersion
+import jp.co.soramitsu.testshared.submission.PassThroughSubmissionGate
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -93,10 +99,10 @@ class StakingPoolMemberEncodingTest {
             } else {
                 val result = runCatching { if (unbond) h.api.estimateUnbondFee(address, BigInteger.TEN) else h.api.estimateWithdrawUnbondedFee(address) }
                 assertTrue(result.isFailure)
-                verify(h.provider, never()).getKeypairFor(any(), any())
+                verify(h.provider, never()).getAuthorizedKeypairFor(any(), any(), any(), any())
             }
             verify(h.registry, times(1)).getRuntime(GENESIS)
-            verify(h.rpc, never()).submitExtrinsic(any(), any())
+            verify(h.rpc, never()).submitAuthorizedExtrinsic(any(), any(), any(), any())
             verify(h.rpc, never()).estimateExtrinsicFee(any(), any())
         }
     }
@@ -106,14 +112,14 @@ class StakingPoolMemberEncodingTest {
         val address = if (width == 20) h.account.toHexString(withPrefix = true) else h.account.toAddress(42)
         if (submit) {
             val r = if (unbond) h.api.unbond(address, BigInteger.TEN) else h.api.withdrawUnbonded(address)
-            assertEquals("0xfixture", r.getOrThrow())
+            assertTrue(r.isSuccess)
         } else {
             val r = if (unbond) h.api.estimateUnbondFee(address, BigInteger.TEN) else h.api.estimateWithdrawUnbondedFee(address)
             assertEquals(FEE, r)
-            verify(h.provider, never()).getKeypairFor(any(), any())
+            verify(h.provider, never()).getAuthorizedKeypairFor(any(), any(), any(), any())
         }
         val capture = argumentCaptor<String>()
-        if (submit) verify(h.rpc, times(1)).submitExtrinsic(eq(GENESIS), capture.capture())
+        if (submit) verify(h.rpc, times(1)).submitAuthorizedExtrinsic(eq(GENESIS), capture.capture(), any(), any())
         else verify(h.rpc, times(1)).estimateExtrinsicFee(eq(GENESIS), capture.capture())
         val decoded = Extrinsic.fromHex(h.runtime, capture.firstValue)
         assertEquals(if (unbond) "unbond" else "withdraw_unbonded", decoded.call.function.name)
@@ -147,7 +153,7 @@ class StakingPoolMemberEncodingTest {
         val runtime = runtime(POLKADOT_EXTENSIONS, listOf(pool), width)
         val registry = mock<IChainRegistry>()
         val mortality = mock<MortalityConstructor>()
-        val service = ExtrinsicService(rpc, provider, ExtrinsicBuilderFactory(rpc, registry, mortality, fixtureSigningRuntimes(registry)))
+        val service = ExtrinsicService(rpc, provider, ExtrinsicBuilderFactory(rpc, registry, mortality, fixtureSigningRuntimes(registry)), PassThroughSubmissionGate)
         val selection = mock<StakingSharedState>()
         val api = StakingPoolApi(service, selection, mock(), PoolJoinPreferencesFixture().journal(), mock())
         init {
@@ -157,10 +163,12 @@ class StakingPoolMemberEncodingTest {
                 whenever(rpc.getRuntimeVersion(GENESIS)).thenReturn(RuntimeVersion(1_005_000, 26))
                 whenever(rpc.getAccountNonce(any(), any())).thenReturn(BigInteger.valueOf(3))
                 whenever(rpc.estimateExtrinsicFee(eq(GENESIS), any())).thenReturn(FEE)
-                whenever(rpc.submitExtrinsic(eq(GENESIS), any())).thenReturn("0xfixture")
+                whenever(rpc.submitAuthorizedExtrinsic(eq(GENESIS), any(), any(), any())).thenAnswer { call ->
+                    call.getArgument<String>(1).fromHex().blake2b256().toHexString(withPrefix = true)
+                }
                 whenever(mortality.construct(chain)).thenReturn(Mortality(Era.Mortal(64, 12), BLOCK_HASH))
                 whenever(provider.getCryptoTypeFor(any(), any())).thenReturn(CryptoType.ED25519)
-                whenever(provider.getKeypairFor(any(), any())).thenReturn(BaseKeypair(ByteArray(32) { 7 }, account))
+                whenever(provider.getAuthorizedKeypairFor(any(), any(), any(), any())).thenReturn(BaseKeypair(ByteArray(32) { 7 }, account))
             }
         }
     }

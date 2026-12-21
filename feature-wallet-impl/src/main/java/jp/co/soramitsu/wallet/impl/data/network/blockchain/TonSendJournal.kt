@@ -5,6 +5,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import jp.co.soramitsu.common.data.network.send.WalletSendJournal.Companion.scopeHash
 import jp.co.soramitsu.common.data.storage.Preferences
+import jp.co.soramitsu.common.submission.SendGateDecision
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock

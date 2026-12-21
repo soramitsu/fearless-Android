@@ -96,7 +96,7 @@ class TransfersInBlockTest {
     }
 
     private fun source(socket: FakeSocket, storage: StorageDataSource) =
-        WssSubstrateSource(socket.rpcCalls(chain.id), storage, mockk())
+        WssSubstrateSource(socket.rpcCalls(chain.id), storage, mockk(), mockk())
 
     private fun block(vararg extrinsics: String) = mapOf(
         "block" to mapOf(

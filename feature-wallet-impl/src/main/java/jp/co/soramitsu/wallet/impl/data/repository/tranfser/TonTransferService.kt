@@ -8,6 +8,10 @@ import jp.co.soramitsu.common.data.network.ton.EmulateMessageToWalletRequest
 import jp.co.soramitsu.common.data.network.ton.EmulateMessageToWalletRequestParamsInner
 import jp.co.soramitsu.common.data.network.ton.SendBlockchainMessageRequest
 import jp.co.soramitsu.common.data.network.ton.totalFees
+import jp.co.soramitsu.common.submission.PriorSendUnresolved
+import jp.co.soramitsu.common.submission.PriorSendWentThrough
+import jp.co.soramitsu.common.submission.SendGateDecision
+import jp.co.soramitsu.common.submission.SendOutcomeUnknown
 import jp.co.soramitsu.common.utils.TON_BASE_FORWARD_AMOUNT
 import jp.co.soramitsu.common.utils.base64
 import jp.co.soramitsu.common.utils.putTransferParams
@@ -30,10 +34,6 @@ import jp.co.soramitsu.runtime.multiNetwork.chain.ton.isBounce
 import jp.co.soramitsu.runtime.multiNetwork.chain.ton.newWalletQueryId
 import jp.co.soramitsu.runtime.multiNetwork.chain.ton.storeMaybeRef
 import jp.co.soramitsu.runtime.multiNetwork.chain.ton.unicodeToPunycode
-import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendUnresolved
-import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendWentThrough
-import jp.co.soramitsu.wallet.impl.data.network.blockchain.SendGateDecision
-import jp.co.soramitsu.wallet.impl.data.network.blockchain.SendOutcomeUnknown
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.TonPendingSend
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.TonSendJournal
 import jp.co.soramitsu.wallet.impl.domain.model.TonTransferParams

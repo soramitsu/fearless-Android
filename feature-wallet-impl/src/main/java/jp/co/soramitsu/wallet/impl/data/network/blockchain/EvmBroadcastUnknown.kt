@@ -4,6 +4,7 @@ import kotlinx.coroutines.CancellationException
 import org.web3j.crypto.Hash
 import org.web3j.protocol.Web3j
 import org.web3j.utils.Numeric
+import jp.co.soramitsu.common.submission.SendOutcomeUnknown
 
 /** A submission might have succeeded. Check this hash before considering a new transaction. */
 class EvmBroadcastUnknown(transactionHash: String) : SendOutcomeUnknown(transactionHash)

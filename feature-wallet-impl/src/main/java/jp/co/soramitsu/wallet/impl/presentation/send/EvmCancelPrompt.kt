@@ -3,6 +3,10 @@ package jp.co.soramitsu.wallet.impl.presentation.send
 import java.math.BigInteger
 import javax.inject.Inject
 import jp.co.soramitsu.common.resources.ResourceManager
+import jp.co.soramitsu.common.submission.NoPriorSendToCancel
+import jp.co.soramitsu.common.submission.PriorSendCancelled
+import jp.co.soramitsu.common.submission.PriorSendUnresolved
+import jp.co.soramitsu.common.submission.PriorSendWentThrough
 import jp.co.soramitsu.core.utils.amountFromPlanks
 import jp.co.soramitsu.core.utils.utilityAsset
 import jp.co.soramitsu.feature_wallet_impl.R
@@ -11,10 +15,6 @@ import jp.co.soramitsu.wallet.impl.data.network.blockchain.EthereumRequestError
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmBroadcastUnknown
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmFeeChanged
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmSendCanceller
-import jp.co.soramitsu.wallet.impl.data.network.blockchain.NoPriorSendToCancel
-import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendCancelled
-import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendUnresolved
-import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendWentThrough
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch

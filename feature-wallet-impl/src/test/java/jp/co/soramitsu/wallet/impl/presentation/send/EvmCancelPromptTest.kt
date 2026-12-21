@@ -6,6 +6,10 @@ import io.mockk.every
 import io.mockk.mockk
 import java.math.BigInteger
 import jp.co.soramitsu.common.resources.ResourceManager
+import jp.co.soramitsu.common.submission.NoPriorSendToCancel
+import jp.co.soramitsu.common.submission.PriorSendCancelled
+import jp.co.soramitsu.common.submission.PriorSendUnresolved
+import jp.co.soramitsu.common.submission.PriorSendWentThrough
 import jp.co.soramitsu.core.models.Ecosystem
 import jp.co.soramitsu.feature_wallet_impl.R
 import jp.co.soramitsu.wallet.impl.WalletTestModels
@@ -13,10 +17,6 @@ import jp.co.soramitsu.wallet.impl.data.network.blockchain.EthereumRequestError
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmBroadcastUnknown
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmFeeChanged
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmSendCanceller
-import jp.co.soramitsu.wallet.impl.data.network.blockchain.NoPriorSendToCancel
-import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendCancelled
-import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendUnresolved
-import jp.co.soramitsu.wallet.impl.data.network.blockchain.PriorSendWentThrough
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest

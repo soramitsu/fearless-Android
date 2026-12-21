@@ -1,3 +1,5 @@
+@file:OptIn(UngatedSubmission::class)
+
 package jp.co.soramitsu.core.extrinsic
 
 import jp.co.soramitsu.core.extrinsic.keypair_provider.GuardedKeypairProvider
@@ -7,8 +9,10 @@ import jp.co.soramitsu.core.extrinsic.mortality.MortalityConstructor
 import jp.co.soramitsu.core.models.CryptoType
 import jp.co.soramitsu.core.models.IChain
 import jp.co.soramitsu.core.rpc.RpcCalls
+import jp.co.soramitsu.core.rpc.UngatedSubmission
 import jp.co.soramitsu.core.runtime.IChainRegistry
 import jp.co.soramitsu.fearless_utils.encrypt.SignatureWrapper
+import jp.co.soramitsu.fearless_utils.encrypt.Signer
 import jp.co.soramitsu.fearless_utils.encrypt.keypair.BaseKeypair
 import jp.co.soramitsu.fearless_utils.runtime.RuntimeSnapshot
 import jp.co.soramitsu.fearless_utils.runtime.definitions.dynamic.DynamicTypeResolver
@@ -99,7 +103,6 @@ class ExtrinsicServiceRuntimeCompatibilityTest {
         assertTrue(authorized.exceptionOrNull() is CallMovedToAssetHubException)
         verify(h.provider, never()).getAuthorizedKeypairFor(any(), any(), any(), any())
         verify(h.rpc, never()).estimateExtrinsicFee(any(), any())
-        verify(h.rpc, never()).submitExtrinsic(any(), any())
         verify(h.rpc, never()).submitAuthorizedExtrinsic(any(), any(), any(), any())
     }
 
@@ -165,7 +168,7 @@ class ExtrinsicServiceRuntimeCompatibilityTest {
         assertArrayEquals(ByteArray(64), wrapper.value as ByteArray)
         verify(h.provider, never()).getKeypairFor(any(), any())
         verify(h.provider, never()).getCryptoTypeFor(any(), any())
-        verify(h.rpc, never()).submitExtrinsic(any(), any())
+        verify(h.rpc, never()).submitAuthorizedExtrinsic(any(), any(), any(), any())
     }
 
     @Test
@@ -181,7 +184,7 @@ class ExtrinsicServiceRuntimeCompatibilityTest {
         assertArrayEquals(ByteArray(32), fields["s"] as ByteArray)
         assertEquals(BigInteger.ZERO, fields["v"])
         verify(h.provider, never()).getKeypairFor(any(), any())
-        verify(h.rpc, never()).submitExtrinsic(any(), any())
+        verify(h.rpc, never()).submitAuthorizedExtrinsic(any(), any(), any(), any())
     }
 
     @Test
@@ -191,16 +194,16 @@ class ExtrinsicServiceRuntimeCompatibilityTest {
     fun `public account fee preserves atomic batch call order`() = runBlocking<Unit> { assertBatchFee(true) }
 
     @Test
-    fun `placeholder and legacy signed account extrinsics have equal length and non signature fields`() = runBlocking<Unit> {
+    fun `placeholder and signed account extrinsics have equal length and non signature fields`() = runBlocking<Unit> {
         for (crypto in listOf(CryptoType.ED25519, CryptoType.ECDSA)) {
             val h = Harness(POLKADOT_EXTENSIONS, BALANCES)
             whenever(h.provider.getCryptoTypeFor(h.chain, h.account)).thenReturn(crypto)
-            val legacy = h.factory.createForSubmit(h.chain, h.account, h.provider, BigInteger.valueOf(7), null)
-                .apply { transfer() }.build()
+            val signed = h.factory.createForAuthorizedSubmit(h.chain, h.account, h.provider, BigInteger.valueOf(7), null)
+                .builder.apply { transfer() }.prepareSigning().sign(BaseKeypair(ByteArray(32) { 7 }, h.account), Signer::sign)
             h.service.estimateFee(h.chain, h.account, tip = BigInteger.valueOf(7)) { transfer() }
             val placeholder = h.estimatedExtrinsic()
-            assertEquals(legacy.length, placeholder.length)
-            val old = Extrinsic.fromHex(h.runtime, legacy)
+            assertEquals(signed.length, placeholder.length)
+            val old = Extrinsic.fromHex(h.runtime, signed)
             val new = Extrinsic.fromHex(h.runtime, placeholder)
             assertEquals(old.call.arguments, new.call.arguments)
             assertEquals(old.call.function.name, new.call.function.name)
@@ -226,7 +229,7 @@ class ExtrinsicServiceRuntimeCompatibilityTest {
         val nested = decoded.call.arguments["calls"] as List<*>
         assertEquals(listOf(BigInteger.ONE, BigInteger.TEN), nested.map { (it as GenericCall.Instance).arguments["value"] })
         verify(h.provider, never()).getKeypairFor(any(), any())
-        verify(h.rpc, never()).submitExtrinsic(any(), any())
+        verify(h.rpc, never()).submitAuthorizedExtrinsic(any(), any(), any(), any())
     }
 
     private suspend fun assertPublicFee(crypto: CryptoType, name: String, size: Int) {
@@ -246,7 +249,6 @@ class ExtrinsicServiceRuntimeCompatibilityTest {
         assertEquals("Balances.transfer_keep_alive", "${decoded.call.module.name}.${decoded.call.function.name}")
         verify(h.provider, never()).getKeypairFor(any(), any())
         verify(h.provider, never()).getAuthorizedKeypairFor(any(), any(), any(), any())
-        verify(h.rpc, never()).submitExtrinsic(any(), any())
         verify(h.rpc, never()).submitAuthorizedExtrinsic(any(), any(), any(), any())
     }
 
@@ -263,7 +265,7 @@ class ExtrinsicServiceRuntimeCompatibilityTest {
         private val registry = mock<IChainRegistry>()
         val mortality = mock<MortalityConstructor>()
         val factory = ExtrinsicBuilderFactory(rpc, registry, mortality, fixtureSigningRuntimes(registry))
-        val service = ExtrinsicService(rpc, provider, factory)
+        val service = ExtrinsicService(rpc, provider, factory, PassThroughGate)
 
         init {
             runBlocking {
@@ -271,7 +273,6 @@ class ExtrinsicServiceRuntimeCompatibilityTest {
                 whenever(rpc.getRuntimeVersion(GENESIS)).thenReturn(RuntimeVersion(1_005_000, 26))
                 whenever(rpc.getAccountNonce(chain, account)).thenReturn(BigInteger.valueOf(3))
                 whenever(rpc.estimateExtrinsicFee(eq(GENESIS), any())).thenReturn(FEE)
-                whenever(rpc.submitExtrinsic(eq(GENESIS), any())).thenReturn("0xhash")
                 whenever(mortality.construct(chain)).thenReturn(Mortality(Era.Mortal(64, 12), BLOCK_HASH))
                 whenever(provider.getCryptoTypeFor(chain, account)).thenReturn(CryptoType.ED25519)
                 whenever(provider.getKeypairFor(chain, account)).thenReturn(BaseKeypair(ByteArray(32) { 7 }, account))

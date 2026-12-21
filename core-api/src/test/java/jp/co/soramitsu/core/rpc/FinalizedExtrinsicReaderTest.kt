@@ -252,6 +252,35 @@ class FinalizedExtrinsicReaderTest {
         assertTrue(runCatching { runBlocking { f.reader.accountNonceAt(anchor, ByteArray(32)) } }.isFailure)
     }
 
+    @Test fun `the finalized nonce comes with the head it was read at, also when the header has fields the app does not know`() = runBlocking<Unit> {
+        val f = Fixture()
+        val account = ByteArray(32) { 7 }
+        val stateReads = mutableListOf<List<Any?>>()
+        // Avail adds a data-availability extension to the header, so its hash cannot be computed from these fields.
+        f.override = { method, params, result ->
+            if (method == "state_call") stateReads += params
+            if (method == "chain_getHeader") (result as Map<*, *>) + ("extension" to mapOf("V3" to emptyMap<String, Any>())) + ("digest" to mapOf("logs" to emptyList<String>())) else result
+        }
+
+        assertEquals(FinalizedExtrinsicReader.FinalizedNonce(BigInteger.TEN, BigInteger.valueOf(0x0605)), f.reader.finalizedNonce(CHAIN, account))
+
+        assertEquals(listOf(listOf<Any?>("AccountNonceApi_account_nonce", account.toHexString(withPrefix = true), hash(10))), stateReads)
+    }
+
+    @Test fun `no finalized nonce is read from another network or from a head that is not canonical`() {
+        for (change in listOf<(String, List<Any?>, Any?) -> Any?>(
+            { method, params, result -> if (method == "chain_getBlockHash" && params == listOf(0L)) hash(1) else result },
+            { method, params, result -> if (method == "chain_getBlockHash" && params == listOf(10L)) hash(9) else result },
+            { method, _, result -> if (method == "chain_getHeader") null else result },
+            { method, _, result -> if (method == "chain_getFinalizedHead") "0x12" else result },
+            { method, _, result -> if (method == "state_call") null else result }
+        )) {
+            val f = Fixture()
+            f.override = change
+            assertTrue(runCatching { runBlocking { f.reader.finalizedNonce(CHAIN, ByteArray(32)) } }.isFailure)
+        }
+    }
+
     @Test fun `independent polkadot js fixture includes scale digest logs in header hash`() = runBlocking {
         val f = Fixture()
         f.bodies[5] = listOf(SIGNED)
