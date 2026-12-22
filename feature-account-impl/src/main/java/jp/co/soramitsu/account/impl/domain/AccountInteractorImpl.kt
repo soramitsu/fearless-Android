@@ -1,6 +1,7 @@
 package jp.co.soramitsu.account.impl.domain
 
 import jp.co.soramitsu.common.data.storage.encrypt.PinHealth
+import jp.co.soramitsu.common.data.storage.encrypt.WalletRecoveryRequiredException
 import jp.co.soramitsu.common.data.storage.encrypt.WalletSecureStorageUnavailableException
 import jp.co.soramitsu.common.data.storage.envelope.PinVerification
 
@@ -379,6 +380,9 @@ class AccountInteractorImpl(
                     }
                     )?.toHexString(true)
             val ethSeed = ethereumSecrets?.get(EthereumSecrets.EthereumKeypair)?.get(KeyPairSchema.PrivateKey)?.toHexString(withPrefix = true)
+
+            // The phrase restores some Ethereum account, but without the key nothing shows whether it is this wallet's.
+            if (wallet.ethereumPublicKey != null && ethSeed == null) throw WalletRecoveryRequiredException()
 
             val backupAccountTypes = getSupportedBackupTypes(metaId).toList()
 

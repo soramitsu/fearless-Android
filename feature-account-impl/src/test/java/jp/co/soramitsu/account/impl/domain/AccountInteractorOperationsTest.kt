@@ -20,6 +20,7 @@ import jp.co.soramitsu.backup.domain.models.DecryptedBackupAccount
 import jp.co.soramitsu.common.data.secrets.v3.EthereumSecrets
 import jp.co.soramitsu.common.data.secrets.v3.SubstrateSecrets
 import jp.co.soramitsu.common.data.storage.encrypt.PinHealth
+import jp.co.soramitsu.common.data.storage.encrypt.WalletRecoveryRequiredException
 import jp.co.soramitsu.common.model.WalletEcosystem
 import jp.co.soramitsu.core.model.Language
 import jp.co.soramitsu.core.models.CryptoType
@@ -221,5 +222,24 @@ class AccountInteractorOperationsTest {
         assertEquals("eth-json", uploaded.captured.json?.ethJson)
         assertEquals("//2", uploaded.captured.substrateDerivationPath)
         assertSame(sub, interactor.getSubstrateSecrets(7))
+    }
+
+    @Test
+    fun aWalletWhoseEthereumKeyIsMissingIsNeverReportedAsBackedUp() = runTest {
+        // Its phrase restores an Ethereum account, but nothing here can show that it is this wallet's.
+        val seed = ByteArray(32) { 3 }
+        coEvery { repository.getMetaAccount(7) } returns wallet
+        coEvery { repository.getChain(westendChainId) } returns VmTestFixtures.chain(westendChainId).copy(addressPrefix = 42)
+        coEvery { repository.getSubstrateSecrets(7) } returns SubstrateSecrets(
+            SubstrateKeypairFactory.generate(EncryptionType.ED25519, seed, emptyList()), entropy = ByteArray(16), seed = seed)
+        coEvery { repository.getEthereumSecrets(7) } returns null
+        coEvery { repository.getSupportedBackupTypes(7) } returns setOf(BackupAccountType.PASSPHRASE)
+
+        assertTrue(runCatching { interactor.saveGoogleBackupAccount(7, "pw") }.exceptionOrNull() is WalletRecoveryRequiredException)
+        coVerify(exactly = 0) { backup.saveBackupAccount(any(), any()) }
+
+        coEvery { repository.getMetaAccount(7) } returns VmTestFixtures.meta(ethereumAddress = null, ethereumPublicKey = null)
+        assertTrue(interactor.saveGoogleBackupAccount(7, "pw").isEmpty())
+        coVerify(exactly = 1) { backup.saveBackupAccount(any(), any()) }
     }
 }
