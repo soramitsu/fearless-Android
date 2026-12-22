@@ -50,7 +50,6 @@ class WalletSecretSealingConcurrencyTest {
             assertEquals(PinVerification.CORRECT, harness.authority.verify(PIN))
             val oldKey = checkNotNull(harness.authority.sessionKey())
             val expected = harness.authority.captureResetSnapshot()
-            harness.loseFactor()
 
             val sealReady = CountDownLatch(1)
             val commitAllowed = CountDownLatch(1)
@@ -69,6 +68,8 @@ class WalletSecretSealingConcurrencyTest {
                     if (migrate) runBlocking { harness.migration.run() } else harness.storage.putEncryptedString(SECRET, original)
                 }
                 assertTrue(sealReady.await(10, TimeUnit.SECONDS))
+                // The factor goes after the writer saw that the PIN wrap opens.
+                harness.loseFactor()
                 // The migration/writer already owns a copy of SK1. A lock clears only the session copy.
                 WalletSecretSession.clear()
                 val pinStarted = CountDownLatch(1)

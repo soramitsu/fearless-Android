@@ -257,6 +257,22 @@ class WalletPinDisposableKeyringTest {
     }
 
     @Test
+    fun `nothing is sealed any more once the factor is gone, so the PIN keeps opening the wallet`(): Unit = runBlocking {
+        val harness = restart(keyringCreatedNothingSealed())
+        assertEquals(PinVerification.CORRECT, harness.authority.verify(PIN))
+        harness.loseFactor()
+        // The session still holds SK, but no PIN could open a value sealed under it.
+        harness.storage.putEncryptedString("8:TON_SECRETS", SyntheticSecrets.ton(3))
+        assertEquals(0, harness.migration.run().sealed)
+
+        val back = restart(harness.shared)
+        assertEquals(PinHealth.HEALTHY, back.authority.health())
+        assertEquals(PinVerification.CORRECT, back.authority.verify(PIN))
+        assertEquals(secrets.size + 1, back.migration.run().sealed)
+        assertEquals(SyntheticSecrets.ton(3), WalletSecretEnvelopes.open(checkNotNull(back.inner("8:TON_SECRETS"))))
+    }
+
+    @Test
     fun `a keyring whose every sealed value is gone holds nothing again`() {
         val harness = restart(keyringCreatedNothingSealed())
         assertEquals(PinVerification.CORRECT, harness.authority.verify(PIN))

@@ -112,12 +112,14 @@ class WalletSecretSealer(
     /**
      * Seals [plaintext] for [target] with [opened], after storing the backup
      * wraps of its keys and the SK's sealing mark. Throws when a wrap or the
-     * mark cannot be stored; the caller keeps the value unsealed then.
+     * mark cannot be stored, or when the PIN wrap no longer opens, since the
+     * PIN could not reach the value; the caller keeps it unsealed then.
      */
     fun seal(target: WalletSecretSealPolicy.Target, plaintext: String, opened: WalletSecretKeyring.OpenedKey): String {
         require(isSealable(plaintext)) { "This value cannot be sealed" }
         val current = checkNotNull(keyring.currentKeyId()) { "There is no wallet keyring" }
         check(current.contentEquals(opened.keyId)) { "The session SK is not the keyring's SK" }
+        check(keyring.pinWrapState() == WalletSecretKeyring.PinWrapState.USABLE) { "No PIN opens the session SK any more" }
         ensureBackupWraps(target, plaintext, opened)
         // Every sealed value is made here, so the mark is stored before any value sealed under SK.
         keyring.beginSealing(opened)
