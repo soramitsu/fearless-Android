@@ -66,6 +66,7 @@ interface AccountInteractor {
 
     suspend fun savePin(code: String)
 
+    /** Throws PinAttemptNotStoredException, without checking [code], if the attempt cannot be counted on disk. */
     suspend fun isPinCorrect(code: String): Boolean
 
     /** Milliseconds until a PIN can be checked again after repeated wrong PINs; zero when it can be checked now. */

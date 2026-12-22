@@ -46,6 +46,8 @@ class PinAttemptLimiter(
      * Must come before every comparison of a typed PIN. Counts that PIN as wrong already, or says that a delay is
      * running and nothing may be compared. The caller then calls [reset] for the right PIN, [withdraw] if nothing could
      * be compared, and nothing for a wrong PIN.
+     *
+     * @throws PinAttemptNotStoredException if the count cannot be written; nothing may be compared then
      */
     fun start(): PinAttempt {
         synchronized(lock) {
@@ -58,8 +60,11 @@ class PinAttemptLimiter(
 
     /**
      * Counts one PIN as wrong and returns the delay before the next check. The count and the start of the delay reach
-     * the file in one write before this returns. If they cannot, for example because the phone's storage is full, this
-     * throws and the caller must compare nothing: an unwritten count is lost when the app is killed.
+     * the file in one write before this returns.
+     *
+     * @throws PinAttemptNotStoredException if they cannot, for example because the phone's storage is full. The caller
+     * must compare nothing: an unwritten count is lost when the app is killed. The count is then as it was, so trying
+     * again on a full phone never adds up to a delay.
      */
     fun registerFailure(): Long {
         synchronized(lock) {
@@ -67,7 +72,12 @@ class PinAttemptLimiter(
             val failures = if (previous < Int.MAX_VALUE) previous + 1 else previous
             val delay = delayAfterFailures(failures)
             val start = if (delay > 0L) DelayStart(clock.sinceBoot(), clock.wallClock()) else null
-            check(store(failures, start)) { "The PIN attempt could not be stored" }
+            val previousStart = storedStart()
+            if (!store(failures, start)) {
+                // A refused write still changed memory. Nothing will be compared, so this attempt must not stay there.
+                store(previous, previousStart)
+                throw PinAttemptNotStoredException()
+            }
             return delay
         }
     }
@@ -216,6 +226,12 @@ class PinAttemptLimiter(
         }
     }
 }
+
+/**
+ * A PIN attempt could not be written to the phone, most likely because its storage is full, so the PIN was not compared.
+ * Nothing was removed. Screens ask the user to free some storage and to try again.
+ */
+class PinAttemptNotStoredException : Exception("The PIN attempt could not be stored")
 
 /** The answer of [PinAttemptLimiter.start]. */
 sealed interface PinAttempt {

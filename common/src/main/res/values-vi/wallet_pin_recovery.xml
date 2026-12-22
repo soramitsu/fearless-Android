@@ -3,6 +3,7 @@
     <string name="pin_recovery_title">Khôi phục mã PIN ví</string>
     <string name="pin_recovery_intro">Không đọc được mã PIN đã lưu. Ví và bản ghi PIN gốc vẫn được giữ lại. Xác minh quyền sở hữu để chọn PIN mới.</string>
     <string name="pin_recovery_failed">Không thể hoàn tất khôi phục hoặc quyền xác thực đã hết hạn. Dữ liệu được giữ lại chưa bị xóa. Hãy thử lại.</string>
+    <string name="pin_attempt_not_saved">Không thể lưu lần nhập PIN này nên PIN chưa được kiểm tra. Không có gì bị xóa. Hãy giải phóng bớt bộ nhớ điện thoại rồi thử lại.</string>
     <string name="pin_recovery_retry">Thử lại</string>
     <string name="pin_recovery_biometric">Xác minh bằng sinh trắc học mạnh</string>
     <string name="pin_recovery_backup_intro">Chọn khóa ví và nhập bản sao lưu. Bản sao lưu phải khớp với danh tính công khai đã lưu. Bản sao lưu phù hợp cũng có thể sửa khóa đó.</string>

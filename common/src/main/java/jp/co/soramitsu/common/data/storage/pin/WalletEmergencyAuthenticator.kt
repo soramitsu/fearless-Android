@@ -25,6 +25,7 @@ class WalletEmergencyAuthenticator internal constructor(
         pinAuthority: WalletPinAuthority
     ) : this(preferences, pinAuthority, PinAttemptClock.system)
 
+    /** @throws PinAttemptNotStoredException if the attempt cannot be counted on disk; the PIN is not checked then */
     fun authenticate(code: String): WalletEmergencyAuthentication {
         val (result, key) = authenticateWithKey(code)
         key?.close()

@@ -26,6 +26,7 @@ import jp.co.soramitsu.common.data.secrets.EmergencyRecoveryPageChangedException
 import jp.co.soramitsu.common.data.secrets.WalletEmergencyRecoveryReader
 import jp.co.soramitsu.common.data.secrets.WalletEmergencyRecoverySession
 import jp.co.soramitsu.common.data.storage.pin.PinAttemptLimiter
+import jp.co.soramitsu.common.data.storage.pin.PinAttemptNotStoredException
 import jp.co.soramitsu.common.resources.SensitiveClipboard
 import jp.co.soramitsu.common.data.storage.pin.WalletEmergencyAuthentication
 import jp.co.soramitsu.common.data.storage.pin.WalletEmergencyAuthenticator
@@ -115,6 +116,8 @@ class WalletEmergencyExportActivity : AppCompatActivity() {
                 }
             } catch (failure: CancellationException) {
                 throw failure
+            } catch (_: PinAttemptNotStoredException) {
+                showPinStep(getString(R.string.pin_attempt_not_saved))
             } catch (_: Exception) {
                 showPinStep(getString(R.string.wallet_emergency_read_failed))
             }

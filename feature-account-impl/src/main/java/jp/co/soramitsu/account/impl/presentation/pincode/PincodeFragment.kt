@@ -175,6 +175,10 @@ class PincodeFragment : BaseFragment<PinCodeViewModel>() {
             binding.pinCodeView.pinCodeMatchingError()
         }
 
+        viewModel.clearInputEvent.observeEvent {
+            binding.pinCodeView.resetInput()
+        }
+
         viewModel.pinRetryDelayEvent.observeEvent {
             Toast.makeText(context, it, Toast.LENGTH_LONG).show()
         }

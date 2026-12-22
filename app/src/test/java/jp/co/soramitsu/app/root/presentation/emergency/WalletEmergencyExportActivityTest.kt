@@ -27,6 +27,7 @@ import jp.co.soramitsu.common.data.secrets.EmergencyRecoveryPage
 import jp.co.soramitsu.common.data.secrets.EmergencyRecoveryPageChangedException
 import jp.co.soramitsu.common.data.secrets.EmergencyRecoveryState
 import jp.co.soramitsu.common.data.secrets.WalletEmergencyRecoveryReader
+import jp.co.soramitsu.common.data.storage.pin.PinAttemptNotStoredException
 import jp.co.soramitsu.common.data.storage.pin.WalletEmergencyAuthentication
 import jp.co.soramitsu.common.data.storage.pin.WalletEmergencyAuthenticator
 import org.junit.After
@@ -100,6 +101,16 @@ class WalletEmergencyExportActivityTest {
         unlock("2222")
         idleMainUntil { view(R.id.emergencyPinError).visibility == View.VISIBLE }
         assertEquals(activity.getString(CommonR.string.wallet_emergency_locked, 2), text(R.id.emergencyPinError))
+    }
+
+    @Test
+    fun aPinThatCouldNotBeSavedIsExplainedAndMayBeEnteredAgain() {
+        every { authenticator.authenticateWithKey("4444") } throws PinAttemptNotStoredException()
+        unlock("4444")
+        idleMainUntil { view(R.id.emergencyPinError).visibility == View.VISIBLE }
+        assertEquals(string(CommonR.string.pin_attempt_not_saved), text(R.id.emergencyPinError))
+        assertEquals("", (view(R.id.emergencyPin) as EditText).text.toString())
+        assertEquals(View.VISIBLE, view(R.id.emergencyPinGroup).visibility)
     }
 
     @Test

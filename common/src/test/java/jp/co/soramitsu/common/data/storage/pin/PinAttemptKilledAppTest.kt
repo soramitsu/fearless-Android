@@ -92,11 +92,34 @@ class PinAttemptKilledAppTest {
             }
         }
         repeat(3) {
-            assertThrows(IllegalStateException::class.java) { authenticator(storage, observed).authenticate(PIN) }
+            assertThrows(PinAttemptNotStoredException::class.java) { authenticator(storage, observed).authenticate(PIN) }
         }
         assertEquals(emptyList<String>(), compared)
         storage.storageFull = false
         assertEquals(WalletEmergencyAuthentication.Authenticated, authenticator(storage, observed).authenticate(PIN))
+    }
+
+    @Test
+    fun `trying again on a full phone never adds up to a delay and gives no free guess either`() {
+        val storage = CrashableSharedPreferences()
+        for (wrong in 0..6) {
+            storage.storageFull = true
+            repeat(12) {
+                assertThrows(PinAttemptNotStoredException::class.java) { authenticator(storage).authenticate(PIN) }
+                assertEquals(wrong, storage.values.count())
+            }
+            storage.storageFull = false
+            val expected = when (wrong) {
+                in 0..3 -> WalletEmergencyAuthentication.WrongPin
+                4 -> WalletEmergencyAuthentication.Locked(30_000)
+                5 -> WalletEmergencyAuthentication.Locked(60_000)
+                else -> WalletEmergencyAuthentication.Locked(120_000)
+            }
+            assertEquals("after $wrong wrong PINs", expected, authenticator(storage).authenticate("000000"))
+            sinceBoot += (expected as? WalletEmergencyAuthentication.Locked)?.remainingMillis ?: 0L
+        }
+        assertEquals(WalletEmergencyAuthentication.Authenticated, authenticator(storage).authenticate(PIN))
+        assertEquals(0, storage.values.count())
     }
 
     private companion object {

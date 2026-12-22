@@ -3,6 +3,7 @@
     <string name="pin_recovery_title">Recuperar o PIN da carteira</string>
     <string name="pin_recovery_intro">O PIN guardado não pode ser lido. As carteiras e o registo original do PIN são preservados. Verifique a propriedade para escolher um novo PIN.</string>
     <string name="pin_recovery_failed">A recuperação não foi concluída ou a autorização expirou. Os dados preservados não foram removidos. Tente novamente.</string>
+    <string name="pin_attempt_not_saved">Não foi possível guardar esta tentativa, por isso o PIN não foi verificado. Nada foi removido. Liberte algum espaço no telemóvel e tente novamente.</string>
     <string name="pin_recovery_retry">Tentar novamente</string>
     <string name="pin_recovery_biometric">Verificar com biometria forte</string>
     <string name="pin_recovery_backup_intro">Escolha uma chave da carteira e introduza a cópia de segurança. Deve corresponder à identidade pública guardada. Uma cópia correspondente também pode reparar essa chave.</string>
