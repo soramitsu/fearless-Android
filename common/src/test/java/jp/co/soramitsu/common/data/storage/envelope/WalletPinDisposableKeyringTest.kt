@@ -281,6 +281,27 @@ class WalletPinDisposableKeyringTest {
     }
 
     @Test
+    fun `a PIN change says that it failed only while the old PIN still opens the wallet`() {
+        var commit = 1
+        while (true) {
+            val shared = keyringCreatedNothingSealed()
+            val changing = restart(shared)
+            assertEquals(PinVerification.CORRECT, changing.authority.verify(PIN))
+            shared.failingCommit = shared.commits + commit
+            val changed = runCatching { changing.authority.save(CHANGED_PIN) }.isSuccess
+            val step = "write $commit failed, changed $changed"
+            val written = shared.commits >= checkNotNull(shared.failingCommit)
+
+            val unlocking = restart(MapSharedPreferences(shared.file.toMutableMap()))
+            assertEquals(step, PinVerification.WRONG, unlocking.authority.verify(if (changed) PIN else CHANGED_PIN))
+            assertEquals(step, PinVerification.CORRECT, unlocking.authority.verify(if (changed) CHANGED_PIN else PIN))
+            if (!written) break
+            commit++
+        }
+        assertTrue("the change writes the wrap and the legacy PIN", commit > 2)
+    }
+
+    @Test
     fun `a PIN wrap of another SK is unusable, so the legacy PIN still opens the wallet`() {
         val shared = keyringCreatedNothingSealed()
         val harness = restart(shared)

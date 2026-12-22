@@ -93,6 +93,13 @@ internal class MapSharedPreferences(
         private set
     val dead: Boolean get() = commitsBeforeDeath?.let { commits > it } == true
 
+    /** The one commit that cannot write the file, for example because the storage is full: it still changes memory. */
+    var failingCommit: Int? = null
+
+    /** What the last commit that reached the file left there. */
+    var file: Map<String, Any?> = values.toMap()
+        private set
+
     /** Like the platform, a string read of a value of another type throws [ClassCastException]. */
     var strictTypes = false
 
@@ -140,6 +147,8 @@ internal class MapSharedPreferences(
                 puts.forEach { (key, value) -> if (value == null) values.remove(key) else values[key] = value }
             }
             if (fatal) throw SimulatedProcessDeath()
+            if (commits == failingCommit) return false
+            file = values.toMap()
             return true
         }
         override fun apply() {

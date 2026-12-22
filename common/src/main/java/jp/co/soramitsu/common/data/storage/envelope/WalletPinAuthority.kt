@@ -141,10 +141,7 @@ class WalletPinAuthority @Inject constructor(
         try {
             keyring.replacePin(opened, pin, expectedRecord = null)
             WalletPinHealth.replaceKeyring(PinHealth.HEALTHY)
-            // Until the migration removes it, the legacy PIN follows the keyring.
-            if (encryptedPreferences.hasKey(PinPreferenceSnapshot.PIN_KEY)) {
-                encryptedPreferences.savePinCodeDurably(pin)
-            }
+            moveLegacyPinQuietly(pin)
         } finally {
             opened.close()
         }
@@ -180,9 +177,7 @@ class WalletPinAuthority @Inject constructor(
         if (recoveredKey != null && keyring.exists()) {
             keyring.replacePin(recoveredKey, pin, expectedRecord = keyring.pinRecord())
             WalletPinHealth.replaceKeyring(PinHealth.HEALTHY)
-            if (encryptedPreferences.hasKey(PinPreferenceSnapshot.PIN_KEY)) {
-                encryptedPreferences.savePinCodeDurably(pin)
-            }
+            moveLegacyPinQuietly(pin)
             openSession(recoveredKey, WalletSecretSession.Origin.BACKUP_PROOF)
             return
         }
@@ -283,13 +278,25 @@ class WalletPinAuthority @Inject constructor(
      * the wrap replaces it. An unreadable `pin_code` answers to no PIN and stays as it is.
      */
     private fun alignLegacyPinQuietly(pin: String): Unit = synchronized(encryptedPreferences) {
-        try {
-            if (legacyPinHealth() == PinHealth.HEALTHY && verifyLegacy(pin) == PinVerification.WRONG) {
-                encryptedPreferences.savePinCodeDurably(pin)
-            }
+        val differs = try {
+            legacyPinHealth() == PinHealth.HEALTHY && verifyLegacy(pin) == PinVerification.WRONG
         } catch (failure: Exception) {
             if (failure is InterruptedException) throw failure
-            // The wrap is the PIN check; the next unlock tries again.
+            false
+        }
+        if (differs) moveLegacyPinQuietly(pin)
+    }
+
+    /**
+     * Until the migration removes it, the legacy PIN follows the keyring. The wrap is the PIN check, so a new PIN is
+     * in force once the wrap is stored: a `pin_code` that cannot be written then is no failed PIN change, and the
+     * next unlock moves it.
+     */
+    private fun moveLegacyPinQuietly(pin: String) {
+        try {
+            if (encryptedPreferences.hasKey(PinPreferenceSnapshot.PIN_KEY)) encryptedPreferences.savePinCodeDurably(pin)
+        } catch (failure: Exception) {
+            if (failure is InterruptedException) throw failure
         }
     }
 
