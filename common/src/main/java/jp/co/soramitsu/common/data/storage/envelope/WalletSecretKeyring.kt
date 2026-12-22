@@ -134,9 +134,19 @@ class WalletSecretKeyring(
      */
     @Synchronized
     fun replaceUnusable(pin: String, expectedKeyId: ByteArray): OpenedKey {
+        check(pinWrapState() == PinWrapState.UNUSABLE) { "The PIN wrap still opens; it is never replaced" }
+        return replaceEmpty(pin, expectedKeyId)
+    }
+
+    /**
+     * Starts a new SK for a keyring that holds nothing yet, even if its PIN wrap still opens, under
+     * [pin] that a recovery proof authorized. The caller has checked that no stored value is sealed.
+     * One write moves the current id and the PIN together, so exactly one PIN opens at any moment.
+     */
+    @Synchronized
+    fun replaceEmpty(pin: String, expectedKeyId: ByteArray): OpenedKey {
         val current = checkNotNull(currentKeyId()) { "There is no wallet keyring" }
         check(MessageDigest.isEqual(current, expectedKeyId)) { "The wallet keyring changed meanwhile" }
-        check(pinWrapState() == PinWrapState.UNUSABLE) { "The PIN wrap still opens; it is never replaced" }
         return newGeneration(pin, previousCurrent = preferences.getString(CURRENT_KEY))
     }
 

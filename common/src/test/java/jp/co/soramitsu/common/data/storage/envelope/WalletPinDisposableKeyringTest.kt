@@ -222,6 +222,41 @@ class WalletPinDisposableKeyringTest {
     }
 
     @Test
+    fun `a forgotten PIN needs no key material while nothing is sealed, and exactly one PIN answers after any kill`(): Unit = runBlocking {
+        for (legacyPin in listOf(true, false)) for (applied in listOf(true, false)) {
+            var commit = 1
+            while (true) {
+                val shared = keyringCreatedNothingSealed()
+                if (!legacyPin) shared.values.remove("pin_code")
+                val recovering = restart(shared)
+                assertEquals(PinHealth.HEALTHY, recovering.authority.health())
+                assertFalse(recovering.authority.recoveryNeedsKeyMaterial())
+                shared.commitsBeforeDeath = shared.commits + commit - 1
+                shared.fatalCommitApplied = applied
+                val saved = runCatching {
+                    recovering.authority.saveRecovered(CHANGED_PIN, recovering.authority.captureResetSnapshot(), null, forgotten = true)
+                }
+                val died = shared.dead
+                shared.commitsBeforeDeath = null
+
+                val back = restart(shared)
+                val step = "legacy $legacyPin, commit $commit, applied $applied"
+                val answers = listOf(PIN, CHANGED_PIN).filter { back.authority.verify(it) == PinVerification.CORRECT }
+                assertEquals(step, 1, answers.size)
+                assertEquals(step, secrets.size, back.migration.run().sealed)
+                secrets.forEach { (key, value) -> assertEquals(key, value, WalletSecretEnvelopes.open(checkNotNull(back.inner(key)))) }
+                if (!died) {
+                    saved.getOrThrow()
+                    assertEquals(step, CHANGED_PIN, answers.single())
+                    break
+                }
+                commit++
+            }
+            assertTrue("$commit", commit > 2)
+        }
+    }
+
+    @Test
     fun `a keyring whose every sealed value is gone holds nothing again`() {
         val harness = restart(keyringCreatedNothingSealed())
         assertEquals(PinVerification.CORRECT, harness.authority.verify(PIN))

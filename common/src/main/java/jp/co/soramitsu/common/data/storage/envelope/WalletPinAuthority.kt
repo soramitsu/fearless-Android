@@ -152,18 +152,23 @@ class WalletPinAuthority @Inject constructor(
         encryptedPreferences.capturePinResetSnapshot().withKeyringPinRecord(keyring.pinRecord())
 
     /**
-     * Whether a recovery must bring key material: a keyring exists that is not
-     * disposable. Without one, a backup proof alone authorizes a new PIN, as
-     * before the keyring existed.
+     * Whether a recovery must bring key material: a stored value is or may be sealed.
+     * Until then a backup proof alone authorizes a new PIN, as before the keyring
+     * existed, also when the PIN wrap still opens with the forgotten PIN.
      */
     @Synchronized
-    fun recoveryNeedsKeyMaterial(): Boolean = keyring.exists() && !isKeyringDisposable()
+    fun recoveryNeedsKeyMaterial(): Boolean = keyring.exists() && !holdsNothing()
+
+    /** Whether the PIN is in a wrap that still opens: then only that wrap may judge a PIN. */
+    @Synchronized
+    fun pinWrapOpens(): Boolean = keyring.pinWrapState() == WalletSecretKeyring.PinWrapState.USABLE
 
     /**
      * Sets [pin] after a recovery proof. With a keyring that holds anything,
      * [recoveredKey] (SK from a backup wrap or the biometric vault's PIN) is
-     * required and only the PIN wrap changes. Otherwise the legacy PIN is
-     * replaced and a keyring is created (or started again) for the new PIN.
+     * required and only the PIN wrap changes. A keyring that holds nothing starts
+     * again: at once if its PIN wrap still opens, since that wrap would go on
+     * answering to the forgotten PIN, and otherwise after the legacy PIN.
      */
     @Synchronized
     fun saveRecovered(
@@ -182,6 +187,11 @@ class WalletPinAuthority @Inject constructor(
             return
         }
         check(!recoveryNeedsKeyMaterial()) { "Recovery needs the wallet key once a keyring holds anything" }
+        if (pinWrapOpens()) {
+            opened(keyring.replaceEmpty(pin, checkNotNull(keyring.currentKeyId())), WalletSecretSession.Origin.NEW_KEYRING)
+            moveLegacyPinQuietly(pin)
+            return
+        }
         if (forgotten) {
             encryptedPreferences.saveForgottenPinCodeDurably(pin, expected)
         } else {
@@ -207,8 +217,13 @@ class WalletPinAuthority @Inject constructor(
         WalletSecretSession.withKey { keyId, key -> WalletSecretKeyring.OpenedKey(keyId, key) }
 
     /**
-     * A keyring whose PIN wrap can never open while no stored value is sealed
-     * (under any SK): it holds nothing, so nothing is lost by starting a new SK.
+     * A keyring whose PIN wrap can never open and that holds nothing: the legacy PIN answers for it.
+     */
+    private fun isKeyringDisposable(): Boolean =
+        keyring.pinWrapState() == WalletSecretKeyring.PinWrapState.UNUSABLE && holdsNothing()
+
+    /**
+     * No stored value is sealed (under any SK), so nothing is lost by starting a new SK.
      *
      * A value the device key cannot read now may be sealed, and may read again
      * once that key returns, so it rules disposal out unless SK never began
@@ -219,8 +234,7 @@ class WalletPinAuthority @Inject constructor(
      * scan through replacement. A writer or migration holding an SK copy must
      * finish its seal and commit before the scan can decide that SK is empty.
      */
-    private fun isKeyringDisposable(): Boolean {
-        if (!keyring.exists() || keyring.pinWrapState() != WalletSecretKeyring.PinWrapState.UNUSABLE) return false
+    private fun holdsNothing(): Boolean {
         val scan = scanSealableValues()
         return !scan.anySealed && (!scan.anyUnreadable || !keyring.mayHoldSealedValues())
     }

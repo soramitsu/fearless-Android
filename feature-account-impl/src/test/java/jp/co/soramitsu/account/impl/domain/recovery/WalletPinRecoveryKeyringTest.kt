@@ -158,6 +158,23 @@ class WalletPinRecoveryKeyringTest {
     }
 
     @Test
+    fun `while nothing is sealed a backup proof alone replaces a forgotten PIN`() = runTest {
+        // The PIN is in the keyring, but the sealing pass was cut short or refused: no key is sealed or has a wrap.
+        val encoded = verifier.verifySeed(identity, PRIVATE_KEY).encoded
+        buildList { keyringPreferences.forEachKeyWithPrefixes(setOf(WalletSecretKeyring.KEY_PREFIX), 1_024) { add(it) } }
+            .filter { ":backup:" in it }.forEach(keyringPreferences::removeField)
+        storage.putEncryptedString("7:ETHEREUM_SECRETS", encoded)
+        val id = service.begin(forgotten = true)
+        service.verifyWallet(id, target, ImportMode.RawSeed, PRIVATE_KEY)
+        service.saveNewPin(id, NEW_PIN)
+
+        WalletSessionLock.lock()
+        assertEquals(PinVerification.WRONG, authority.verify(OLD_PIN))
+        assertEquals(PinVerification.CORRECT, authority.verify(NEW_PIN))
+        assertEquals(encoded, storage.getDecryptedString("7:ETHEREUM_SECRETS"))
+    }
+
+    @Test
     fun `strong biometrics authorize only with the vault PIN that opens the PIN wrap`() = runTest {
         val id = service.begin(forgotten = true)
         assertTrue(runCatching { service.strongBiometricSucceeded(id) }.isFailure)
