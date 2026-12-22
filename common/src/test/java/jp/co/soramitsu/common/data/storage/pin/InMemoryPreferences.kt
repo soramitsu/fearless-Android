@@ -63,6 +63,11 @@ internal class InMemoryPreferences : Preferences {
         keysToRemove.forEach(values::remove)
         return true
     }
+    override fun replaceValuesDurably(valuesToPut: Map<String, Any>, keysToRemove: Set<String>): Boolean {
+        values.putAll(valuesToPut)
+        keysToRemove.forEach(values::remove)
+        return true
+    }
     override fun stringFlow(field: String, initialValueProducer: InitialValueProducer<String>?): Flow<String?> =
         flowOf(getString(field))
     override fun stringSetFlow(field: String, initialValueProducer: InitialValueProducer<Set<String>>?): Flow<Set<String>> =

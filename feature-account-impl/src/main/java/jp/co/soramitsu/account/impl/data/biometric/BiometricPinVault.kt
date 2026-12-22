@@ -22,6 +22,10 @@ interface BiometricPinVault {
         object Unavailable : UnlockCipher
     }
 
+    /**
+     * True while a sealed PIN is stored, also when its key is gone: [prepareUnlock] then says that the biometrics
+     * changed. False only if none was ever sealed, or it was cleared or invalidated.
+     */
     fun isEnrolled(): Boolean
 
     /** Replaces any earlier enrollment with [pin], sealed to a new biometric-bound key. */

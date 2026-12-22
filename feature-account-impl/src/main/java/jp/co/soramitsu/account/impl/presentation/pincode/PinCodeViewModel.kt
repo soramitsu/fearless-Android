@@ -17,6 +17,7 @@ import jp.co.soramitsu.account.impl.presentation.AccountRouter
 import jp.co.soramitsu.account.impl.presentation.recovery.RecoveryTarget
 import jp.co.soramitsu.common.data.storage.encrypt.PinHealth
 import jp.co.soramitsu.common.data.storage.pin.PinAttemptLimiter
+import jp.co.soramitsu.common.data.storage.pin.PinAttemptNotStoredException
 import jp.co.soramitsu.common.data.storage.pin.WalletSessionLock
 import jp.co.soramitsu.common.data.storage.pin.WalletViewOnlyAccess
 import jp.co.soramitsu.feature_account_impl.R
@@ -73,6 +74,9 @@ class PinCodeViewModel @Inject constructor(
     val resetInputEvent: LiveData<Event<String>> = _resetInputEvent
     private val _matchingPincodeErrorEvent = MutableLiveData<Event<Unit>>()
     val matchingPincodeErrorEvent: LiveData<Event<Unit>> = _matchingPincodeErrorEvent
+    /** Empties the PIN pad without calling the PIN wrong. */
+    private val _clearInputEvent = MutableLiveData<Event<Unit>>()
+    val clearInputEvent: LiveData<Event<Unit>> = _clearInputEvent
     private val _pinRetryDelayEvent = MutableLiveData<Event<String>>()
     val pinRetryDelayEvent: LiveData<Event<String>> = _pinRetryDelayEvent
     /** Whether the PIN pad offers its biometric button. */
@@ -302,6 +306,7 @@ class PinCodeViewModel @Inject constructor(
                     showRetryDelay(interactor.getPinRetryDelayMillis())
                 }
             } catch (failure: CancellationException) { throw failure }
+            catch (_: PinAttemptNotStoredException) { pinNotChecked() }
             catch (_: Exception) { recoveryFailed() }
             finally { busy = false }
         }
@@ -361,6 +366,12 @@ class PinCodeViewModel @Inject constructor(
     private fun mismatch() {
         deviceVibrator.makeShortVibration()
         _matchingPincodeErrorEvent.value = Event(Unit)
+    }
+
+    /** The phone could not store the attempt, so the PIN was not compared: the user stays on the PIN pad and may retry. */
+    private fun pinNotChecked() {
+        _clearInputEvent.value = Event(Unit)
+        showError(resourceManager.getString(R.string.pin_attempt_not_saved))
     }
 
     /** Says how long PIN entry is paused after repeated wrong PINs. Biometrics stay available meanwhile. */
@@ -494,9 +505,10 @@ class PinCodeViewModel @Inject constructor(
     fun declineAuthWithBiometry() {
         pendingBiometricPin = null
         viewModelScope.launch {
-            biometricVault.acknowledgeInvalidation()
-            withContext(vaultDispatcher) { biometricVault.clear() }
+            // Biometrics are off before the question counts as answered: killed in between, the app asks again.
             interactor.setBiometricOff()
+            withContext(vaultDispatcher) { biometricVault.clear() }
+            biometricVault.acknowledgeInvalidation()
             authSuccess()
         }
     }

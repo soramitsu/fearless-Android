@@ -44,6 +44,8 @@ class PincodeFragmentTest {
     private val homeVisible = MutableLiveData(true)
     private val forgotVisible = MutableLiveData(false)
     private val matchingError = MutableLiveData<Event<Unit>>()
+    private val clearInput = MutableLiveData<Event<Unit>>()
+    private val error = MutableLiveData<Event<String>>()
     private val retryDelay = MutableLiveData<Event<String>>()
     private val resetInput = MutableLiveData<Event<String>>()
     // The view model's hidden recovery state is idle (coverage bug #28): no spinner runs under the PIN pad.
@@ -74,6 +76,8 @@ class PincodeFragmentTest {
         every { vm.homeButtonVisibilityLiveData } returns homeVisible
         every { vm.forgotPinVisible } returns forgotVisible
         every { vm.matchingPincodeErrorEvent } returns matchingError
+        every { vm.clearInputEvent } returns clearInput
+        every { vm.errorLiveData } returns error
         every { vm.pinRetryDelayEvent } returns retryDelay
         every { vm.resetInputEvent } returns resetInput
         every { vm.recoveryState } returns recovery
@@ -176,6 +180,22 @@ class PincodeFragmentTest {
         assertEquals("Repeat your PIN", pinTitle.text.toString())
         assertEquals(View.INVISIBLE, binding.pinCodeView.findViewById<View>(R.id.fingerprintBtn).visibility)
         verify { vm.pinCodeEntered("456789") }
+    }
+
+    @Test
+    fun aPinThatCouldNotBeCheckedLeavesAnEmptyPadBehindTheExplanation() {
+        val controller = host()
+        tap(1, 2, 3, 4, 5, 6)
+
+        clearInput.value = Event(Unit)
+        error.value = Event("Free some storage")
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        assertTrue(fragment.childFragmentManager.fragments.single() is ErrorDialog)
+        assertEquals(View.VISIBLE, binding.pinCodeView.visibility)
+        tap(1, 2, 3, 4, 5, 6)
+        verify(exactly = 2) { vm.pinCodeEntered("123456") }
+        controller.closeFragmentHost()
     }
 
     @Test

@@ -3,6 +3,7 @@
     <string name="pin_recovery_title">Recover your wallet PIN</string>
     <string name="pin_recovery_intro">Your stored PIN cannot be read. Your wallets and the original PIN record are retained. Verify ownership to choose a new PIN.</string>
     <string name="pin_recovery_failed">Recovery could not be completed, or its authorization expired. Your retained data has not been removed. Try again.</string>
+    <string name="pin_attempt_not_saved">This PIN attempt could not be saved, so the PIN was not checked. Nothing was removed. Free some storage on your phone and try again.</string>
     <string name="pin_recovery_retry">Try again</string>
     <string name="pin_recovery_biometric">Verify with strong biometrics</string>
     <string name="pin_recovery_backup_intro">Choose a wallet key and enter its backup. It must match the saved public identity. A matching backup can also repair that key.</string>

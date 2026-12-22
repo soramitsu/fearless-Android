@@ -240,13 +240,21 @@ class WalletPinRecoveryTest {
         assertTrue(service.isAuthorized(id))
     }
 
-    private class FakeVault(private val enrolled: Boolean) : jp.co.soramitsu.account.impl.data.biometric.BiometricPinVault {
+    @Test fun changedPhoneBiometricsCannotAuthorizeResetUntilTheUserDecidesAgain() = runTest {
+        val service = service(vault = FakeVault(enrolled = false, invalidated = true))
+        val id = service.begin()
+        assertTrue(runCatching { service.strongBiometricSucceeded(id) }.isFailure)
+        assertFalse(service.isAuthorized(id))
+        assertEquals(OLD_PIN, storage.getDecryptedString("pin_code"))
+    }
+
+    private class FakeVault(private val enrolled: Boolean, private val invalidated: Boolean = false) : jp.co.soramitsu.account.impl.data.biometric.BiometricPinVault {
         override fun isEnrolled() = enrolled
         override fun enroll(pin: String) = Unit
         override fun prepareUnlock() = jp.co.soramitsu.account.impl.data.biometric.BiometricPinVault.UnlockCipher.Unavailable
         override fun decryptPin(authenticated: javax.crypto.Cipher): String? = null
         override fun clear() = Unit
-        override fun wasInvalidated() = false
+        override fun wasInvalidated() = invalidated
         override fun acknowledgeInvalidation() = Unit
     }
 

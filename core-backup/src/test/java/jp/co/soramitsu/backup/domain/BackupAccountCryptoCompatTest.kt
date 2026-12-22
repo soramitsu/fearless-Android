@@ -4,6 +4,7 @@ import jp.co.soramitsu.backup.FakeStorage
 import jp.co.soramitsu.backup.LegacyBackupFixtures
 import jp.co.soramitsu.backup.backupService
 import jp.co.soramitsu.backup.domain.exceptions.BackupWrongPasswordException
+import jp.co.soramitsu.backup.domain.exceptions.DecodingException
 import jp.co.soramitsu.backup.domain.exceptions.DecryptionException
 import jp.co.soramitsu.backup.domain.models.BackupAccountType
 import jp.co.soramitsu.backup.domain.models.DecryptedBackupAccount
@@ -129,6 +130,34 @@ class BackupAccountCryptoCompatTest {
         assertNull(decrypted.substrateDerivationPath)
         assertNull(decrypted.ethDerivationPath)
         assertEquals(account.mnemonicPhrase, decrypted.mnemonicPhrase)
+    }
+
+    @Test
+    fun `a field the right password does not open is a damaged file, not a missing key or path`() {
+        val fixture = LegacyBackupFixtures.named("v1-mixed-4.2.0.json")
+        val whole = fixture.expected.copy(substrateDerivationPath = "//test", ethDerivationPath = "//44//60//0/0/1")
+        val encrypted = crypto.encryptAccount(whole, "password")
+        val seed = requireNotNull(encrypted.encryptedSeed)
+        val damaged = mapOf(
+            "phrase" to encrypted.copy(encryptedMnemonicPhrase = encrypted.encryptedMnemonicPhrase.damaged()),
+            "substrate seed" to encrypted.copy(encryptedSeed = seed.copy(substrateSeed = seed.substrateSeed.damaged())),
+            "ethereum key" to encrypted.copy(encryptedSeed = seed.copy(ethSeed = seed.ethSeed.damaged())),
+            "substrate path" to encrypted.copy(encryptedSubstrateDerivationPath = encrypted.encryptedSubstrateDerivationPath.damaged()),
+            "ethereum path" to encrypted.copy(encryptedEthDerivationPath = encrypted.encryptedEthDerivationPath.damaged())
+        )
+
+        assertEquals(whole, crypto.decryptAccount(encrypted, "password"))
+        val outcomes = damaged.mapValues { (_, account) ->
+            runCatching { crypto.decryptAccount(account, "password") }.exceptionOrNull()?.let { it::class }
+        }
+        assertEquals(damaged.mapValues { DecodingException::class }, outcomes)
+    }
+
+    // One flipped bit in the last ciphertext byte, as a file damaged after it was written.
+    private fun String?.damaged(): String {
+        val bytes = requireNotNull(this).fromHex()
+        bytes[bytes.lastIndex] = (bytes.last().toInt() xor 1).toByte()
+        return bytes.toHexString()
     }
 
     private suspend fun importFailure(fixture: LegacyBackupFixtures.Fixture, password: String): Exception {

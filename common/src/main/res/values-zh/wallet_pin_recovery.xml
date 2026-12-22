@@ -3,6 +3,7 @@
     <string name="pin_recovery_title">恢复钱包 PIN</string>
     <string name="pin_recovery_intro">无法读取已保存的 PIN。您的钱包和原始 PIN 记录均已保留。请验证所有权以设置新的 PIN。</string>
     <string name="pin_recovery_failed">未能完成恢复，或授权已过期。保留的数据未被删除。请重试。</string>
+    <string name="pin_attempt_not_saved">无法保存本次 PIN 输入，因此未验证 PIN。没有删除任何内容。请释放手机的一些存储空间，然后重试。</string>
     <string name="pin_recovery_retry">重试</string>
     <string name="pin_recovery_biometric">使用强生物识别验证</string>
     <string name="pin_recovery_backup_intro">选择钱包密钥并输入其备份。备份必须与已保存的公开身份信息一致。匹配的备份也可修复该密钥。</string>

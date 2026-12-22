@@ -24,6 +24,7 @@ import jp.co.soramitsu.common.data.storage.encrypt.WalletPublicIdentityRecovery
 import jp.co.soramitsu.common.data.storage.encrypt.WalletSecretConcurrentMutationException
 import jp.co.soramitsu.common.data.storage.encrypt.WalletSecretQuarantine
 import jp.co.soramitsu.common.data.storage.encrypt.WalletSecureStorageUnavailableException
+import jp.co.soramitsu.common.data.storage.encrypt.planArchiveMove
 import jp.co.soramitsu.common.data.storage.encrypt.replaceEncryptedStringsForStatesDurably
 import jp.co.soramitsu.common.data.storage.encrypt.requireSnapshotMovesReady
 import jp.co.soramitsu.common.utils.DEFAULT_DERIVATION_PATH
@@ -254,10 +255,12 @@ class EthereumDerivationPathMigration internal constructor(
                             encryptedPreferences
                                 .replaceEncryptedStringsForStatesDurably(
                                     expectedStates = buildMap {
-                                        put(
-                                            prepared.activeSecretKey,
-                                            prepared.expectedSnapshot
-                                        )
+                                        if (prepared.archiveMove == null) {
+                                            put(
+                                                prepared.activeSecretKey,
+                                                prepared.expectedSnapshot
+                                            )
+                                        }
                                         putAll(
                                             expectedSeparatedRootAbsenceStates(
                                                 account.metaId
@@ -275,11 +278,8 @@ class EthereumDerivationPathMigration internal constructor(
                                                 prepared.encodedSecrets
                                         )
                                     },
-                                    keysToRemove = if (prepared.separatedSecrets != null) {
-                                        setOf(prepared.activeSecretKey)
-                                    } else {
-                                        emptySet()
-                                    }
+                                    keysToRemove = emptySet(),
+                                    snapshotMoves = listOfNotNull(prepared.archiveMove)
                                 )
                         }
 
@@ -614,6 +614,12 @@ class EthereumDerivationPathMigration internal constructor(
                 separatedSecrets = if (recoveryStillMatches) null else mapOf(
                     "${account.metaId}:SUBSTRATE_SECRETS" to validatedSubstrate,
                     "${account.metaId}:ETHEREUM_SECRETS" to directKeySecret
+                ),
+                // The path that the separate key came without stays readable
+                // only in the old payload, so that payload is kept.
+                archiveMove = if (recoveryStillMatches) null else encryptedPreferences.planArchiveMove(
+                    sourceKey = activeSecretKey,
+                    expectedSnapshot = expectedSnapshot
                 )
             )
         }
@@ -715,6 +721,31 @@ class EthereumDerivationPathMigration internal constructor(
             return
         }
 
+        // An earlier attempt stored this key, but its database transaction rolled back.
+        fun isCorrectedRetry(): Boolean {
+            if (
+                secrets.ethereumDerivationPath != correctedPath ||
+                !ethereumKeypair.privateKey.contentEquals(correctedKeypair.privateKey) ||
+                !ethereumKeypair.publicKey.contentEquals(correctedKeypair.publicKey)
+            ) {
+                return false
+            }
+            walletRootSecretValidation.validateEthereum(
+                encoded = EthereumSecrets(
+                    entropy = secrets.entropy,
+                    seed = ethereumKeypair.privateKey,
+                    ethereumKeypair = ethereumKeypair,
+                    ethereumDerivationPath =
+                        secrets.ethereumDerivationPath
+                ).toHexString(),
+                expectedPublicKey = correctedKeypair.publicKey,
+                expectedAddress = correctedAddress
+            ).requireVerifiedRecovery()
+            return true
+        }
+        // A wallet that had no Ethereum key then has no identity to compare with yet.
+        if (account.ethereumPublicKey == null && account.ethereumAddress == null && isCorrectedRetry()) return
+
         val expectedPublicKey = account.ethereumPublicKey
             ?: throw WalletPublicIdentityIntegrityException(
                 "A DB31 Ethereum secret has no durable public key"
@@ -742,28 +773,7 @@ class EthereumDerivationPathMigration internal constructor(
             "A DB31 Ethereum public key does not match its address"
         )
 
-        val isCorrectedRetry =
-            secrets.ethereumDerivationPath == correctedPath &&
-                ethereumKeypair.privateKey.contentEquals(
-                    correctedKeypair.privateKey
-                ) &&
-                ethereumKeypair.publicKey.contentEquals(
-                    correctedKeypair.publicKey
-                )
-        if (isCorrectedRetry) {
-            walletRootSecretValidation.validateEthereum(
-                encoded = EthereumSecrets(
-                    entropy = secrets.entropy,
-                    seed = ethereumKeypair.privateKey,
-                    ethereumKeypair = ethereumKeypair,
-                    ethereumDerivationPath =
-                        secrets.ethereumDerivationPath
-                ).toHexString(),
-                expectedPublicKey = correctedKeypair.publicKey,
-                expectedAddress = correctedAddress
-            ).requireVerifiedRecovery()
-            return
-        }
+        if (isCorrectedRetry()) return
 
         if (!ethereumKeypair.publicKey.contentEquals(expectedPublicKey)) {
             throw EthereumDerivationPathSecretCorruptionException(
@@ -1087,7 +1097,8 @@ class EthereumDerivationPathMigration internal constructor(
         val expectedSnapshot: EncryptedPreferenceSnapshot,
         val encodedSecrets: String,
         val ethereumIdentity: EthereumIdentity?,
-        val separatedSecrets: Map<String, String>? = null
+        val separatedSecrets: Map<String, String>? = null,
+        val archiveMove: EncryptedPreferenceSnapshotMove? = null
     )
 
     private data class PendingSecretQuarantine(

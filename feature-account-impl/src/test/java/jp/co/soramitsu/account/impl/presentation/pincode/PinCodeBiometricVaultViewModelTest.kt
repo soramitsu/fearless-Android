@@ -190,6 +190,12 @@ class PinCodeBiometricVaultViewModelTest {
         runCurrent()
         model.declineAuthWithBiometry()
         runCurrent()
+        // Answered only once biometrics are off, so an app killed in between asks again instead of sealing the PIN.
+        coVerifyOrder {
+            interactor.setBiometricOff()
+            vault.clear()
+            vault.acknowledgeInvalidation()
+        }
         verify(exactly = 1) { vault.acknowledgeInvalidation() }
         verify(exactly = 1) { vault.clear() }
         verify(exactly = 0) { vault.enroll(any()) }

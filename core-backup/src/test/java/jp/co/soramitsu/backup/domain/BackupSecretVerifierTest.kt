@@ -83,7 +83,7 @@ class BackupSecretVerifierTest {
     @Test
     fun `accepts every 4_2_0 fixture whose key types derive on the JVM`() {
         // sr25519 needs the native library, which JVM tests do not load; see the sr25519 routing test.
-        listOf("v1-passphrase-ed25519-empty-paths.json", "v1-seed-substrate-ed25519.json", "v1-seed-both-ecdsa.json", "v1-json-only.json").forEach { file ->
+        listOf("v1-passphrase-ed25519-empty-paths.json", "v1-seed-substrate-ed25519.json", "v1-seed-both-ecdsa.json").forEach { file ->
             val account = LegacyBackupFixtures.named(file).expected
             assertEquals(file, account, verifier.verifiedForUpload(account))
         }
@@ -139,7 +139,10 @@ class BackupSecretVerifierTest {
     fun `lets the ethereum key travel in the seed when the phrase does not derive it`() {
         // As restored by the RC importer: phrase for Substrate, the backed-up key for Ethereum.
         val otherEthereumKey = LegacyBackupFixtures.named("v1-seed-both-ecdsa.json").expected.seed!!.ethSeed
-        val account = mixed.copy(seed = mixed.seed!!.copy(ethSeed = otherEthereumKey))
+        val account = mixed.copy(
+            seed = mixed.seed!!.copy(ethSeed = otherEthereumKey),
+            json = mixed.json!!.copy(ethJson = keystore(OTHER_ETHEREUM_ADDRESS))
+        )
 
         assertEquals(account, verifier.verifiedForUpload(account))
     }
@@ -196,6 +199,33 @@ class BackupSecretVerifierTest {
     }
 
     @Test
+    fun `an ethereum json of another key than the wallet has never reaches Drive`() {
+        // A wallet whose Moonriver account is a separate chain account exports that account's keypair.
+        val chainAccountJson = mixed.json!!.copy(ethJson = keystore(OTHER_ETHEREUM_ADDRESS))
+        val missingJson = mixed.json.copy(ethJson = null)
+        val jsonOnly = mixed.copy(backupAccountType = listOf(BackupAccountType.JSON))
+
+        listOf(chainAccountJson, missingJson, mixed.json.copy(ethJson = "not json")).forEach { json ->
+            assertRefused(BackupAccountType.JSON, jsonOnly.copy(json = json))
+
+            val verified = verifier.verifiedForUpload(mixed.copy(json = json))
+            assertEquals(listOf(BackupAccountType.PASSPHRASE, BackupAccountType.SEED), verified.backupAccountType)
+            assertNull(verified.json)
+        }
+        val upperCase = mixed.json.copy(ethJson = keystore("0x9858EfFD232B4033E47d90003D41EC34EcaEda94"))
+        assertEquals(upperCase, verifier.verifiedForUpload(jsonOnly.copy(json = upperCase)).json)
+    }
+
+    @Test
+    fun `an ethereum json of a wallet without an ethereum key is left out`() {
+        val substrateOnly = LegacyBackupFixtures.named("v1-json-only.json").expected
+
+        val verified = verifier.verifiedForUpload(substrateOnly)
+
+        assertEquals(substrateOnly.copy(json = substrateOnly.json!!.copy(ethJson = null)), verified)
+    }
+
+    @Test
     fun `keeps a json export filed under another network prefix of the same account`() {
         val polkadotAddress = SS58Encoder.encode(SS58Encoder.decode(mixed.address), POLKADOT_PREFIX)
         val account = mixed.copy(json = mixed.json!!.copy(substrateJson = keystore(polkadotAddress)))
@@ -224,7 +254,11 @@ class BackupSecretVerifierTest {
 
     @Test
     fun `restoring types name the phrase and seed of a downloaded backup that restore its wallet`() {
-        assertEquals(setOf(BackupAccountType.PASSPHRASE, BackupAccountType.SEED), verifier.restoringSecretTypes(mixed))
+        assertEquals(BackupAccountType.entries.toSet(), verifier.restoringSecretTypes(mixed))
+        assertEquals(
+            setOf(BackupAccountType.JSON),
+            verifier.restoringSecretTypes(LegacyBackupFixtures.named("v1-json-only.json").expected)
+        )
         assertEquals(
             setOf(BackupAccountType.PASSPHRASE),
             verifier.restoringSecretTypes(LegacyBackupFixtures.named("v1-passphrase-ed25519-empty-paths.json").expected)
@@ -239,11 +273,14 @@ class BackupSecretVerifierTest {
     fun `restoring types leave out a phrase or seed an older app uploaded for another account`() {
         val legalSeed = LegacyBackupFixtures.named("v1-seed-both-ecdsa.json").expected.seed!!.substrateSeed
 
-        assertEquals(setOf(BackupAccountType.SEED), verifier.restoringSecretTypes(mixed.copy(mnemonicPhrase = LEGAL_PHRASE)))
-        assertEquals(setOf(BackupAccountType.PASSPHRASE), verifier.restoringSecretTypes(mixed.copy(seed = mixed.seed!!.copy(substrateSeed = legalSeed))))
-        assertEquals(emptySet<BackupAccountType>(), verifier.restoringSecretTypes(mixed.copy(mnemonicPhrase = "abandon abandon", substrateDerivationPath = "not a path")))
+        val secrets = mixed.copy(json = null)
+        assertEquals(setOf(BackupAccountType.SEED), verifier.restoringSecretTypes(secrets.copy(mnemonicPhrase = LEGAL_PHRASE)))
+        assertEquals(setOf(BackupAccountType.PASSPHRASE), verifier.restoringSecretTypes(secrets.copy(seed = mixed.seed!!.copy(substrateSeed = legalSeed))))
+        assertEquals(emptySet<BackupAccountType>(), verifier.restoringSecretTypes(secrets.copy(mnemonicPhrase = "abandon abandon", substrateDerivationPath = "not a path")))
         assertEquals(emptySet<BackupAccountType>(), verifier.restoringSecretTypes(LegacyBackupFixtures.named("v1-seed-ethereum-only.json").expected))
-        assertEquals(emptySet<BackupAccountType>(), verifier.restoringSecretTypes(LegacyBackupFixtures.named("v1-json-only.json").expected))
+        // An older app exported the keypair of a separate Polkadot chain account.
+        val otherJson = secrets.copy(mnemonicPhrase = null, seed = null, json = Json(substrateJson = keystore(OTHER_ADDRESS), ethJson = null))
+        assertEquals(emptySet<BackupAccountType>(), verifier.restoringSecretTypes(otherJson))
     }
 
     @Test
@@ -306,5 +343,6 @@ class BackupSecretVerifierTest {
 
         // The Substrate development account //Alice.
         const val OTHER_ADDRESS = "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY"
+        const val OTHER_ETHEREUM_ADDRESS = "0x58a57ed9d8d624cbd12e2c467d34787555bb1b25"
     }
 }

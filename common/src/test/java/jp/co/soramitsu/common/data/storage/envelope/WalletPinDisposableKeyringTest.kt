@@ -222,6 +222,57 @@ class WalletPinDisposableKeyringTest {
     }
 
     @Test
+    fun `a forgotten PIN needs no key material while nothing is sealed, and exactly one PIN answers after any kill`(): Unit = runBlocking {
+        for (legacyPin in listOf(true, false)) for (applied in listOf(true, false)) {
+            var commit = 1
+            while (true) {
+                val shared = keyringCreatedNothingSealed()
+                if (!legacyPin) shared.values.remove("pin_code")
+                val recovering = restart(shared)
+                assertEquals(PinHealth.HEALTHY, recovering.authority.health())
+                assertFalse(recovering.authority.recoveryNeedsKeyMaterial())
+                shared.commitsBeforeDeath = shared.commits + commit - 1
+                shared.fatalCommitApplied = applied
+                val saved = runCatching {
+                    recovering.authority.saveRecovered(CHANGED_PIN, recovering.authority.captureResetSnapshot(), null, forgotten = true)
+                }
+                val died = shared.dead
+                shared.commitsBeforeDeath = null
+
+                val back = restart(shared)
+                val step = "legacy $legacyPin, commit $commit, applied $applied"
+                val answers = listOf(PIN, CHANGED_PIN).filter { back.authority.verify(it) == PinVerification.CORRECT }
+                assertEquals(step, 1, answers.size)
+                assertEquals(step, secrets.size, back.migration.run().sealed)
+                secrets.forEach { (key, value) -> assertEquals(key, value, WalletSecretEnvelopes.open(checkNotNull(back.inner(key)))) }
+                if (!died) {
+                    saved.getOrThrow()
+                    assertEquals(step, CHANGED_PIN, answers.single())
+                    break
+                }
+                commit++
+            }
+            assertTrue("$commit", commit > 2)
+        }
+    }
+
+    @Test
+    fun `nothing is sealed any more once the factor is gone, so the PIN keeps opening the wallet`(): Unit = runBlocking {
+        val harness = restart(keyringCreatedNothingSealed())
+        assertEquals(PinVerification.CORRECT, harness.authority.verify(PIN))
+        harness.loseFactor()
+        // The session still holds SK, but no PIN could open a value sealed under it.
+        harness.storage.putEncryptedString("8:TON_SECRETS", SyntheticSecrets.ton(3))
+        assertEquals(0, harness.migration.run().sealed)
+
+        val back = restart(harness.shared)
+        assertEquals(PinHealth.HEALTHY, back.authority.health())
+        assertEquals(PinVerification.CORRECT, back.authority.verify(PIN))
+        assertEquals(secrets.size + 1, back.migration.run().sealed)
+        assertEquals(SyntheticSecrets.ton(3), WalletSecretEnvelopes.open(checkNotNull(back.inner("8:TON_SECRETS"))))
+    }
+
+    @Test
     fun `a keyring whose every sealed value is gone holds nothing again`() {
         val harness = restart(keyringCreatedNothingSealed())
         assertEquals(PinVerification.CORRECT, harness.authority.verify(PIN))
@@ -250,6 +301,75 @@ class WalletPinDisposableKeyringTest {
     }
 
     @Test
+    fun `after a PIN change cut short the next unlock moves the legacy PIN too`() {
+        for (applied in listOf(true, false)) {
+            var commit = 1
+            while (true) {
+                val shared = keyringCreatedNothingSealed()
+                val changing = restart(shared)
+                assertEquals(PinVerification.CORRECT, changing.authority.verify(PIN))
+                shared.commitsBeforeDeath = shared.commits + commit - 1
+                shared.fatalCommitApplied = applied
+                runCatching { changing.authority.save(CHANGED_PIN) }
+                val died = shared.dead
+                shared.commitsBeforeDeath = null
+
+                val unlocking = restart(shared)
+                val step = "commit $commit, applied $applied"
+                val current = listOf(PIN, CHANGED_PIN).single { unlocking.authority.verify(it) == PinVerification.CORRECT }
+                // The PIN that opened the wallet keeps opening it when the wrap is lost before anything is sealed.
+                val after = restart(shared)
+                after.loseFactor()
+                assertEquals(step, PinHealth.HEALTHY, after.authority.health())
+                val other = if (current == PIN) CHANGED_PIN else PIN
+                assertEquals(step, PinVerification.WRONG, after.authority.verify(other))
+                assertEquals(step, PinVerification.CORRECT, after.authority.verify(current))
+                if (!died) break
+                commit++
+            }
+            assertTrue("the change writes the wrap and the legacy PIN", commit > 2)
+        }
+    }
+
+    @Test
+    fun `a PIN change says that it failed only while the old PIN still opens the wallet`() {
+        var commit = 1
+        while (true) {
+            val shared = keyringCreatedNothingSealed()
+            val changing = restart(shared)
+            assertEquals(PinVerification.CORRECT, changing.authority.verify(PIN))
+            shared.failingCommit = shared.commits + commit
+            val changed = runCatching { changing.authority.save(CHANGED_PIN) }.isSuccess
+            val step = "write $commit failed, changed $changed"
+            val written = shared.commits >= checkNotNull(shared.failingCommit)
+
+            val unlocking = restart(MapSharedPreferences(shared.file.toMutableMap()))
+            assertEquals(step, PinVerification.WRONG, unlocking.authority.verify(if (changed) PIN else CHANGED_PIN))
+            assertEquals(step, PinVerification.CORRECT, unlocking.authority.verify(if (changed) CHANGED_PIN else PIN))
+            if (!written) break
+            commit++
+        }
+        assertTrue("the change writes the wrap and the legacy PIN", commit > 2)
+    }
+
+    @Test
+    fun `a PIN wrap of another SK is unusable, so the legacy PIN still opens the wallet`() {
+        val shared = keyringCreatedNothingSealed()
+        val harness = restart(shared)
+        val current = checkNotNull(harness.keyring.currentKeyId())
+        val elsewhere = EnvelopeStorageHarness()
+        elsewhere.keyring.create(PIN).close()
+        elsewhere.factorValues().forEach { (alias, value) -> shared.values[alias] = value }
+        shared.values[WalletSecretKeyring.pinKey(current)] = checkNotNull(elsewhere.keyring.pinRecord())
+
+        assertEquals(WalletSecretKeyring.PinWrapState.UNUSABLE, harness.keyring.pinWrapState())
+        assertEquals(PinHealth.HEALTHY, harness.authority.health())
+        assertEquals(PinVerification.WRONG, harness.authority.verify("000000"))
+        assertEquals(PinVerification.CORRECT, harness.authority.verify(PIN))
+        assertEquals(WalletSecretKeyring.PinWrapState.USABLE, harness.keyring.pinWrapState())
+    }
+
+    @Test
     fun `a usable wrap is never replaced`() {
         val harness = restart(keyringCreatedNothingSealed())
         val current = checkNotNull(harness.keyring.currentKeyId())
@@ -259,5 +379,6 @@ class WalletPinDisposableKeyringTest {
 
     private companion object {
         const val PIN = "604917"
+        const val CHANGED_PIN = "358204"
     }
 }

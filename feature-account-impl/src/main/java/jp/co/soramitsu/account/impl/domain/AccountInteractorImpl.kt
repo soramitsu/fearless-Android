@@ -1,6 +1,8 @@
 package jp.co.soramitsu.account.impl.domain
 
 import jp.co.soramitsu.common.data.storage.encrypt.PinHealth
+import jp.co.soramitsu.common.data.storage.encrypt.WalletRecoveryRequiredException
+import jp.co.soramitsu.common.data.storage.encrypt.WalletSecureStorageUnavailableException
 import jp.co.soramitsu.common.data.storage.envelope.PinVerification
 
 import android.content.Intent
@@ -29,6 +31,7 @@ import jp.co.soramitsu.common.data.secrets.v3.EthereumSecrets
 import jp.co.soramitsu.common.data.secrets.v3.SubstrateSecrets
 import jp.co.soramitsu.common.data.secrets.v3.TonSecrets
 import jp.co.soramitsu.common.data.storage.Preferences
+import jp.co.soramitsu.common.data.storage.pin.PinAttempt
 import jp.co.soramitsu.common.data.storage.pin.PinAttemptClock
 import jp.co.soramitsu.common.data.storage.pin.PinAttemptLimiter
 import jp.co.soramitsu.common.interfaces.FileProvider
@@ -165,25 +168,32 @@ class AccountInteractorImpl(
     }
 
     override suspend fun isPinCorrect(code: String): Boolean {
-        // No PIN is read or compared while a wrong-PIN delay runs.
-        if (pinAttemptLimiter.remainingDelayMillis() > 0L) {
-            return false
-        }
+        // Counted as wrong, on disk, before the PIN is read or compared. No PIN is read while a wrong-PIN delay runs.
+        val attempt = withContext(Dispatchers.IO) { pinAttemptLimiter.start() } as? PinAttempt.Counted ?: return false
 
         // Opening the PIN wrap is the check; it also opens the wallet key for this session.
-        return when (accountRepository.verifyPinCode(code)) {
+        val verification = try {
+            accountRepository.verifyPinCode(code)
+        } catch (failure: WalletSecureStorageUnavailableException) {
+            withdrawPinAttempt(attempt)
+            throw failure
+        }
+        return when (verification) {
             PinVerification.CORRECT -> {
                 pinAttemptLimiter.reset()
                 true
             }
-            PinVerification.WRONG -> {
-                pinAttemptLimiter.registerFailure()
+            PinVerification.WRONG -> false
+            // Nothing can match a PIN this device cannot read, so it is no wrong guess.
+            PinVerification.UNREADABLE -> {
+                withdrawPinAttempt(attempt)
                 false
             }
-            // Nothing can match a PIN this device cannot read, so it is no wrong guess.
-            PinVerification.UNREADABLE -> false
         }
     }
+
+    private suspend fun withdrawPinAttempt(attempt: PinAttempt.Counted) =
+        withContext(Dispatchers.IO) { pinAttemptLimiter.withdraw(attempt) }
 
     override suspend fun getPinRetryDelayMillis(): Long = pinAttemptLimiter.remainingDelayMillis()
 
@@ -370,6 +380,9 @@ class AccountInteractorImpl(
                     }
                     )?.toHexString(true)
             val ethSeed = ethereumSecrets?.get(EthereumSecrets.EthereumKeypair)?.get(KeyPairSchema.PrivateKey)?.toHexString(withPrefix = true)
+
+            // The phrase restores some Ethereum account, but without the key nothing shows whether it is this wallet's.
+            if (wallet.ethereumPublicKey != null && ethSeed == null) throw WalletRecoveryRequiredException()
 
             val backupAccountTypes = getSupportedBackupTypes(metaId).toList()
 

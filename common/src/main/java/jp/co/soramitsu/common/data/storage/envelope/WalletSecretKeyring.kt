@@ -60,10 +60,10 @@ class WalletSecretKeyring(
         /** No keyring: the PIN is still the legacy `pin_code` preference, or none was set. */
         ABSENT,
 
-        /** A well-formed PIN wrap whose device factor still authenticates. */
+        /** A well-formed PIN wrap of the current SK whose device factor still authenticates. */
         USABLE,
 
-        /** A keyring whose PIN wrap can never open: malformed, or its device factor is gone or corrupt. */
+        /** A keyring whose PIN wrap can never open: malformed, of another SK, or its device factor is gone or corrupt. */
         UNUSABLE
     }
 
@@ -83,7 +83,9 @@ class WalletSecretKeyring(
     /** An unavailable device key propagates: that is "try again", never an unusable wrap. */
     fun pinWrapState(): PinWrapState {
         if (!exists()) return PinWrapState.ABSENT
+        val keyId = currentKeyId() ?: return PinWrapState.UNUSABLE
         val record = pinRecord()?.let(::parsePinWrapOrNull) ?: return PinWrapState.UNUSABLE
+        if (!record.keyIdMatches(keyId)) return PinWrapState.UNUSABLE
         return if (deviceFactorUsable(record.alias)) PinWrapState.USABLE else PinWrapState.UNUSABLE
     }
 
@@ -132,9 +134,19 @@ class WalletSecretKeyring(
      */
     @Synchronized
     fun replaceUnusable(pin: String, expectedKeyId: ByteArray): OpenedKey {
+        check(pinWrapState() == PinWrapState.UNUSABLE) { "The PIN wrap still opens; it is never replaced" }
+        return replaceEmpty(pin, expectedKeyId)
+    }
+
+    /**
+     * Starts a new SK for a keyring that holds nothing yet, even if its PIN wrap still opens, under
+     * [pin] that a recovery proof authorized. The caller has checked that no stored value is sealed.
+     * One write moves the current id and the PIN together, so exactly one PIN opens at any moment.
+     */
+    @Synchronized
+    fun replaceEmpty(pin: String, expectedKeyId: ByteArray): OpenedKey {
         val current = checkNotNull(currentKeyId()) { "There is no wallet keyring" }
         check(MessageDigest.isEqual(current, expectedKeyId)) { "The wallet keyring changed meanwhile" }
-        check(pinWrapState() == PinWrapState.UNUSABLE) { "The PIN wrap still opens; it is never replaced" }
         return newGeneration(pin, previousCurrent = preferences.getString(CURRENT_KEY))
     }
 

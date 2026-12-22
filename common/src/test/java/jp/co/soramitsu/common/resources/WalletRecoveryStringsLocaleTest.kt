@@ -47,6 +47,20 @@ class WalletRecoveryStringsLocaleTest {
     }
 
     @Test
+    fun `the PIN texts are translated in every shipped locale`() {
+        val english = strings(File(RES, "values/wallet_pin_recovery.xml"))
+        assertTrue("pin_attempt_not_saved" in english)
+        localeDirectories().filter { it.name != "values" }.forEach { directory ->
+            val localized = strings(File(directory, "wallet_pin_recovery.xml"))
+            assertEquals(directory.name, english.keys, localized.keys)
+            english.forEach { (key, text) ->
+                assertFalse("${directory.name} misses $key", localized.getValue(key).isBlank())
+                assertFalse("${directory.name} $key is still English", localized.getValue(key) == text)
+            }
+        }
+    }
+
+    @Test
     fun `the earlier extension address choice is translated in every shipped locale`() {
         val english = strings(File(RES, "values/strings.xml"))
         val keys = english.keys.filter { it.startsWith("substrate_password_choice_") }

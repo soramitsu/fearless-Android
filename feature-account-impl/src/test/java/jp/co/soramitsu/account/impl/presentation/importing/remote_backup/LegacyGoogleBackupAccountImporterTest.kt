@@ -231,11 +231,23 @@ class LegacyGoogleBackupAccountImporterTest {
         val interactor = mock<AccountInteractor>()
         whenever(interactor.importFromJson(anyOrNull(), anyOrNull(), any(), any(), anyOrNull(), anyOrNull())).thenReturn(Result.success(Unit))
 
-        importLegacyGoogleBackupAccount(interactor, backup, "password", emptySet())
+        importLegacyGoogleBackupAccount(interactor, backup, "password", setOf(BackupAccountType.JSON))
 
         verify(interactor).importFromJson(null, backup.json!!.substrateJson, "password", backup.name, backup.json!!.ethJson, backup.address)
         verify(interactor, never()).createAccountFromBackup(any(), any())
         verify(interactor, never()).importFromSeed(any(), any(), any(), any(), any(), any(), any())
+    }
+
+    @Test
+    fun `a keystore of another account does not take the backup's address`() = runTest {
+        // An older app exported the keypair of a separate Polkadot chain account under the wallet's address.
+        val backup = fixture("v1-json-only.json").backup
+        val interactor = mock<AccountInteractor>()
+        whenever(interactor.importFromJson(anyOrNull(), anyOrNull(), any(), any(), anyOrNull(), anyOrNull())).thenReturn(Result.success(Unit))
+
+        importLegacyGoogleBackupAccount(interactor, backup, "password", emptySet())
+
+        verify(interactor).importFromJson(null, backup.json!!.substrateJson, "password", backup.name, backup.json!!.ethJson, null)
     }
 
     @Test

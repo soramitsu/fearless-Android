@@ -32,6 +32,13 @@ class KeystoreBiometricPinVaultDeviceTest {
             "getBoolean" -> values[args[0] as String] as Boolean? ?: args[1]
             "putBoolean" -> values.put(args[0] as String, args[1]).let { }
             "removeField" -> values.remove(args[0] as String).let { }
+            "replaceValuesDurably" -> {
+                @Suppress("UNCHECKED_CAST")
+                values.putAll(args[0] as Map<String, Any?>)
+                @Suppress("UNCHECKED_CAST")
+                (args[1] as Set<String>).forEach(values::remove)
+                true
+            }
             "contains" -> values.containsKey(args[0] as String)
             else -> error("unexpected ${method.name}")
         }

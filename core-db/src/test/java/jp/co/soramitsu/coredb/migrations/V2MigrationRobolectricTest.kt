@@ -19,6 +19,8 @@ import jp.co.soramitsu.common.data.secrets.v3.EthereumSecrets
 import jp.co.soramitsu.common.data.secrets.v3.SubstrateSecretStore
 import jp.co.soramitsu.common.data.secrets.v3.SubstrateSecrets
 import jp.co.soramitsu.common.data.secrets.v3.WalletRootSecretValidator
+import jp.co.soramitsu.common.data.storage.encrypt.WalletPublicIdentityRecovery
+import jp.co.soramitsu.common.data.storage.encrypt.WalletSecretArchive
 import jp.co.soramitsu.common.data.storage.encrypt.WalletSecretConcurrentMutationException
 import jp.co.soramitsu.common.data.storage.encrypt.WalletSecretQuarantine
 import jp.co.soramitsu.common.utils.DEFAULT_DERIVATION_PATH
@@ -561,6 +563,44 @@ class V2MigrationRobolectricTest {
     }
 
     @Test
+    fun version31AddsAMissingEthereumKeyAlsoAfterARollback() = runBlocking<Unit> {
+        storeV1.insertSecrets(Type.MNEMONIC)
+        createReleasedV28WalletDatabase(STALE_V31_DB)
+        migrateExistingDatabase(STALE_V31_DB, 31, migrationsFrom28Through31()).use { helper ->
+            helper.writableDatabase.execSQL("UPDATE meta_accounts SET ethereumPublicKey = NULL, ethereumAddress = NULL WHERE id = 1")
+        }
+        storeV2.putMetaAccountSecrets(1, MetaAccountSecrets(
+            substrateKeyPair = SUBSTRATE_KEYPAIR,
+            entropy = MNEMONIC.entropy,
+            seed = SUBSTRATE_SEED,
+            substrateDerivationPath = DERIVATION_PATH,
+            ethereumKeypair = null,
+            ethereumDerivationPath = null
+        ))
+        // The new key reaches the preferences, but the database keeps the wallet without its identity. The SQLite open
+        // helper tries a failed upgrade once more by itself.
+        val interrupted = EthereumDerivationPathMigration(
+            encryptedPreferences,
+            walletIdentityUpdater = Db31WalletIdentityUpdater { _, _, _, _ -> error("synthetic interruption after secret persistence") }
+        )
+        migrateExistingDatabase(STALE_V31_DB, 32, listOf(interrupted)).use { helper ->
+            assertThrows("the wallet was marked for recovery", IllegalStateException::class.java) { helper.writableDatabase }
+        }
+        val added = requireNotNull(encryptedPreferences.getDecryptedString("1:ACCESS_SECRETS"))
+
+        migrateExistingDatabase(STALE_V31_DB, 32, listOf(EthereumDerivationPathMigration(encryptedPreferences))).use { helper ->
+            val db = helper.writableDatabase
+            assertArrayEquals(ETHEREUM_KEYPAIR.publicKey, db.singleBlob("SELECT ethereumPublicKey FROM meta_accounts WHERE id = 1"))
+            assertArrayEquals(
+                ETHEREUM_KEYPAIR.publicKey.ethereumAddressFromPublicKey(),
+                db.singleBlob("SELECT ethereumAddress FROM meta_accounts WHERE id = 1")
+            )
+        }
+        assertEquals(added, encryptedPreferences.getDecryptedString("1:ACCESS_SECRETS"))
+        assertFalse(encryptedPreferences.hasKey(WalletPublicIdentityRecovery.keyFor(1, "1:ACCESS_SECRETS")))
+    }
+
+    @Test
     fun version31RetainsHistoricalEthereumKeyAcrossRollbackAndCompleteUpgrade() = runBlocking<Unit> {
         storeV1.insertSecrets(Type.MNEMONIC)
         createReleasedV28WalletDatabase(STALE_V31_DB)
@@ -600,6 +640,8 @@ class V2MigrationRobolectricTest {
             )
         )
 
+        val original = requireNotNull(encryptedPreferences.getDecryptedString("1:ACCESS_SECRETS"))
+
         // Simulate process interruption after durable secret separation but
         // before Room commits its identity/version transaction.
         migrateExistingDatabase(
@@ -618,6 +660,7 @@ class V2MigrationRobolectricTest {
         }
         assertFalse(encryptedPreferences.hasKey("1:ACCESS_SECRETS"))
         assertFalse(encryptedPreferences.hasKey(WalletSecretQuarantine.keyFor("1:ACCESS_SECRETS")))
+        assertEquals(original, encryptedPreferences.getDecryptedString(WalletSecretArchive.keyFor("1:ACCESS_SECRETS")))
 
         migrateExistingDatabase(
             databaseName = STALE_V31_DB,
@@ -656,6 +699,9 @@ class V2MigrationRobolectricTest {
                 ))
                 assertArrayEquals(MNEMONIC.entropy, substrate[SubstrateSecrets.Entropy])
                 assertArrayEquals(SUBSTRATE_KEYPAIR.privateKey, substrate[SubstrateSecrets.SubstrateKeypair][KeyPairSchema.PrivateKey])
+                // The old payload alone still says which path the Ethereum key came from.
+                assertEquals(original, encryptedPreferences.getDecryptedString(WalletSecretArchive.keyFor("1:ACCESS_SECRETS")))
+                assertFalse(encryptedPreferences.hasKey(WalletSecretArchive.keyFor("1:ACCESS_SECRETS", slot = 1)))
             } finally {
                 database.close()
             }

@@ -2,6 +2,7 @@ package jp.co.soramitsu.common.data.storage.pin
 
 import javax.inject.Inject
 import jp.co.soramitsu.common.data.storage.Preferences
+import jp.co.soramitsu.common.data.storage.encrypt.WalletSecureStorageUnavailableException
 import jp.co.soramitsu.common.data.storage.envelope.PinVerification
 import jp.co.soramitsu.common.data.storage.envelope.WalletPinAuthority
 import jp.co.soramitsu.common.data.storage.envelope.WalletSecretKeyring
@@ -24,6 +25,7 @@ class WalletEmergencyAuthenticator internal constructor(
         pinAuthority: WalletPinAuthority
     ) : this(preferences, pinAuthority, PinAttemptClock.system)
 
+    /** @throws PinAttemptNotStoredException if the attempt cannot be counted on disk; the PIN is not checked then */
     fun authenticate(code: String): WalletEmergencyAuthentication {
         val (result, key) = authenticateWithKey(code)
         key?.close()
@@ -36,22 +38,33 @@ class WalletEmergencyAuthenticator internal constructor(
      */
     fun authenticateWithKey(code: String): Pair<WalletEmergencyAuthentication, WalletSecretKeyring.OpenedKey?> {
         val limiter = PinAttemptLimiter(preferences, clock)
-        val remaining = limiter.remainingDelayMillis()
-        if (remaining > 0L) return WalletEmergencyAuthentication.Locked(remaining) to null
+        // Counted as wrong, on disk, before the PIN is compared.
+        val attempt = when (val started = limiter.start()) {
+            is PinAttempt.Delayed -> return WalletEmergencyAuthentication.Locked(started.remainingMillis) to null
+            is PinAttempt.Counted -> started
+        }
 
-        val (verification, key) = pinAuthority.verifyForEmergency(code)
+        val (verification, key) = try {
+            pinAuthority.verifyForEmergency(code)
+        } catch (failure: WalletSecureStorageUnavailableException) {
+            limiter.withdraw(attempt)
+            throw failure
+        }
         return when (verification) {
             PinVerification.CORRECT -> {
                 limiter.reset()
                 WalletEmergencyAuthentication.Authenticated to key
             }
             PinVerification.WRONG -> {
-                val delay = limiter.registerFailure()
+                val delay = limiter.remainingDelayMillis()
                 (if (delay > 0L) WalletEmergencyAuthentication.Locked(delay) else WalletEmergencyAuthentication.WrongPin) to null
             }
             // No PIN was ever set, or this device can no longer open it:
             // nothing stored can be shown without it.
-            PinVerification.UNREADABLE -> WalletEmergencyAuthentication.Unavailable to null
+            PinVerification.UNREADABLE -> {
+                limiter.withdraw(attempt)
+                WalletEmergencyAuthentication.Unavailable to null
+            }
         }
     }
 }

@@ -13,8 +13,8 @@ import jp.co.soramitsu.core.crypto.SubstratePasswordRule
  * Earlier releases uploaded phrases and seeds without checking them, so [restoringSecretTypes] names
  * the ones that restore the wallet the backup is filed under (null when that cannot be told). A
  * phrase or seed that restores another account is passed over for the seed or JSON beside it, and
- * used only when the backup holds nothing else, as before. The wallet it then creates is another
- * account, so it does not take the backup's address as its own.
+ * used only when the backup holds nothing else, as before; a JSON can hold another account too. The
+ * wallet made from one is another account, so it does not take the backup's address as its own.
  *
  * A new wallet needs a Substrate key, so seed and JSON material is used only when it carries one. An
  * Ethereum seed or keystore on its own is never passed where a Substrate one is expected: that
@@ -27,7 +27,7 @@ internal suspend fun importLegacyGoogleBackupAccount(
     restoringSecretTypes: Set<BackupAccountType>? = null,
     substratePasswordRule: SubstratePasswordRule = SubstratePasswordRule.NFKD
 ) {
-    val restoring = restoringSecretTypes ?: setOf(BackupAccountType.PASSPHRASE, BackupAccountType.SEED)
+    val restoring = restoringSecretTypes ?: BackupAccountType.entries.toSet()
     val substrateSeed = backup.seed?.substrateSeed
     val substrateJson = backup.json?.substrateJson
     val seedRestores = substrateSeed != null && BackupAccountType.SEED in restoring
@@ -74,7 +74,7 @@ internal suspend fun importLegacyGoogleBackupAccount(
             password = password,
             name = backup.name,
             ethJson = backup.json?.ethJson,
-            googleBackupAddress = backup.address
+            googleBackupAddress = backup.address.takeIf { BackupAccountType.JSON in restoring }
         ).getOrThrow()
         return
     }

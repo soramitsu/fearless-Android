@@ -114,14 +114,15 @@ class WalletPinRecovery internal constructor(
 
     /**
      * Only the BIOMETRIC_STRONG prompt callback may invoke this entry point, with the PIN its
-     * vault unsealed. Once a keyring holds anything that PIN must open its PIN wrap; before that,
-     * an enrolled vault proves the biometric only with its PIN, which must be a readable PIN's value.
+     * vault unsealed. Once a keyring holds anything, and while its PIN wrap opens, that PIN must open it; before that,
+     * an enrolled vault proves the biometric only with its PIN, which must be a readable PIN's value,
+     * and a vault that the phone invalidated proves nothing until the user decided about biometrics again.
      */
     suspend fun strongBiometricSucceeded(id: String, vaultPin: String? = null): Unit = withContext(Dispatchers.IO) {
         check(accounts.isBiometricEnabled())
         requireCurrent(id)
         val key = when {
-            authority.recoveryNeedsKeyMaterial() -> {
+            authority.recoveryNeedsKeyMaterial() || authority.pinWrapOpens() -> {
                 val pin = checkNotNull(vaultPin) { "The keyring needs the biometric vault's PIN" }
                 when (val opening = keyring.openWithPin(pin)) {
                     is WalletSecretKeyring.PinOpening.Opened -> opening.key
@@ -139,7 +140,11 @@ class WalletPinRecovery internal constructor(
                 null
             }
 
-            else -> null
+            // Biometrics from before the vault existed. After the phone's biometrics changed, none proves its owner.
+            else -> {
+                check(!vault.wasInvalidated()) { "The phone's biometrics changed" }
+                null
+            }
         }
         authorize(id, key, identity = null)
     }

@@ -3,6 +3,7 @@
     <string name="pin_recovery_title">Cüzdan PIN kodunu kurtarın</string>
     <string name="pin_recovery_intro">Kayıtlı PIN okunamıyor. Cüzdanlarınız ve özgün PIN kaydı korunuyor. Yeni PIN seçmek için sahipliği doğrulayın.</string>
     <string name="pin_recovery_failed">Kurtarma tamamlanamadı veya yetkinin süresi doldu. Korunan veriler silinmedi. Tekrar deneyin.</string>
+    <string name="pin_attempt_not_saved">Bu PIN denemesi kaydedilemediği için PIN kontrol edilmedi. Hiçbir şey silinmedi. Telefonunuzda biraz yer açıp tekrar deneyin.</string>
     <string name="pin_recovery_retry">Tekrar dene</string>
     <string name="pin_recovery_biometric">Güçlü biyometri ile doğrula</string>
     <string name="pin_recovery_backup_intro">Bir cüzdan anahtarı seçip yedeğini girin. Kayıtlı açık kimlikle eşleşmelidir. Eşleşen yedek bu anahtarı da onarabilir.</string>
