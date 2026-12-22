@@ -10,6 +10,7 @@ import jp.co.soramitsu.account.api.domain.model.MetaAccount
 import jp.co.soramitsu.common.data.network.ton.AccountStatus
 import jp.co.soramitsu.common.data.network.ton.TonAccountData
 import jp.co.soramitsu.common.submission.PriorSendUnresolved
+import jp.co.soramitsu.common.submission.PriorSendUnverified
 import jp.co.soramitsu.common.submission.PriorSendWentThrough
 import jp.co.soramitsu.common.submission.SendOutcomeUnknown
 import jp.co.soramitsu.common.utils.tonAccountId
@@ -66,7 +67,8 @@ class TonTransferServiceSendGateTest {
         coEvery { sendBlockchainMessage(any(), any()) } answers { node.receive(secondArg()) }
     }
     private val records = ConcurrentHashMap<String, String>()
-    private val journal = TonSendJournal(tonRecordStore(records))
+    private var phone = 1_700_000_000L
+    private val journal = TonSendJournal(tonRecordStore(records)) { phone }
     private val service = TonTransferService(chain, keys, accounts, remote, mockk(), journal)
 
     @Test fun aFailedBroadcastIsInDoubtWithTheHashOfTheKeptMessage() = runBlocking<Unit> {
@@ -91,7 +93,7 @@ class TonTransferServiceSendGateTest {
         assertEquals(2, node.messages.size)
         assertEquals(1, node.messages.distinct().size)
         assertEquals(checkNotNull(journal.read(CHAIN_ID, senderAccountId)).hash, hash)
-        assertTrue(checkNotNull(journal.read(CHAIN_ID, senderAccountId)).accepted)
+        assertTrue(checkNotNull(journal.read(CHAIN_ID, senderAccountId)).seen)
     }
 
     @Test fun aProcessedMessageIsReportedUntilAScreenShowsItThenTheNextPaymentGoesOut() = runBlocking<Unit> {
@@ -130,7 +132,74 @@ class TonTransferServiceSendGateTest {
         assertEquals(1, node.messages.size)
     }
 
-    @Test fun anExpiredMessageWithAnUnmovedSeqnoCanNeverRunSoTheNextPaymentGoesOut() = runBlocking<Unit> {
+    // The node processed the message, and the one that is asked for the seqno afterwards lags behind.
+    @Test fun anExpiredMessageWithAnUnmovedSeqnoIsReportedOnceAndTheSamePaymentIsNotSentAgainInSilence() = runBlocking<Unit> {
+        node.loseNextReply = true
+        val unknown = assertThrows(SendOutcomeUnknown::class.java) { runBlocking { service.transfer(transfer("1")) } }
+        node.seqno = 4
+        node.now += 1_000
+
+        repeat(2) {
+            assertTrue(runCatching { service.transfer(transfer("1")) }.isFailure)
+            UserScreen.restarts()
+        }
+        assertEquals(1, node.messages.size)
+        val reported = assertThrows(PriorSendUnverified::class.java) { runBlocking { service.transfer(transfer("1")) } }
+        assertEquals(unknown.transactionHash, reported.transactionHash)
+        UserScreen.showsOutcome(reported.transactionHash)
+        service.transfer(transfer("1"))
+        assertEquals(2, node.messages.distinct().size)
+    }
+
+    @Test fun theNextMessageIsSignedWithTheSeqnoReadingThatClearedTheEarlierOne() = runBlocking<Unit> {
+        UserScreen.showsReceipt(service.transfer(transfer("1")))
+        node.seqno = 4
+        node.now += 1_000
+        // Two servers: the first lags behind, the second would name the next seqno, and then both messages could run.
+        val readings = ArrayDeque(listOf(4, 5))
+        coEvery { remote.getSeqno(any(), senderAccountId) } answers { readings.removeFirst() }
+
+        service.transfer(transfer("2"))
+
+        assertEquals(listOf(5), readings.toList())
+        assertEquals(4, checkNotNull(journal.read(CHAIN_ID, senderAccountId)).seqno)
+    }
+
+    @Test fun aMessageThatAReleasedVersionCalledAcceptedIsReportedOnceAfterTheUpdate() = runBlocking<Unit> {
+        val hash = service.transfer(transfer("1"))
+        UserScreen.restarts()
+        // It wrote seven fields, and "true" once a node took the message, whatever the user saw.
+        records.replaceAll { _, record ->
+            record.split('\n').take(7).toMutableList().also {
+                it[0] = "1"
+                it[5] = "true"
+            }.joinToString("\n")
+        }
+        node.seqno = 4
+        node.now += 1_000
+
+        val reported = assertThrows(PriorSendUnverified::class.java) { runBlocking { service.transfer(transfer("1")) } }
+        assertEquals(hash, reported.transactionHash)
+        assertEquals(1, node.messages.size)
+        UserScreen.showsOutcome(hash)
+        service.transfer(transfer("1"))
+        assertEquals(2, node.messages.distinct().size)
+    }
+
+    @Test fun aClockThatWasSetBackEndsTheHoldWithOneReport() = runBlocking<Unit> {
+        node.processes = false
+        node.loseNextReply = true
+        assertThrows(SendOutcomeUnknown::class.java) { runBlocking { service.transfer(transfer("1")) } }
+        assertThrows(PriorSendUnresolved::class.java) { runBlocking { service.transfer(transfer("2")) } }
+
+        phone -= 1
+        val reported = assertThrows(PriorSendUnverified::class.java) { runBlocking { service.transfer(transfer("2")) } }
+        UserScreen.showsOutcome(reported.transactionHash)
+        service.transfer(transfer("2"))
+        assertEquals(2, node.messages.distinct().size)
+    }
+
+    @Test fun anExpiredMessageRefusesWhileTheSeqnoCannotBeReadAndIsThenReportedOnce() = runBlocking<Unit> {
         node.processes = false
         node.loseNextReply = true
         assertThrows(SendOutcomeUnknown::class.java) { runBlocking { service.transfer(transfer("1")) } }
@@ -142,6 +211,8 @@ class TonTransferServiceSendGateTest {
         node.now += 1
         assertThrows(PriorSendUnresolved::class.java) { runBlocking { service.transfer(transfer("2")) } }
         coEvery { remote.getSeqno(any(), senderAccountId) } answers { node.seqno }
+        assertThrows(PriorSendUnverified::class.java) { runBlocking { service.transfer(transfer("2")) } }
+        UserScreen.showsOutcome(kept.hash)
         service.transfer(transfer("2"))
 
         assertEquals(2, node.messages.distinct().size)

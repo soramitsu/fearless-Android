@@ -1,3 +1,7 @@
+## TON message nobody can verify — 22 December 2026
+
+On a device behind a proxy, send TON and approve a TON Connect request, and cut the connection just after each broadcast. Let the proxy keep answering the old seqno. Check that the same payment sends the same message again for six minutes and another one is refused, that the next confirmation then says the earlier one cannot be verified and shows its hash, also after the app was killed, and that the confirmation after the message was seen sends. Install 4.3.10, send TON, update and check that the next TON payment stops once at most. Set the phone's clock back an hour after a lost answer and check that the wallet does not stay blocked.
+
 ## EVM payment without a receipt — 22 December 2026
 
 On a device behind a proxy that answers `eth_getTransactionReceipt` and `eth_getTransactionByHash` with null, send an EVM payment and an NFT, and approve a transaction of a website. Cut the connection just after each broadcast, wait for a block and confirm the same again. Check that the app takes about six seconds, says that the earlier one cannot be verified and shows its hash, says it again after the app was killed, and sends at the next confirmation after the message was seen. Repeat after cancelling the payment, and with the status check in Recent payment. Let the proxy answer the third read and check that the payment is reported as sent.

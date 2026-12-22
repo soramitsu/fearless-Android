@@ -8,6 +8,7 @@ import jp.co.soramitsu.common.data.Keypair
 import jp.co.soramitsu.common.data.network.ton.SendBlockchainMessageRequest
 import jp.co.soramitsu.common.data.network.ton.TonApi
 import jp.co.soramitsu.common.submission.PriorSendUnresolved
+import jp.co.soramitsu.common.submission.PriorSendUnverified
 import jp.co.soramitsu.common.submission.PriorSendWentThrough
 import jp.co.soramitsu.common.submission.SendGateDecision
 import jp.co.soramitsu.common.submission.SendOutcomeUnknown
@@ -464,23 +465,24 @@ class TonConnectInteractorImpl(
         val journal = sendJournal
             ?: return@withContext signTransfers(chain, signRequest, tonPublicKey, validUntil).let { it.boc to it.hash }
         // One unresolved message per wallet and network, shared with wallet sends: while it can still be processed
-        // only that message is handed back again; afterwards the seqno tells whether it was processed.
+        // only that message is handed back again; afterwards the user is told once what became of it, or that nobody can
+        // tell.
         journal.withSender(chain.id, senderAccountId) {
             val intent = dappIntent(chain, signRequest)
             val nowSeconds: suspend () -> Long = { currentTimeMillis() / MILLIS_PER_SECOND }
-            val (decision, record) = journal.admit(chain.id, senderAccountId, intent, nowSeconds) {
+            val (decision, record, seqno) = journal.admit(chain.id, senderAccountId, intent, nowSeconds) {
                 tonRemoteSource.getSeqno(chain, senderAccountId)
             }
             when (decision.action) {
                 SendGateDecision.Action.ALREADY_SENT -> throw PriorSendWentThrough(requireNotNull(decision.hash))
-                // A TON record is never cancelled and its seqno always tells: these are EVM and Substrate decisions.
-                SendGateDecision.Action.REFUSE, SendGateDecision.Action.CANCELLED,
-                SendGateDecision.Action.OUTCOME_UNKNOWN -> throw PriorSendUnresolved()
+                SendGateDecision.Action.OUTCOME_UNKNOWN -> throw PriorSendUnverified(requireNotNull(decision.hash))
+                // A TON record is never cancelled: that is an EVM decision.
+                SendGateDecision.Action.REFUSE, SendGateDecision.Action.CANCELLED -> throw PriorSendUnresolved()
                 SendGateDecision.Action.RESEND_SAME -> requireNotNull(record).let { it.boc to it.hash }
                 SendGateDecision.Action.SEND -> {
-                    val signed = signTransfers(chain, signRequest, tonPublicKey, validUntil)
+                    val signed = signTransfers(chain, signRequest, tonPublicKey, validUntil, seqno)
                     // Kept before the message is handed to the dApp or a node.
-                    journal.save(chain.id, senderAccountId, null, signed.copy(intent = intent))
+                    journal.keep(chain.id, senderAccountId, intent, signed)
                     signed.boc to signed.hash
                 }
             }
@@ -493,15 +495,17 @@ class TonConnectInteractorImpl(
         }
     )
 
+    // Signed with admittedSeqno, the reading that let it go, or the current seqno when nothing was recorded.
     private suspend fun signTransfers(
         chain: Chain,
         signRequest: TonConnectSignRequest,
         tonPublicKey: ByteArray,
-        validUntil: Long
+        validUntil: Long,
+        admittedSeqno: Int? = null
     ): TonPendingSend = coroutineScope {
         val contract = V4R2WalletContract(tonPublicKey)
         val senderAccountId = contract.getAccountId(chain.isTestNet)
-        val seqnoDeferred = async { tonRemoteSource.getSeqno(chain, senderAccountId) }
+        val seqnoDeferred = async { admittedSeqno ?: tonRemoteSource.getSeqno(chain, senderAccountId) }
 
         // Every message is signed exactly as the dApp requested and the user approved it.
         val transfers = signRequest.messages.map { message ->
@@ -550,8 +554,7 @@ class TonConnectInteractorImpl(
             boc = cell.base64(),
             hash = cell.hash().toHex().lowercase(),
             seqno = seqNo,
-            validUntil = validUntil,
-            accepted = false
+            validUntil = validUntil
         )
     }
 

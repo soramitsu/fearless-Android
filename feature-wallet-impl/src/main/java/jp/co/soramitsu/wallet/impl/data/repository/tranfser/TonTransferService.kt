@@ -9,6 +9,7 @@ import jp.co.soramitsu.common.data.network.ton.EmulateMessageToWalletRequestPara
 import jp.co.soramitsu.common.data.network.ton.SendBlockchainMessageRequest
 import jp.co.soramitsu.common.data.network.ton.totalFees
 import jp.co.soramitsu.common.submission.PriorSendUnresolved
+import jp.co.soramitsu.common.submission.PriorSendUnverified
 import jp.co.soramitsu.common.submission.PriorSendWentThrough
 import jp.co.soramitsu.common.submission.SendGateDecision
 import jp.co.soramitsu.common.submission.SendOutcomeUnknown
@@ -216,7 +217,8 @@ class TonTransferService(
     /**
      * One unresolved message per wallet and network ([decideTonSend]): the message is kept before a node sees it; a
      * failed broadcast is in doubt ([SendOutcomeUnknown]); while it can still be processed only that message goes out
-     * again, and afterwards the seqno tells whether it was processed ([PriorSendWentThrough]) or never can be.
+     * again, and afterwards the user is told once that it was processed ([PriorSendWentThrough]) or that nothing proves
+     * what became of it ([PriorSendUnverified]).
      */
     override suspend fun transfer(transfer: Transfer): String = withContext(Dispatchers.Default) {
         val selectedMetaAccount = async { accountRepository.getSelectedMetaAccount() }
@@ -236,18 +238,18 @@ class TonTransferService(
                 WALLET_INTENT, chain.id, transfer.chainAsset.id, transfer.recipient.trim(), transfer.amountInPlanks.toString(),
                 (transfer.additionalParams as? TonTransferParams)?.comment.orEmpty()
             )
-            val (decision, record) = journal.admit(chain.id, senderAccountId, intent, { nodeNow(senderAccountId) }) {
+            val (decision, record, seqno) = journal.admit(chain.id, senderAccountId, intent, { nodeNow(senderAccountId) }) {
                 tonRemoteSource.getSeqno(chain, senderAccountId)
             }
             when (decision.action) {
                 SendGateDecision.Action.ALREADY_SENT -> throw PriorSendWentThrough(requireNotNull(decision.hash))
-                // A TON record is never cancelled and its seqno always tells: these are EVM and Substrate decisions.
-                SendGateDecision.Action.REFUSE, SendGateDecision.Action.CANCELLED,
-                SendGateDecision.Action.OUTCOME_UNKNOWN -> throw PriorSendUnresolved()
+                SendGateDecision.Action.OUTCOME_UNKNOWN -> throw PriorSendUnverified(requireNotNull(decision.hash))
+                // A TON record is never cancelled: that is an EVM decision.
+                SendGateDecision.Action.REFUSE, SendGateDecision.Action.CANCELLED -> throw PriorSendUnresolved()
                 SendGateDecision.Action.RESEND_SAME -> broadcast(journal, requireNotNull(record))
                 SendGateDecision.Action.SEND -> {
-                    val signed = signTransfer(transfer, tonPublicKey, senderAccountId)
-                    journal.save(chain.id, senderAccountId, null, signed.copy(intent = intent))
+                    val signed = signTransfer(transfer, tonPublicKey, senderAccountId, seqno)
+                    journal.keep(chain.id, senderAccountId, intent, signed)
                     broadcast(journal, signed)
                 }
             }
@@ -272,10 +274,18 @@ class TonTransferService(
             .onFailure { if (it is CancellationException) throw it }.getOrNull()
             ?: (System.currentTimeMillis() / MILLIS_PER_SECOND)
 
-    /** Signs [transfer] with the wallet's current seqno; the intent of the returned record is left empty. */
-    private suspend fun signTransfer(transfer: Transfer, tonPublicKey: ByteArray, senderAccountId: String): TonPendingSend = coroutineScope {
+    /**
+     * Signs [transfer] with [admittedSeqno], the reading that let it go, or the wallet's current seqno when nothing was
+     * recorded; the intent of the returned record is left empty.
+     */
+    private suspend fun signTransfer(
+        transfer: Transfer,
+        tonPublicKey: ByteArray,
+        senderAccountId: String,
+        admittedSeqno: Int? = null
+    ): TonPendingSend = coroutineScope {
         val senderSmartContract = V4R2WalletContract(tonPublicKey)
-        val seqnoDeferred = async { tonRemoteSource.getSeqno(chain, senderAccountId) }
+        val seqnoDeferred = async { admittedSeqno ?: tonRemoteSource.getSeqno(chain, senderAccountId) }
         val validUntil = nodeNow(senderAccountId) + VALID_FOR_SECONDS
 
         val keypair =
@@ -351,8 +361,7 @@ class TonTransferService(
             boc = transferMessageCellBase64,
             hash = hashHex,
             seqno = seqno,
-            validUntil = validUntil,
-            accepted = false
+            validUntil = validUntil
         )
     }
 

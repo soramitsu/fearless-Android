@@ -9,17 +9,25 @@ import jp.co.soramitsu.common.data.Keypair
 import jp.co.soramitsu.common.data.network.ton.AccountStatus
 import jp.co.soramitsu.common.data.network.ton.SendBlockchainMessageRequest
 import jp.co.soramitsu.common.data.network.ton.TonAccountData
+import jp.co.soramitsu.common.submission.PriorSendUnresolved
+import jp.co.soramitsu.common.submission.PriorSendUnverified
+import jp.co.soramitsu.common.submission.SendOutcomeUnknown
 import jp.co.soramitsu.core.extrinsic.keypair_provider.KeypairProvider
 import jp.co.soramitsu.fearless_utils.encrypt.ton.TonEd25519
 import jp.co.soramitsu.runtime.multiNetwork.chain.ChainsRepository
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.tonMainnetChainId
 import jp.co.soramitsu.runtime.multiNetwork.chain.remote.TonRemoteSource
+import jp.co.soramitsu.testshared.submission.UserScreen
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.TonSendJournal
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Defect 2 for dApps: a TON Connect message whose broadcast failed was answered with a generic error; the dApp's retry
@@ -89,6 +97,39 @@ class TonConnectRetryDoublePayRegressionTest {
         assertEquals(1, sent.distinct().size)
     }
 
+    // A website may ask for any expiry. The record holds the wallet for six minutes at most, and then says once that
+    // nobody can tell: a node that lags behind names the same seqno for a message that was processed.
+    @Test
+    fun shouldReportTheEarlierMessageOnce_whenTheSeqnoIsUnmovedAfterTheHold(): Unit = runBlocking {
+        var phone = 1_000L
+        val kept = ConcurrentHashMap<String, String>()
+        val wallet = retryTestTonConnectInteractor(
+            chains, accounts, keypairs, remote, TonSendJournal(tonConnectRecordStore(kept)) { phone }
+        ) { 1_000_000L }
+        val first = wallet.prepareSignRequest(listOf(request("1", validUntil = 4_000_000_000)), 7)
+        val (boc, hash) = wallet.signMessage(chain, "sendTransaction", first, 7)
+        loseNextReply = true
+        assertTrue(runCatching { wallet.sendBlockchainMessage(chain, boc) }.exceptionOrNull() is SendOutcomeUnknown)
+        seqno = 4
+        // What a wallet whose clock was wrong could sign: an expiry years ahead.
+        val expiry = 4
+        kept.replaceAll { _, record ->
+            record.split('\n').mapIndexed { index, field -> if (index == expiry) "4000000000" else field }.joinToString("\n")
+        }
+
+        val next = wallet.prepareSignRequest(listOf(request("2")), 7)
+        suspend fun refusal() = runCatching { wallet.signMessage(chain, "sendTransaction", next, 7) }.exceptionOrNull()
+        phone = 1_360
+        assertTrue(refusal() is PriorSendUnresolved)
+        phone = 1_361
+        assertEquals(hash, (refusal() as PriorSendUnverified).transactionHash)
+        // Nobody saw it, so the next request finds the record again.
+        UserScreen.restarts()
+        assertTrue(refusal() is PriorSendUnverified)
+        UserScreen.showsOutcome(hash)
+        assertNotEquals(boc, wallet.signMessage(chain, "sendTransaction", next, 7).first)
+    }
+
     private suspend fun signAndSend(request: jp.co.soramitsu.tonconnect.api.model.TonConnectSignRequest) {
         runCatching {
             val (boc, _) = interactor.signMessage(chain, "sendTransaction", request, 7)
@@ -96,6 +137,6 @@ class TonConnectRetryDoublePayRegressionTest {
         }
     }
 
-    private fun request(amount: String) =
-        """{"valid_until":1200,"network":"-239","messages":[{"address":"0:0101010101010101010101010101010101010101010101010101010101010101","amount":"$amount"}]}"""
+    private fun request(amount: String, validUntil: Long = 1200) =
+        """{"valid_until":$validUntil,"network":"-239","messages":[{"address":"0:0101010101010101010101010101010101010101010101010101010101010101","amount":"$amount"}]}"""
 }
