@@ -1,6 +1,7 @@
 package jp.co.soramitsu.common.wallet
 
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinEsploraAddress
+import jp.co.soramitsu.common.data.network.bitcoin.BitcoinEsploraOutspend
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinEsploraStats
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinEsploraTransaction
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinEsploraTxStatus
@@ -22,6 +23,8 @@ class BitcoinIndexerClientTest {
         val client = RetrofitBitcoinIndexerClient(api)
         assertEquals(true, client.transactionStatus(TXID, baseUrl = "http://localhost:18300")?.confirmed)
         assertEquals("http://localhost:18300/tx/$TXID/status", api.lastUrl)
+        assertEquals(false, client.outspend(TXID, 1, baseUrl = "http://localhost:18300").spent)
+        assertEquals("http://localhost:18300/tx/$TXID/outspend/1", api.lastUrl)
         val malformed = object : BitcoinIndexerApi by api {
             override suspend fun getTransactionStatus(url: String) = BitcoinEsploraTxStatus(true)
         }
@@ -141,6 +144,11 @@ class BitcoinIndexerClientTest {
         override suspend fun getTransactionStatus(url: String): BitcoinEsploraTxStatus {
             lastUrl = url
             return BitcoinEsploraTxStatus(true, TXID, 1, 1234)
+        }
+
+        override suspend fun getOutspend(url: String): BitcoinEsploraOutspend {
+            lastUrl = url
+            return BitcoinEsploraOutspend(false)
         }
 
         override suspend fun getAddress(url: String): BitcoinEsploraAddress {

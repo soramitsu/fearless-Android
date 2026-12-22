@@ -78,8 +78,8 @@ class DappScreenOperationsTest {
     @Before
     fun setUp() {
         Dispatchers.setMain(dispatcher)
-        model = DappScreenViewModel(interactor, accounts, router, SavedStateHandle(mapOf(DappScreenFragment.PAYLOAD_DAPP_KEY to DappModel(TonDappConnection(connection)))),
-            submissionMessages())
+        val state = SavedStateHandle(mapOf(DappScreenFragment.PAYLOAD_DAPP_KEY to DappModel(TonDappConnection(connection))))
+        model = DappScreenViewModel(interactor, accounts, router, state, submissionMessages())
     }
 
     @After

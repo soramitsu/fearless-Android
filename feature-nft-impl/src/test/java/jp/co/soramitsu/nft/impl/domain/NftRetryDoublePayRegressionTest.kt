@@ -51,7 +51,7 @@ class NftRetryDoublePayRegressionTest {
 
     @Volatile private var refusal: String? = null
 
-    /** How many of the sender's transactions the latest block counts. */
+    // How many of the sender's transactions the latest block counts.
     @Volatile private var used = 0
 
     @Volatile private var tip = "0x77359400"
