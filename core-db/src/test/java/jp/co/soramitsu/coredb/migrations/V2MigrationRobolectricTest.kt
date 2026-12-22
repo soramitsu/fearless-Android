@@ -19,6 +19,7 @@ import jp.co.soramitsu.common.data.secrets.v3.EthereumSecrets
 import jp.co.soramitsu.common.data.secrets.v3.SubstrateSecretStore
 import jp.co.soramitsu.common.data.secrets.v3.SubstrateSecrets
 import jp.co.soramitsu.common.data.secrets.v3.WalletRootSecretValidator
+import jp.co.soramitsu.common.data.storage.encrypt.WalletSecretArchive
 import jp.co.soramitsu.common.data.storage.encrypt.WalletSecretConcurrentMutationException
 import jp.co.soramitsu.common.data.storage.encrypt.WalletSecretQuarantine
 import jp.co.soramitsu.common.utils.DEFAULT_DERIVATION_PATH
@@ -600,6 +601,8 @@ class V2MigrationRobolectricTest {
             )
         )
 
+        val original = requireNotNull(encryptedPreferences.getDecryptedString("1:ACCESS_SECRETS"))
+
         // Simulate process interruption after durable secret separation but
         // before Room commits its identity/version transaction.
         migrateExistingDatabase(
@@ -618,6 +621,7 @@ class V2MigrationRobolectricTest {
         }
         assertFalse(encryptedPreferences.hasKey("1:ACCESS_SECRETS"))
         assertFalse(encryptedPreferences.hasKey(WalletSecretQuarantine.keyFor("1:ACCESS_SECRETS")))
+        assertEquals(original, encryptedPreferences.getDecryptedString(WalletSecretArchive.keyFor("1:ACCESS_SECRETS")))
 
         migrateExistingDatabase(
             databaseName = STALE_V31_DB,
@@ -656,6 +660,9 @@ class V2MigrationRobolectricTest {
                 ))
                 assertArrayEquals(MNEMONIC.entropy, substrate[SubstrateSecrets.Entropy])
                 assertArrayEquals(SUBSTRATE_KEYPAIR.privateKey, substrate[SubstrateSecrets.SubstrateKeypair][KeyPairSchema.PrivateKey])
+                // The old payload alone still says which path the Ethereum key came from.
+                assertEquals(original, encryptedPreferences.getDecryptedString(WalletSecretArchive.keyFor("1:ACCESS_SECRETS")))
+                assertFalse(encryptedPreferences.hasKey(WalletSecretArchive.keyFor("1:ACCESS_SECRETS", slot = 1)))
             } finally {
                 database.close()
             }
