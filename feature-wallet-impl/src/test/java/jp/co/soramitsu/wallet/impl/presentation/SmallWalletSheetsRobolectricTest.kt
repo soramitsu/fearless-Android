@@ -178,7 +178,8 @@ class SmallWalletSheetsRobolectricTest {
             snapshot(PendingWalletSend.State.Failed) to R.string.send_failed_message,
             snapshot(PendingWalletSend.State.Pending, notSent = true) to R.string.send_bitcoin_replaced,
             snapshot(PendingWalletSend.State.Pending, notSent = true, kind = PendingWalletSend.Kind.Solana) to R.string.send_solana_expired_not_sent,
-            snapshot(PendingWalletSend.State.Pending, unverified = true) to R.string.send_solana_payment_unverified,
+            snapshot(PendingWalletSend.State.Pending, unverified = true) to R.string.send_bitcoin_dropped,
+            snapshot(PendingWalletSend.State.Pending, unverified = true, kind = PendingWalletSend.Kind.Solana) to R.string.send_solana_payment_unverified,
             snapshot(PendingWalletSend.State.Pending, kind = PendingWalletSend.Kind.Solana, network = false) to R.string.send_pending_network_unavailable
         )
         var index by androidx.compose.runtime.mutableStateOf(0)
