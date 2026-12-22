@@ -84,6 +84,27 @@ class KeystoreBiometricPinVaultTest {
     }
 
     @Test
+    fun `writes the full storage refuses never leave a sealed PIN with another key`() {
+        val seal: (String) -> Unit = { pin -> runCatching { vault().enroll(pin) } }
+        val refusals = listOf({ seal("222222") }, { vault().clear() }, { seal("222222"); vault().clear() })
+        for ((earlier, refused) in listOf(1, 2).flatMap { count -> refusals.map { count to it } }) {
+            storage = CrashableSharedPreferences()
+            FakeAndroidKeyStore.pairs.clear()
+            repeat(earlier) { seal("111111") }
+            val moments = everyMomentOf {
+                storage.storageFull = true
+                repeat(2) { refused() }
+                storage.storageFull = false
+                seal("333333")
+            }
+            val opened = moments.map { restartAt(it).open() }
+            assertTrue("$opened", opened.all { it == null || it == "111111" || it == "333333" })
+            assertEquals("333333", opened.last())
+            assertEquals(1, FakeAndroidKeyStore.pairs.size)
+        }
+    }
+
+    @Test
     fun `keys the phone deleted count as a biometric change, not as a vault that never was`() {
         vault().enroll("111111")
         // Removing the phone's screen lock deletes every key that needs a biometric.

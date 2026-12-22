@@ -12,6 +12,7 @@ import java.security.PrivateKey
 import java.security.spec.MGF1ParameterSpec
 import java.security.spec.X509EncodedKeySpec
 import java.util.Base64
+import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.spec.OAEPParameterSpec
 import javax.crypto.spec.PSource
@@ -28,9 +29,10 @@ import jp.co.soramitsu.common.data.storage.Preferences
  * Only the sealed PIN is stored, in ordinary preferences: without the hardware-held private key
  * it reveals nothing.
  *
- * The sealed PIN and the name of its key change in one write that is on disk before the key it
- * replaces is deleted, so a kill at any moment leaves a sealed PIN with its own key, or with no key
- * at all. A sealed PIN without a key means that the phone deleted the key.
+ * Every seal gets a key under a new name, so no key ever takes the place of the one that a sealed PIN
+ * in the file still needs. The sealed PIN and the name of its key change in one write, and only after
+ * it is on disk are other keys deleted: a kill or a failed write at any moment leaves a sealed PIN with
+ * its own key, or with no key at all. A sealed PIN without a key means that the phone deleted the key.
  */
 @Singleton
 class KeystoreBiometricPinVault @Inject constructor(
@@ -41,10 +43,7 @@ class KeystoreBiometricPinVault @Inject constructor(
 
     override fun enroll(pin: String) {
         require(isWalletPin(pin)) { "Not a wallet PIN" }
-        val keyStore = keyStore()
-        val replaced = storedAlias()
-        val alias = ALIASES.first { it != replaced }
-        if (keyStore.containsAlias(alias)) keyStore.deleteEntry(alias)
+        val alias = ALIAS_PREFIX + UUID.randomUUID()
         val generated = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_RSA, ANDROID_KEYSTORE).run {
             initialize(keySpec(alias))
             generateKeyPair()
@@ -64,7 +63,7 @@ class KeystoreBiometricPinVault @Inject constructor(
             keysToRemove = emptySet()
         )
         check(stored) { "The sealed PIN could not be stored" }
-        deleteKeys(setOf(replaced))
+        deleteKeys(except = alias)
     }
 
     override fun prepareUnlock(): UnlockCipher {
@@ -117,19 +116,19 @@ class KeystoreBiometricPinVault @Inject constructor(
     private fun forget(invalidated: Boolean?) {
         val flag = invalidated?.let { mapOf(INVALIDATED_KEY to it) }.orEmpty()
         preferences.replaceValuesDurably(flag, keysToRemove = setOf(SEALED_PIN_KEY, KEY_ALIAS_KEY))
-        deleteKeys(ALIASES)
+        deleteKeys(except = null)
     }
 
-    private fun deleteKeys(aliases: Set<String>) {
+    private fun deleteKeys(except: String?) {
         try {
-            keyStore().run { aliases.forEach { if (containsAlias(it)) deleteEntry(it) } }
+            keyStore().run { aliases().toList().filter { it.startsWith(ALIAS_PREFIX) && it != except }.forEach(::deleteEntry) }
         } catch (_: GeneralSecurityException) {
             // Nothing can use a key without its sealed PIN, so a failed delete leaves nothing usable.
         }
     }
 
     /** The key of the stored sealed PIN; releases that knew only one name stored none. */
-    private fun storedAlias(): String = preferences.getString(KEY_ALIAS_KEY)?.takeIf { it in ALIASES } ?: FIRST_ALIAS
+    private fun storedAlias(): String = preferences.getString(KEY_ALIAS_KEY) ?: FIRST_ALIAS
 
     private fun keyStore(): KeyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
 
@@ -152,10 +151,8 @@ class KeystoreBiometricPinVault @Inject constructor(
 
     companion object {
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
-        private const val FIRST_ALIAS = "fearless_biometric_pin_v1"
-
-        /** Two names, so that a new key never replaces the one the stored sealed PIN still needs. */
-        private val ALIASES = setOf(FIRST_ALIAS, "fearless_biometric_pin_v2")
+        private const val ALIAS_PREFIX = "fearless_biometric_pin_"
+        private const val FIRST_ALIAS = "${ALIAS_PREFIX}v1"
         private const val KEY_SIZE = 2048
         private const val TRANSFORMATION = "RSA/ECB/OAEPWithSHA-256AndMGF1Padding"
         internal const val SEALED_PIN_KEY = "biometric_pin_vault_v1"
