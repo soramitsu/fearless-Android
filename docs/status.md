@@ -1,3 +1,9 @@
+## Android first TON transfer expires — 22 December 2026
+
+The first TON transfer of a wallet now expires on the network after 150 seconds, like every later one. It was signed as valid until the year 2106, while the app's own record said 150 seconds. A wallet's first message has seqno 0. When the account is deleted later, for example by a "send all" of another app with the same words, its seqno starts at 0 again. Once such a wallet had TON again, anyone who kept that first message, its recipient for one, could hand it to the network once more and be paid a second time. A first payment that was reported as not verifiable could also still land much later. TON Connect messages and transfers after the first one always had their expiry.
+
+First transfers that an earlier version signed keep their validity. Such a message can be processed again only while the wallet's seqno is 0, so only after the account was deleted and before its next message.
+
 ## Android TON wallet whose number starts again — 22 December 2026
 
 A TON message with an unknown outcome no longer blocks its wallet for good when the wallet's seqno is below the recorded one. Another wallet app with the same words can delete the account with a "send all", and its seqno then starts at 0. Every TON transfer and TON Connect message was refused from then on. After the hold of six minutes at most, a seqno that is not higher than the recorded one now counts like the unchanged one, whichever it is: a message that the user saw as sent stops nothing, and any other is reported once, with its hash, as one that cannot be verified. Only a seqno that could not be read still refuses.

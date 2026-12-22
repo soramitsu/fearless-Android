@@ -1,3 +1,7 @@
+## First TON transfer expires — 22 December 2026
+
+With a new TON testnet wallet, send TON once and keep the message's BOC from the proxy. Send all in another app with the option that deletes the account, wait three minutes, fund the wallet again and post the kept BOC. Check that the network refuses it and the balance stays. Check that the first transfer of a new wallet still deploys it.
+
 ## TON wallet whose number starts again — 22 December 2026
 
 With one TON testnet wallet in this app and in another one, send TON here and cut the connection just after the broadcast, then send all in the other app with the option that deletes the account. Fund the wallet again. Check that another payment is refused for six minutes at most, that the next confirmation then says the earlier one cannot be verified and shows its hash, and that the one after the message was seen is processed and deploys the wallet again.

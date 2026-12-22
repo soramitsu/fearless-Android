@@ -75,14 +75,12 @@ fun AddrStd.toWalletAddress(testnet: Boolean, bounceable: Boolean = false): Stri
     )
 }
 
+/**
+ * The expiry and number of a wallet message. [validUntil] is stored for the first message of a wallet (seqno 0) too: an
+ * account that is deleted starts at 0 again, and a first message without an expiry could then be processed once more.
+ */
 fun CellBuilder.putTransferParams(seqno: Int, validUntil: Long) = apply {
-    if (seqno == 0) {
-        for (i in 0 until 32) {
-            storeBit(true)
-        }
-    } else {
-        storeUInt(validUntil, 32)
-    }
+    storeUInt(validUntil, 32)
     storeUInt(seqno, 32)
 }
 

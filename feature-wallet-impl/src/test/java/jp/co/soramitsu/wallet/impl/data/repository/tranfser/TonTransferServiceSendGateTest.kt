@@ -13,6 +13,7 @@ import jp.co.soramitsu.common.submission.PriorSendUnresolved
 import jp.co.soramitsu.common.submission.PriorSendUnverified
 import jp.co.soramitsu.common.submission.PriorSendWentThrough
 import jp.co.soramitsu.common.submission.SendOutcomeUnknown
+import jp.co.soramitsu.common.utils.parseCell
 import jp.co.soramitsu.common.utils.tonAccountId
 import jp.co.soramitsu.common.utils.v4r2tonAddress
 import jp.co.soramitsu.core.extrinsic.keypair_provider.KeypairProvider
@@ -165,6 +166,21 @@ class TonTransferServiceSendGateTest {
         assertEquals(4, checkNotNull(journal.read(CHAIN_ID, senderAccountId)).seqno)
     }
 
+    // Anyone can hand a signed message to the network again, and an account that was deleted starts at 0 again.
+    @Test fun theFirstMessageOfAWalletExpiresWhenItsRecordSaysSo() = runBlocking<Unit> {
+        for (seqno in listOf(0, 1)) {
+            node.seqno = seqno
+            UserScreen.showsReceipt(service.transfer(transfer("1")))
+            val kept = checkNotNull(journal.read(CHAIN_ID, senderAccountId))
+            val body = kept.boc.parseCell().refs.last().beginParse().apply { skipBits(SIGNATURE_BITS + WALLET_ID_BITS) }
+
+            assertEquals(node.messages.last(), kept.boc)
+            assertEquals(node.now + 150L, kept.validUntil)
+            assertEquals(kept.validUntil, body.loadUInt(32).toLong())
+            assertEquals(seqno, body.loadUInt(32).toInt())
+        }
+    }
+
     // Another app with the same words sent all and deleted the account, whose seqno then starts at 0.
     @Test fun aWalletWhoseAccountWasDeletedSendsAgainAfterOneReportAtMost() = runBlocking<Unit> {
         val hash = service.transfer(transfer("1"))
@@ -248,5 +264,7 @@ class TonTransferServiceSendGateTest {
 
     private companion object {
         const val CHAIN_ID = "ton-fixture"
+        const val SIGNATURE_BITS = 512
+        const val WALLET_ID_BITS = 32
     }
 }
