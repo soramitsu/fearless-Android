@@ -3,7 +3,6 @@ package jp.co.soramitsu.backup.domain
 import jp.co.soramitsu.backup.domain.exceptions.BackupSecretNotVerifiedException
 import jp.co.soramitsu.backup.domain.models.BackupAccountType
 import jp.co.soramitsu.backup.domain.models.DecryptedBackupAccount
-import jp.co.soramitsu.backup.domain.models.Json as KeystoreJson
 import jp.co.soramitsu.core.crypto.SubstratePasswordRule
 import jp.co.soramitsu.core.crypto.substrateMiniSecret
 import jp.co.soramitsu.core.models.CryptoType
@@ -22,6 +21,7 @@ import jp.co.soramitsu.fearless_utils.ss58.SS58Encoder
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import jp.co.soramitsu.backup.domain.models.Json as KeystoreJson
 
 /**
  * Lets only recovery material that restores the wallet it is filed under reach Google Drive.

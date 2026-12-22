@@ -66,59 +66,31 @@ internal class BackupAccountCrypto {
             .map {
                 BackupAccountType.valueOf(it.uppercase())
             }
+        requireDeclaredMaterial(encryptedBackupAccount, types)
 
-        var seed: Seed? = null
-        if (types.contains(BackupAccountType.SEED)) {
-            val encryptedSeed = requireNotNull(encryptedBackupAccount.encryptedSeed) {
-                "${BackupAccountType.SEED} is selected but encryptedSeed is null"
-            }
-
-            if (encryptedSeed.substrateSeed == null && encryptedSeed.ethSeed == null) {
-                throw IllegalArgumentException(
-                    "${BackupAccountType.SEED} is selected but" +
-                            "encryptedSeed.ethSeed == null and encryptedSeed.substrateSeed == null"
-                )
-            }
-
-            seed = Seed(
-                substrateSeed = encryptedSeed.substrateSeed?.let { decrypt(it, password) },
-                ethSeed = encryptedSeed.ethSeed?.let { decrypt(it, password) }
+        val encryptedSeed = if (BackupAccountType.SEED in types) encryptedBackupAccount.encryptedSeed else null
+        val seed = encryptedSeed?.run {
+            Seed(
+                substrateSeed = substrateSeed?.let { decrypt(it, password) },
+                ethSeed = ethSeed?.let { decrypt(it, password) }
             )
         }
-
-        var passphrase: String? = null
-        if (types.contains(BackupAccountType.PASSPHRASE)) {
-            val encryptedMnemonic = requireNotNull(encryptedBackupAccount.encryptedMnemonicPhrase) {
-                "${BackupAccountType.PASSPHRASE} is selected but encryptedMnemonicPhrase is null"
-            }
-
-            passphrase = decrypt(encryptedMnemonic, password)
-        }
+        val encryptedPassphrase = if (BackupAccountType.PASSPHRASE in types) encryptedBackupAccount.encryptedMnemonicPhrase else null
+        val passphrase = encryptedPassphrase?.let { decrypt(it, password) }
 
         val opened = passphrase != null || seed?.substrateSeed != null || seed?.ethSeed != null
-        if (!opened && types.contains(BackupAccountType.PASSPHRASE)) throw DecryptionException()
-        if (!opened && types.contains(BackupAccountType.SEED)) {
-            throw IllegalArgumentException(
-                "${BackupAccountType.SEED} is selected but" +
-                        "ethSeed == null and substrateSeed == null"
-            )
-        }
-
-        if (types.contains(BackupAccountType.JSON)) {
-            requireNotNull(encryptedBackupAccount.json) {
-                "${BackupAccountType.JSON} is selected but json is null"
-            }
+        if (!opened) {
+            if (BackupAccountType.PASSPHRASE in types) throw DecryptionException()
+            require(BackupAccountType.SEED !in types) { "${BackupAccountType.SEED} is selected but no seed opens" }
         }
 
         val ethDerivationPath = encryptedBackupAccount.encryptedEthDerivationPath?.let { decrypt(it, password) }
         val substrateDerivationPath = encryptedBackupAccount.encryptedSubstrateDerivationPath?.let { decrypt(it, password) }
 
         if (opened) {
-            if (types.contains(BackupAccountType.PASSPHRASE) && passphrase == null) throw damaged()
-            if (types.contains(BackupAccountType.SEED)) {
-                requireWhole(encryptedBackupAccount.encryptedSeed?.substrateSeed, seed?.substrateSeed)
-                requireWhole(encryptedBackupAccount.encryptedSeed?.ethSeed, seed?.ethSeed)
-            }
+            if (encryptedPassphrase != null && passphrase == null) throw damaged()
+            requireWhole(encryptedSeed?.substrateSeed, seed?.substrateSeed)
+            requireWhole(encryptedSeed?.ethSeed, seed?.ethSeed)
             requireWhole(encryptedBackupAccount.encryptedSubstrateDerivationPath, substrateDerivationPath)
             requireWhole(encryptedBackupAccount.encryptedEthDerivationPath, ethDerivationPath)
         }
@@ -136,12 +108,24 @@ internal class BackupAccountCrypto {
         )
     }
 
-    /** An empty text also opens as null; its field is exactly as long as an empty message. */
+    private fun requireDeclaredMaterial(account: EncryptedBackupAccount, types: List<BackupAccountType>) {
+        types.forEach { type ->
+            val present = when (type) {
+                BackupAccountType.PASSPHRASE -> account.encryptedMnemonicPhrase != null
+                BackupAccountType.SEED -> account.encryptedSeed?.substrateSeed != null || account.encryptedSeed?.ethSeed != null
+                BackupAccountType.JSON -> account.json != null
+            }
+            require(present) { "$type is selected but its material is missing" }
+        }
+    }
+
+    // An empty text also opens as null; its field is exactly as long as an empty message.
     private fun requireWhole(encrypted: String?, opened: String?) {
         if (encrypted != null && opened == null && encrypted.fromHex().size != EMPTY_MESSAGE_SIZE) throw damaged()
     }
 
-    private fun damaged() = DecodingException(IllegalArgumentException("A field does not open with the backup's password"))
+    private fun damaged() =
+        DecodingException(IllegalArgumentException("A field does not open with the backup's password"))
 
     private fun encrypt(message: String, password: String): String {
         return XSalsa20Poly1305Cryptor.encrypt(
