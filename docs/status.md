@@ -1,3 +1,9 @@
+## Android TON wallet whose number starts again — 22 December 2026
+
+A TON message with an unknown outcome no longer blocks its wallet for good when the wallet's seqno is below the recorded one. Another wallet app with the same words can delete the account with a "send all", and its seqno then starts at 0. Every TON transfer and TON Connect message was refused from then on. After the hold of six minutes at most, a seqno that is not higher than the recorded one now counts like the unchanged one, whichever it is: a message that the user saw as sent stops nothing, and any other is reported once, with its hash, as one that cannot be verified. Only a seqno that could not be read still refuses.
+
+The next message is signed with the very seqno that was read. If the number came from a server that is behind, the network refuses that message, so this never pays twice. During the hold nothing changed.
+
 ## Android EVM payment behind another app's transaction — 22 December 2026
 
 A payment whose nonce the network never reaches no longer holds its account for good. A payment that was signed while another app's transaction waited has the nonce after it. When that transaction is dropped from the pools, neither the payment nor its cancel can be included, the same payment keeps its nonce when it is signed again, and every other payment of the account on that network was refused without an end. Now, 24 hours after the payment was last signed, with no receipt and the latest nonce still below its own, the next confirmation or the cancel stops once and says with the hash that the earlier payment cannot be verified. The record stays until a screen showed that, and the confirmation after that sends. Before the 24 hours the payment holds as it did: nodes keep a waiting transaction for hours (geth 3, Besu 13), and the next payment would let it land too.

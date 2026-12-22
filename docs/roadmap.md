@@ -1,3 +1,7 @@
+## TON wallet whose number starts again — 22 December 2026
+
+With one TON testnet wallet in this app and in another one, send TON here and cut the connection just after the broadcast, then send all in the other app with the option that deletes the account. Fund the wallet again. Check that another payment is refused for six minutes at most, that the next confirmation then says the earlier one cannot be verified and shows its hash, and that the one after the message was seen is processed and deploys the wallet again.
+
 ## EVM payment behind another app's transaction — 22 December 2026
 
 On Sepolia with one account in two wallets, send from the other wallet with a tip and a cap so low that it is never included, then send an EVM payment here and cut the connection just after the broadcast. Check that the same payment is offered again and another one is refused. Move the phone's clock 24 hours ahead and check that the next confirmation says the earlier payment cannot be verified and shows its hash, says it again after the app was killed, and that the one after the message was seen sends. Repeat with the cancel, the status check in Recent payment and a website's transaction. Check that signing the payment again starts the 24 hours anew.

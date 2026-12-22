@@ -132,6 +132,25 @@ class TonSendJournalTest {
         assertNull(journal.recordedHash(record.boc))
     }
 
+    @Test fun aMessageOfAnAccountThatWasDeletedIsReportedUntilAScreenShowsItAndTheReadingComesWithTheRelease() = runBlocking {
+        val unknown = SendGateDecision(SendGateDecision.Action.OUTCOME_UNKNOWN, clear = true, hash = record.hash)
+        journal.save(CHAIN, SENDER, null, record)
+        repeat(2) {
+            assertEquals(TonAdmission(unknown, record, 0), restarted().admit(CHAIN, SENDER, intent, { 1_061L }) { 0 })
+            UserScreen.restarts()
+            assertEquals(record, journal.read(CHAIN, SENDER))
+        }
+        journal.admit(CHAIN, SENDER, intent, { 1_061L }) { 0 }
+        UserScreen.showsOutcome(record.hash)
+        assertNull(journal.read(CHAIN, SENDER))
+
+        val seen = record.copy(seen = true)
+        journal.save(CHAIN, SENDER, null, seen)
+        val released = SendGateDecision(SendGateDecision.Action.SEND, clear = true)
+        assertEquals(TonAdmission(released, seen, 0), journal.admit(CHAIN, SENDER, intent, { 1_061L }) { 0 })
+        assertNull(journal.read(CHAIN, SENDER))
+    }
+
     @Test fun aFailedWriteSendsNothingAndBlocksTheWalletUntilRestart() {
         failWrites = true
         assertThrows(IllegalStateException::class.java) { journal.save(CHAIN, SENDER, null, record) }

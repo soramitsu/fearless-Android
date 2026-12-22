@@ -165,6 +165,26 @@ class TonTransferServiceSendGateTest {
         assertEquals(4, checkNotNull(journal.read(CHAIN_ID, senderAccountId)).seqno)
     }
 
+    // Another app with the same words sent all and deleted the account, whose seqno then starts at 0.
+    @Test fun aWalletWhoseAccountWasDeletedSendsAgainAfterOneReportAtMost() = runBlocking<Unit> {
+        val hash = service.transfer(transfer("1"))
+        node.seqno = 0
+        assertThrows(PriorSendUnresolved::class.java) { runBlocking { service.transfer(transfer("2")) } }
+        node.now += 1_000
+        val reported = assertThrows(PriorSendUnverified::class.java) { runBlocking { service.transfer(transfer("2")) } }
+        assertEquals(hash, reported.transactionHash)
+        UserScreen.showsOutcome(hash)
+        val next = service.transfer(transfer("2"))
+        assertEquals(0, checkNotNull(journal.read(CHAIN_ID, senderAccountId)).seqno)
+
+        // The one that was seen as sent stops nothing.
+        UserScreen.showsReceipt(next)
+        node.seqno = 0
+        node.now += 1_000
+        service.transfer(transfer("3"))
+        assertEquals(3, node.messages.distinct().size)
+    }
+
     @Test fun aMessageThatAReleasedVersionCalledAcceptedIsReportedOnceAfterTheUpdate() = runBlocking<Unit> {
         val hash = service.transfer(transfer("1"))
         UserScreen.restarts()

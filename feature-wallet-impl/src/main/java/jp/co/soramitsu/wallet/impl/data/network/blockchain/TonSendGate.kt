@@ -33,9 +33,11 @@ sealed interface TonSeqnoLookup {
  *   screen showed that, and this send stops;
  * - while the record holds ([holds]) only the same message goes out again, whatever the lookup said; any other send is
  *   refused;
- * - afterwards a lookup failure, or a seqno below the recorded one, refuses;
- * - an unchanged seqno then proves nothing: a node that lags behind says the same of a message that was processed. A
+ * - afterwards a lookup failure refuses;
+ * - a seqno that is not higher then proves nothing: a node that lags behind says the same of a message that was
+ *   processed, and a wallet whose account was deleted, as a "send all" of another app can do, counts from 0 again. A
  *   message the user saw as sent stops nothing. Any other is reported once as unverified and cleared once that was seen.
+ *   The next message is signed with that very seqno, so if the node was behind it costs a refused message.
  */
 fun decideTonSend(record: TonPendingSend?, intent: String, now: Long, phone: Long, lookup: TonSeqnoLookup?): SendGateDecision {
     if (record == null) return SendGateDecision.SEND
@@ -46,7 +48,7 @@ fun decideTonSend(record: TonPendingSend?, intent: String, now: Long, phone: Lon
         processed -> SendGateDecision(SendGateDecision.Action.SEND, clear = true)
         record.holds(now, phone) ->
             if (record.intent == intent) SendGateDecision(SendGateDecision.Action.RESEND_SAME) else SendGateDecision.REFUSE
-        seqno != record.seqno -> SendGateDecision.REFUSE
+        seqno == null -> SendGateDecision.REFUSE
         record.seen -> SendGateDecision(SendGateDecision.Action.SEND, clear = true)
         else -> SendGateDecision(SendGateDecision.Action.OUTCOME_UNKNOWN, clear = true, hash = record.hash)
     }

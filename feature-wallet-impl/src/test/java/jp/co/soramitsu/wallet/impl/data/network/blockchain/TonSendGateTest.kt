@@ -42,19 +42,20 @@ class TonSendGateTest {
         }
     }
 
-    @Test fun afterTheHoldAnUnmovedSeqnoProvesNothingAndIsReportedOnceUnlessTheUserSawTheMessageSent() {
-        // A node that lags behind says the same of a message that was processed.
-        assertEquals(unknown, decide(record, intent, expired, TonSeqnoLookup.Read(4)))
-        assertEquals(unknown, decide(record, other, expired, TonSeqnoLookup.Read(4)))
-        assertEquals(clearAndSend, decide(record.copy(seen = true), intent, expired, TonSeqnoLookup.Read(4)))
-        assertEquals(clearAndSend, decide(record.copy(seen = true), other, expired, TonSeqnoLookup.Read(4)))
+    @Test fun afterTheHoldASeqnoThatIsNotHigherProvesNothingAndIsReportedOnceUnlessTheUserSawTheMessageSent() {
+        // A node that lags behind says the same of a message that was processed. A deleted account starts at 0 again.
+        for (seqno in 0..4) {
+            assertEquals(unknown, decide(record, intent, expired, TonSeqnoLookup.Read(seqno)))
+            assertEquals(unknown, decide(record, other, expired, TonSeqnoLookup.Read(seqno)))
+            assertEquals(clearAndSend, decide(record.copy(seen = true), intent, expired, TonSeqnoLookup.Read(seqno)))
+            assertEquals(clearAndSend, decide(record.copy(seen = true), other, expired, TonSeqnoLookup.Read(seqno)))
+        }
     }
 
-    @Test fun afterTheHoldALookupFailureOrAnOlderSeqnoRefusesAndKeepsTheRecord() {
+    @Test fun afterTheHoldOnlyALookupFailureRefusesAndKeepsTheRecord() {
         for (kept in listOf(record, record.copy(seen = true))) {
             assertEquals(SendGateDecision.REFUSE, decide(kept, intent, expired, TonSeqnoLookup.Failed))
             assertEquals(SendGateDecision.REFUSE, decide(kept, intent, expired, null))
-            assertEquals(SendGateDecision.REFUSE, decide(kept, intent, expired, TonSeqnoLookup.Read(3)))
         }
     }
 

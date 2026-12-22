@@ -97,6 +97,26 @@ class TonConnectRetryDoublePayRegressionTest {
         assertEquals(1, sent.distinct().size)
     }
 
+    // A "send all" of another app deleted the account, and its seqno starts at 0 again.
+    @Test
+    fun shouldSendAgainAfterOneReport_whenTheAccountWasDeleted(): Unit = runBlocking {
+        var now = 1_000L
+        val wallet = retryTestTonConnectInteractor(
+            chains, accounts, keypairs, remote, TonSendJournal(tonConnectRecordStore()) { now }
+        ) { now * 1_000 }
+        val first = wallet.prepareSignRequest(listOf(request("1")), 7)
+        val (boc, hash) = wallet.signMessage(chain, "sendTransaction", first, 7)
+        wallet.sendBlockchainMessage(chain, boc)
+        seqno = 0
+        now = 1_400L
+
+        val next = wallet.prepareSignRequest(listOf(request("2", validUntil = 1_600)), 7)
+        suspend fun signed() = runCatching { wallet.signMessage(chain, "sendTransaction", next, 7) }
+        assertEquals(hash, (signed().exceptionOrNull() as PriorSendUnverified).transactionHash)
+        UserScreen.showsOutcome(hash)
+        assertNotEquals(boc, signed().getOrThrow().first)
+    }
+
     // A website may ask for any expiry. The record holds the wallet for six minutes at most, and then says once that
     // nobody can tell: a node that lags behind names the same seqno for a message that was processed.
     @Test
