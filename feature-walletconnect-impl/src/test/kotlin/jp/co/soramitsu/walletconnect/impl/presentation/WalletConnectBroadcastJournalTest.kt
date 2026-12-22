@@ -7,6 +7,7 @@ import io.mockk.verify
 import jp.co.soramitsu.common.data.storage.Preferences
 import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumChainConnection
 import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumConnectionPool
+import jp.co.soramitsu.testshared.submission.UserScreen
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -17,6 +18,7 @@ import org.junit.Test
 import org.web3j.crypto.RawTransaction
 import org.web3j.protocol.Web3j
 import org.web3j.protocol.core.DefaultBlockParameter
+import org.web3j.protocol.core.DefaultBlockParameterName
 import org.web3j.protocol.core.Request
 import org.web3j.protocol.core.Response
 import org.web3j.protocol.core.methods.response.EthBlock
@@ -136,7 +138,8 @@ class WalletConnectBroadcastJournalTest {
         val raw = RawTransaction.createTransaction(
             BigInteger.ONE, BigInteger.ONE, BigInteger.TEN, toAddress, BigInteger.valueOf(amount), data
         )
-        return WalletConnectBroadcastJournal(store, pool).entry(request, chain, ByteArray(20) { sender }, raw)
+        return WalletConnectBroadcastJournal(store, pool).also { it.receiptRetryMillis = 0 }
+            .entry(request, chain, ByteArray(20) { sender }, raw)
     }
 
     @Test fun unresolvedPaymentMatchesAcrossSessionsButNotChainsSendersValuesOrCallData() = runBlocking {
@@ -297,6 +300,39 @@ class WalletConnectBroadcastJournalTest {
         every { web3.ethChainId() } returns reply(EthChainId().apply { result = "0x2" })
         assertTrue(runCatching { entry().recover() }.exceptionOrNull() is EvmBroadcastUnknown)
         assertEquals(hash, entry(id = 8).retained()?.hash)
+    }
+
+    @Test fun aUsedNonceWithoutAReceiptClosesTheRequestOnlyOnceAScreenShowedThat() = runBlocking {
+        val web3 = node()
+        web3.cancellationFixture(sender, hash).setValue("0x8")
+        every { web3.ethGetTransactionCount(sender, DefaultBlockParameterName.LATEST) } returns
+            reply(EthGetTransactionCount().apply { result = "0x5" })
+        entry().reserve(hash, nonce)
+
+        for (id in listOf(7L, 8L)) {
+            val told = runCatching { entry(id).recover() }.exceptionOrNull() as EvmSendUnverified
+            assertEquals(hash, told.hash)
+            assertEquals(id == 7L, told.ofThisRequest)
+            UserScreen.restarts()
+            assertEquals(hash, entry(id = 9).retained()?.hash)
+        }
+        // A receipt that shows up later still counts.
+        every { web3.ethGetTransactionReceipt(hash) } returnsMany listOf(
+            reply(EthGetTransactionReceipt()), reply(EthGetTransactionReceipt()), reply(EthGetTransactionReceipt()),
+            reply(EthGetTransactionReceipt().apply { result = TransactionReceipt().also { it.transactionHash = hash } })
+        )
+        assertTrue(runCatching { entry().recover() }.exceptionOrNull() is EvmBroadcastUnknown)
+
+        every { web3.ethGetTransactionReceipt(hash) } returns reply(EthGetTransactionReceipt())
+        assertTrue(runCatching { entry(id = 8).recover() }.exceptionOrNull() is EvmSendUnverified)
+        UserScreen.showsOutcome(hash)
+        assertTrue(values.keys.none { it.startsWith("wc.evm.pending.") })
+        for (id in listOf(7L, 8L)) {
+            assertTrue(runCatching { entry(id).recover() }.exceptionOrNull() is EvmSendUnverified)
+            assertThrows(EvmBroadcastUnknown::class.java) { entry(id).reserve(hash, nonce) }
+        }
+        assertNull(entry(id = 9).recover())
+        verify(exactly = 0) { web3.ethSendRawTransaction(any()) }
     }
 
     @Test fun aLateReplacementProofCannotClearANewerAttemptOrPublishTheEarlierHash() = runBlocking {

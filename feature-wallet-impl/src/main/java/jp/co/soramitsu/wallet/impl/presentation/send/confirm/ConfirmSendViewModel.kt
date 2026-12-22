@@ -215,8 +215,9 @@ class ConfirmSendViewModel @Inject constructor(
                     requireDraftWallet()
                     val sender = requireNotNull(currentAccountAddress(transferDraft.assetPayload.chainId))
                     val draft = Transfer(sender, transferDraft.recipientAddress, transferDraft.amount, asset.token.configuration)
-                    // The payment of the sender's unresolved send is signed again with its nonce, so it may be confirmed.
-                    val pending = withContext(Dispatchers.IO) { evmJournal.pending(draft)?.takeUnless { evmJournal.replaceable(draft) } }
+                    // The payment of the sender's unresolved send may be confirmed: the gate signs it again with its nonce,
+                    // reports it once it settled, or refuses.
+                    val pending = withContext(Dispatchers.IO) { evmJournal.pending(draft)?.takeUnless { evmJournal.decidedByGate(draft) } }
                     if (pending != null && submissionState.compareAndSet(SubmissionState.Ready, SubmissionState.Unknown)) {
                         retainUnknown(pending)
                     }

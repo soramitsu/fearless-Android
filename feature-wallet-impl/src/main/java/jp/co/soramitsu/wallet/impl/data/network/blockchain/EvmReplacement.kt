@@ -2,10 +2,12 @@ package jp.co.soramitsu.wallet.impl.data.network.blockchain
 
 import java.math.BigInteger
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
 import org.web3j.protocol.Web3j
 import org.web3j.protocol.core.DefaultBlockParameter
+import org.web3j.protocol.core.DefaultBlockParameterName
 import org.web3j.protocol.core.methods.response.Transaction
 import org.web3j.protocol.core.methods.response.TransactionReceipt
 import org.web3j.utils.Numeric
@@ -62,8 +64,12 @@ private fun Transaction.isCancellation(sender: String, receipt: TransactionRecei
         input == "0x" && value == BigInteger.ZERO && gas >= EVM_CANCEL_MIN_GAS &&
         receipt.gasUsed in EVM_CANCEL_MIN_GAS..gas && receipt.logs?.isEmpty() == true
 
-/** A successful speed-up can itself be the payment. Never treat it as permission to retry. */
-internal suspend fun Web3j.hasFinalizedReplacement(sender: String, nonce: BigInteger, original: String): Boolean {
+/**
+ * Whether a finalized block holds another transaction with [nonce] than the [recorded] copies of the payment, and it
+ * paid nothing. A successful speed-up can itself be the payment. Never treat it as permission to retry.
+ */
+internal suspend fun Web3j.hasFinalizedReplacement(sender: String, nonce: BigInteger, recorded: List<String>): Boolean {
+    require(recorded.isNotEmpty())
     val finalized = DefaultBlockParameter { "finalized" }
     val head = ethGetBlockByNumber(finalized, false).send().resultOrThrow()
     if (!EVM_HASH.matches(head.hash.orEmpty()) || head.number.signum() <= 0) return false
@@ -76,7 +82,7 @@ internal suspend fun Web3j.hasFinalizedReplacement(sender: String, nonce: BigInt
     val transactions = block.transactions.map { it.get() as? Transaction ?: return false }
     val replacement = transactions.singleOrNull { sender.equals(it.from, true) && it.nonce == nonce } ?: return false
     val hash = replacement.hash ?: return false
-    if (!EVM_HASH.matches(hash) || transactions.any { original.equals(it.hash, true) } ||
+    if (!EVM_HASH.matches(hash) || transactions.any { found -> recorded.any { it.equals(found.hash, true) } } ||
         replacement.blockNumber != height || !block.hash.equals(replacement.blockHash, true) ||
         replacement.transactionIndex != BigInteger.valueOf(transactions.indexOfFirst { it === replacement }.toLong())
     ) return false
@@ -96,9 +102,41 @@ internal suspend fun Web3j.hasFinalizedReplacement(sender: String, nonce: BigInt
     currentCoroutineContext().ensureActive()
     val anchor = ethGetBlockByNumber(DefaultBlockParameter.valueOf(head.number), false).send().resultOrThrow()
     if (anchor.number != head.number || !head.hash.equals(anchor.hash, true)) return false
-    return ethGetTransactionReceipt(original).send().resultOrThrow() == null &&
-        ethGetTransactionByHash(original).send().resultOrThrow() == null
+    return recorded.all {
+        ethGetTransactionReceipt(it).send().resultOrThrow() == null && ethGetTransactionByHash(it).send().resultOrThrow() == null
+    }
 }
+
+/**
+ * Whether [sender]'s [nonce] was used although no server of the endpoint has the transaction [hash] signed with it or
+ * its receipt, looked for [EVM_RECEIPT_READS] times, [retryMillis] apart. It can never land any more, and nothing tells
+ * whether it did: the user has to be told that once. False while a node cannot be asked.
+ */
+suspend fun Web3j.usedEvmNonceWithoutReceipt(
+    chainId: String,
+    sender: String,
+    nonce: BigInteger,
+    hash: String,
+    retryMillis: Long = EVM_RECEIPT_RETRY_MILLIS
+): Boolean {
+    fun onChain() = Numeric.decodeQuantity(ethChainId().send().resultOrThrow()) == chainId.toBigInteger()
+    if (!onChain()) return false
+    val latest = ethGetTransactionCount(sender, DefaultBlockParameterName.LATEST).send().resultOrThrow()
+    if (Numeric.decodeQuantity(latest) <= nonce) return false
+    repeat(EVM_RECEIPT_READS) { read ->
+        if (read > 0) delay(retryMillis)
+        if (ethGetTransactionReceipt(hash).send().resultOrThrow() != null || ethGetTransactionByHash(hash).send().resultOrThrow() != null) {
+            return false
+        }
+    }
+    return onChain()
+}
+
+/** How long a server that has the nonce but not yet the receipt gets before each new read of the receipts. */
+const val EVM_RECEIPT_RETRY_MILLIS = 2_000L
+
+/** How often the receipts are read before nothing tells what became of a used nonce. */
+const val EVM_RECEIPT_READS = 4
 
 /**
  * Proves that a previously unknown broadcast cannot still execute. The nonce must come from the
@@ -115,7 +153,7 @@ suspend fun Web3j.provesEvmCancellation(chainId: String, sender: String, nonce: 
             ethGetTransactionByHash(original).send().resultOrThrow() != null ||
             ethGetTransactionReceipt(original).send().resultOrThrow() != null
         ) return@withTimeoutOrNull false
-        if (!hasFinalizedReplacement(sender, nonce, original)) return@withTimeoutOrNull false
+        if (!hasFinalizedReplacement(sender, nonce, listOf(original))) return@withTimeoutOrNull false
         val sameChain = Numeric.decodeQuantity(ethChainId().send().resultOrThrow()) == network
         currentCoroutineContext().ensureActive()
         sameChain

@@ -1,5 +1,6 @@
 package jp.co.soramitsu.wallet.impl.data.network.blockchain
 
+import androidx.annotation.VisibleForTesting
 import java.math.BigInteger
 import java.security.MessageDigest
 import javax.inject.Inject
@@ -16,6 +17,7 @@ import jp.co.soramitsu.wallet.impl.domain.model.Transfer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -43,10 +45,16 @@ class EvmSendJournal @Inject constructor(
     private val operations: OperationDao
 ) {
     enum class Status(val resolved: Boolean) {
-        Unknown(false), Pending(false), Confirmed(true), Failed(true), Replaced(true)
+        Unknown(false), Pending(false), Confirmed(true), Failed(true), Replaced(true),
+
+        /** The nonce was used, and nothing tells by what: the user is told once, and the payment holds nothing after. */
+        Unverified(true)
     }
 
     private val failedWrites = mutableSetOf<String>()
+
+    @VisibleForTesting
+    var receiptRetryMillis = EVM_RECEIPT_RETRY_MILLIS
 
     private fun key(chainId: String, sender: String, assetId: String): String =
         "evm.pending.v1." + scopeHash(listOf(chainId, sender.lowercase(), assetId.lowercase()).joinToString("\n"))
@@ -138,15 +146,15 @@ class EvmSendJournal @Inject constructor(
     fun pending(transfer: Transfer): String? = read(transfer.scope())[transfer.intent()]
 
     /**
-     * True when [transfer] is the payment of the sender's unresolved send, so that a new review signs it again with
-     * the recorded nonce and at most one of the copies can land.
+     * True when [transfer] is the payment of the sender's unresolved send, so that [admit] decides a new review of it:
+     * it is signed again with the recorded nonce, reported once it settled, or refused. False for a status record from
+     * before the gate, which only [checkStatus] resolves.
      */
     @Synchronized
-    fun replaceable(transfer: Transfer): Boolean {
+    fun decidedByGate(transfer: Transfer): Boolean {
         val hash = pending(transfer) ?: return false
         val record = readGate(gateKey(transfer.chainAsset.chainId, transfer.sender)) ?: return false
-        return record.intent == intentOf(transfer) && hash in record.copies && record.cancel == null &&
-            record.copies.size < EVM_MAX_COPIES
+        return record.intent == intentOf(transfer) && hash in record.copies
     }
 
     /** Status checks stay accessible from the asset even if the original balance is now spent. */
@@ -163,8 +171,8 @@ class EvmSendJournal @Inject constructor(
     /**
      * Decides whether [intent] may be signed now for [sender] on [chainId] ([decideEvmSend]). With a record, a node
      * is asked for the sender's latest nonce and then for the receipt of each recorded copy. A record the decision
-     * resolves is dropped here with its wallet status records, or once a screen showed that the send went through; its
-     * history rows are closed.
+     * resolves is dropped here with its wallet status records, or once a screen showed that the send went through or
+     * cannot be verified; its history rows are closed when the network said how it ended.
      */
     suspend fun admit(chainId: String, sender: String, intent: String): SendGateDecision = withContext(Dispatchers.IO) {
         ShownSubmissions.settleShown()
@@ -174,7 +182,8 @@ class EvmSendJournal @Inject constructor(
         currentCoroutineContext().ensureActive()
         if (!decision.clear) return@withContext decision
         val wentThrough = decision.hash.takeIf { decision.action == SendGateDecision.Action.ALREADY_SENT }
-        if (!resolve(chainId, sender, record, wentThrough)) return@withContext SendGateDecision.REFUSE
+        val unknown = decision.hash.takeIf { decision.action == SendGateDecision.Action.OUTCOME_UNKNOWN }
+        if (!resolve(chainId, sender, record, wentThrough, unknown)) return@withContext SendGateDecision.REFUSE
         decision
     }
 
@@ -190,23 +199,27 @@ class EvmSendJournal @Inject constructor(
         currentCoroutineContext().ensureActive()
         if (record == null || !decision.clear) return@withContext decision to record
         val wentThrough = decision.hash.takeIf { decision.action == EvmCancelDecision.Action.ALREADY_SENT }
-        if (!resolve(chainId, sender, record, wentThrough)) {
+        val unknown = decision.hash.takeIf { decision.action == EvmCancelDecision.Action.OUTCOME_UNKNOWN }
+        if (!resolve(chainId, sender, record, wentThrough, unknown)) {
             return@withContext EvmCancelDecision(EvmCancelDecision.Action.REFUSE) to record
         }
         decision to null
     }
 
     /**
-     * Ends [record], which the network settled: drops it, or when a copy [wentThrough] registers it to be dropped once
-     * a screen showed that, and closes the history rows of its copies: [wentThrough] completed, the others failed.
+     * Ends [record], which the network settled: drops it, or when a copy [wentThrough] or its outcome is [unknown]
+     * registers it to be dropped once a screen showed that. Closes the history rows of its copies, [wentThrough]
+     * completed and the others failed, unless the outcome is unknown: then they say nothing the network did not.
      * False, with nothing dropped, when another send changed the record meanwhile: only this exact record is resolved.
      */
-    private suspend fun resolve(chainId: String, sender: String, record: EvmPendingSend, wentThrough: String?): Boolean {
-        if (wentThrough != null) {
-            ShownSubmissions.whenOutcomeShown(wentThrough) { drop(chainId, sender, record) }
+    private suspend fun resolve(chainId: String, sender: String, record: EvmPendingSend, wentThrough: String?, unknown: String?): Boolean {
+        val reported = wentThrough ?: unknown
+        if (reported != null) {
+            ShownSubmissions.whenOutcomeShown(reported) { drop(chainId, sender, record) }
         } else if (!drop(chainId, sender, record)) {
             return false
         }
+        if (unknown != null) return true
         record.assetId?.let { asset ->
             // A cancel has no history row of its own.
             record.copies.forEach { hash ->
@@ -233,23 +246,41 @@ class EvmSendJournal @Inject constructor(
         return true
     }
 
+    /**
+     * The nonce, then the receipts. A public endpoint spreads requests over several servers, so when the nonce was used
+     * and no receipt says by what, the receipts are read again, [EVM_RECEIPT_READS] times in all.
+     */
     private suspend fun lookup(chainId: String, sender: String, record: EvmPendingSend): EvmGateLookup = try {
-        withTimeoutOrNull(LOOKUP_TIMEOUT_MS) {
-            val web3 = pool.awaitTransactionNode(chainId)?.first ?: return@withTimeoutOrNull null
-            val network = chainId.toBigInteger()
-            if (Numeric.decodeQuantity(web3.ethChainId().send().resultOrThrow()) != network) return@withTimeoutOrNull null
+        var read = answered {
+            val web3 = node(chainId) ?: return@answered null
             // The nonce first: a copy included after this read still shows its receipt below.
-            val latest = Numeric.decodeQuantity(
-                web3.ethGetTransactionCount(sender, DefaultBlockParameterName.LATEST).send().resultOrThrow()
-            )
-            val receipts = record.hashes.map { web3.receiptOf(sender, it) ?: return@withTimeoutOrNull null }
-            if (Numeric.decodeQuantity(web3.ethChainId().send().resultOrThrow()) != network) return@withTimeoutOrNull null
-            EvmGateLookup.Read(latest, receipts)
-        } ?: EvmGateLookup.Failed
+            val latest = web3.ethGetTransactionCount(sender, DefaultBlockParameterName.LATEST).send().resultOrThrow()
+            web3.receipts(chainId, sender, record, Numeric.decodeQuantity(latest))
+        }
+        var reads = 1
+        while (read.latestNonce > record.nonce && read.receipts.all { it == EvmReceipt.NONE } && reads < EVM_RECEIPT_READS) {
+            delay(receiptRetryMillis)
+            val latest = read.latestNonce
+            read = answered { node(chainId)?.receipts(chainId, sender, record, latest) }
+            reads++
+        }
+        read
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {
         EvmGateLookup.Failed
+    }
+
+    private suspend fun answered(read: suspend () -> EvmGateLookup.Read?): EvmGateLookup.Read =
+        checkNotNull(withTimeoutOrNull(LOOKUP_TIMEOUT_MS) { read() })
+
+    private suspend fun node(chainId: String): Web3j? = pool.awaitTransactionNode(chainId)?.first?.takeIf { it.isOn(chainId) }
+
+    private fun Web3j.isOn(chainId: String) = Numeric.decodeQuantity(ethChainId().send().resultOrThrow()) == chainId.toBigInteger()
+
+    private fun Web3j.receipts(chainId: String, sender: String, record: EvmPendingSend, latestNonce: BigInteger): EvmGateLookup.Read? {
+        val receipts = record.hashes.map { receiptOf(sender, it) ?: return null }
+        return EvmGateLookup.Read(latestNonce, receipts).takeIf { isOn(chainId) }
     }
 
     /** Null when the answer cannot be trusted: a receipt of another transaction or sender, or an unknown status. */
@@ -449,7 +480,8 @@ class EvmSendJournal @Inject constructor(
 
     /**
      * Read only. Never use a missing lookup, nonce advance or timeout as proof of non-execution. The records of a send
-     * that failed or was replaced are dropped here, those of a confirmed one once a screen showed that.
+     * that failed or was replaced are dropped here, those of a confirmed one, or of one that nothing can tell about any
+     * more ([decideEvmSend]), once a screen showed that.
      */
     suspend fun checkStatus(chainId: String, sender: String, assetId: String, hash: String): Status = withContext(Dispatchers.IO) {
         require(EVM_HASH.matches(hash))
@@ -470,11 +502,10 @@ class EvmSendJournal @Inject constructor(
                 val tx = web3.ethGetTransactionByHash(hash).send().resultOrThrow()
                 if (tx != null) return@withContext if (hash.equals(tx.hash, true)) Status.Pending else Status.Unknown
                 val nonce = retainedNonce(key, hash) ?: return@withContext Status.Unknown
-                if (withTimeoutOrNull(20_000L) { web3.hasFinalizedReplacement(sender, nonce, hash) } != true) {
-                    return@withContext Status.Unknown
-                }
-                Status.Replaced
+                val record = recorded(chainId, sender, assetId, hash, nonce)
+                if (web3.provesReplacement(sender, record)) Status.Replaced else settledStatus(chainId, sender, record, hash)
             }
+            if (outcome == Status.Unknown) return@withContext outcome
             if (Numeric.decodeQuantity(web3.ethChainId().send().resultOrThrow()) != network) return@withContext Status.Unknown
             currentCoroutineContext().ensureActive()
             outcome
@@ -483,17 +514,47 @@ class EvmSendJournal @Inject constructor(
         } catch (_: Exception) {
             return@withContext Status.Unknown
         }
-        closeHistoryRow(
-            chainId, sender, assetId, hash,
-            if (status == Status.Confirmed) OperationLocal.Status.COMPLETED else OperationLocal.Status.FAILED
-        )
+        if (status != Status.Unverified) {
+            closeHistoryRow(
+                chainId, sender, assetId, hash,
+                if (status == Status.Confirmed) OperationLocal.Status.COMPLETED else OperationLocal.Status.FAILED
+            )
+        }
         val gate = gateKey(chainId, sender)
-        if (status == Status.Confirmed) {
+        if (status == Status.Confirmed || status == Status.Unverified) {
             ShownSubmissions.whenOutcomeShown(hash) { release(key, gate, hash, accepted = true, settled = true) }
         } else {
             release(key, gate, hash, accepted = true, settled = true)
         }
         status
+    }
+
+    /** The gate record of the payment that [hash] is a copy of, or what one from before the gate would have held. */
+    @Synchronized
+    private fun recorded(chainId: String, sender: String, assetId: String, hash: String, nonce: BigInteger): EvmPendingSend =
+        readGate(gateKey(chainId, sender))?.takeIf { hash in it.copies } ?: EvmPendingSend("", nonce, listOf(hash), assetId)
+
+    /** A copy of the payment that was included is the payment, not a replacement of it. */
+    private suspend fun Web3j.provesReplacement(sender: String, record: EvmPendingSend): Boolean = try {
+        withTimeoutOrNull(LOOKUP_TIMEOUT_MS) { hasFinalizedReplacement(sender, record.nonce, record.copies) } == true
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        // A network without finalized blocks, for one.
+        false
+    }
+
+    /** What the next send would learn about [hash], from the same lookup and by the same rule ([decideEvmSend]). */
+    private suspend fun settledStatus(chainId: String, sender: String, record: EvmPendingSend, hash: String): Status {
+        val decision = decideEvmSend(record, record.intent, lookup(chainId, sender, record))
+        return when (decision.action) {
+            SendGateDecision.Action.OUTCOME_UNKNOWN -> Status.Unverified
+            SendGateDecision.Action.CANCELLED -> Status.Replaced
+            SendGateDecision.Action.SEND -> Status.Failed
+            // Another copy of the payment is reported by the next send, with its own hash.
+            SendGateDecision.Action.ALREADY_SENT -> if (decision.hash == hash) Status.Confirmed else Status.Unknown
+            SendGateDecision.Action.RESEND_SAME, SendGateDecision.Action.REFUSE -> Status.Unknown
+        }
     }
 
     private suspend fun closeHistoryRow(chainId: String, sender: String, assetId: String, hash: String, status: OperationLocal.Status) {

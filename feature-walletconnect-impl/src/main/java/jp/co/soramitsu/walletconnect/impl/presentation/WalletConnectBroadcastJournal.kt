@@ -2,15 +2,19 @@ package jp.co.soramitsu.walletconnect.impl.presentation
 
 import co.jp.soramitsu.walletconnect.model.WalletConnectRequest
 import jp.co.soramitsu.common.data.storage.Preferences
+import jp.co.soramitsu.common.submission.ShownSubmissions
 import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumConnectionPool
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.EVM_RECEIPT_RETRY_MILLIS
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.awaitTransactionNode
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.hasEvmTransaction
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.provesEvmCancellation
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.usedEvmNonceWithoutReceipt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.web3j.crypto.RawTransaction
+import org.web3j.protocol.Web3j
 import org.web3j.utils.Numeric
 import java.math.BigInteger
 import java.security.MessageDigest
@@ -28,6 +32,13 @@ internal class EvmSendRefused :
 /** An earlier send of this account went through. The user sees its hash once; the dApp never does. */
 internal class EvmSendWentThrough(val hash: String) :
     WalletConnectRequestRejectedException("A previous transaction from this account went through. This request was not submitted.")
+
+/**
+ * Nothing tells whether an earlier send of this account, or [ofThisRequest] itself, went through. The user sees [hash];
+ * the dApp does not.
+ */
+internal class EvmSendUnverified(val hash: String, val ofThisRequest: Boolean = false) :
+    WalletConnectRequestRejectedException("A previous transaction from this account cannot be verified. This request was not submitted.")
 
 /** The user's cancel of an earlier send of this account was included instead of it, reported once. The dApp learns no hash. */
 internal class EvmSendCancelled :
@@ -48,6 +59,9 @@ class WalletConnectBroadcastJournal @Inject constructor(
     private val pool: EthereumConnectionPool
 ) {
     private var unavailable = false
+
+    /** Tests do not wait between the reads of a receipt. */
+    internal var receiptRetryMillis = EVM_RECEIPT_RETRY_MILLIS
 
     /** Closing the screen cannot turn a submitted transaction into a user rejection. */
     @Synchronized
@@ -95,7 +109,7 @@ class WalletConnectBroadcastJournal @Inject constructor(
             val own = read(requestKey)
             if (own != null) {
                 requireRequest(own.content == content) { "The request id was already used" }
-                if (own.accepted || own.replaced) return own
+                if (own.accepted || own.replaced || own.unverified) return own
                 check(own.owner == id)
             }
             val pending = read(pendingKey)
@@ -120,6 +134,7 @@ class WalletConnectBroadcastJournal @Inject constructor(
                 if (expectedHash != null && expectedHash != record?.hash) throw EvmBroadcastUnknown(expectedHash)
                 if (record == null) return@withContext null
                 if (record.replaced) throw ReplacedEvmSubmission(record.hash)
+                if (record.unverified) throw EvmSendUnverified(record.hash, record.owner == id)
                 if (record.accepted) {
                     if (record.owner != id) {
                         if (read(requestKey) == null) {
@@ -134,11 +149,13 @@ class WalletConnectBroadcastJournal @Inject constructor(
 
             val nonce = retainedNonce(previous)
             var replaced = false
+            var unverified = false
             val found = try {
                 val node = pool.awaitTransactionNode(chainId)?.first ?: throw EvmBroadcastUnknown(previous.hash)
                 val known = node.hasEvmTransaction(chainId, previous.hash)
                 if (!known && nonce != null) {
-                    replaced = node.provesEvmCancellation(chainId, sender, nonce, previous.hash)
+                    replaced = node.provesCancellation(nonce, previous.hash)
+                    unverified = !replaced && node.usedEvmNonceWithoutReceipt(chainId, sender, nonce, previous.hash, receiptRetryMillis)
                 }
                 known
             } catch (cancelled: CancellationException) {
@@ -148,13 +165,27 @@ class WalletConnectBroadcastJournal @Inject constructor(
             }
             ensureActive()
             if (replaced && nonce != null) {
-                markReplaced(previous, nonce)
+                close(previous, nonce, previous.copy(replaced = true))
                 throw ReplacedEvmSubmission(previous.hash)
+            }
+            if (unverified && nonce != null) {
+                // The payment holds the same call until the user saw that nothing tells whether it landed.
+                ShownSubmissions.whenOutcomeShown(previous.hash) { close(previous, nonce, previous.copy(unverified = true)) }
+                throw EvmSendUnverified(previous.hash, previous.owner == id)
             }
             if (!found) throw EvmBroadcastUnknown(previous.hash)
             finish(previous, accepted = true)
             if (previous.owner != id) throw PreviousEvmSubmission(previous.hash)
             previous.hash
+        }
+
+        // No proof when the network cannot give one, for example because it names no finalized block.
+        private suspend fun Web3j.provesCancellation(nonce: BigInteger, hash: String): Boolean = try {
+            provesEvmCancellation(chainId, sender, nonce, hash)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
         }
 
         // Preserve the v1 record format for older installations. Missing or corrupt nonce
@@ -172,20 +203,23 @@ class WalletConnectBroadcastJournal @Inject constructor(
             }
         }
 
-        private fun markReplaced(previous: Record, nonce: BigInteger) =
-            synchronized(this@WalletConnectBroadcastJournal) {
-                // The lookup may have raced with another resolution. Only this exact pending attempt
-                // can be released. Both original and lookup-only IDs must survive relay failure.
-                val ownerKey = REQUEST + previous.owner
-                check(read(pendingKey) == previous && read(ownerKey) == previous && retainedNonce(previous) == nonce)
-                val closed = previous.copy(replaced = true)
-                val updates = mutableMapOf(ownerKey to closed.encode())
-                if (id != previous.owner) {
-                    check(read(requestKey) == null)
-                    updates[requestKey] = closed.copy(content = content).encode()
-                }
-                persist(updates, setOf(pendingKey, nonceKey(previous)))
+        // The same call may be reviewed again as a new request, and only as that.
+        private fun close(
+            previous: Record,
+            nonce: BigInteger,
+            closed: Record
+        ) = synchronized(this@WalletConnectBroadcastJournal) {
+            // The lookup may have raced with another resolution. Only this exact pending attempt
+            // can be released. Both original and lookup-only IDs must survive relay failure.
+            val ownerKey = REQUEST + previous.owner
+            check(read(pendingKey) == previous && read(ownerKey) == previous && retainedNonce(previous) == nonce)
+            val updates = mutableMapOf(ownerKey to closed.encode())
+            if (id != previous.owner) {
+                check(read(requestKey) == null)
+                updates[requestKey] = closed.copy(content = content).encode()
             }
+            persist(updates, setOf(pendingKey, nonceKey(previous)))
+        }
 
         /** Recheck even for a cached signature whose first connection failed before submission. */
         fun reserve(hash: String, signedNonce: BigInteger? = null) = synchronized(this@WalletConnectBroadcastJournal) {
@@ -240,10 +274,13 @@ class WalletConnectBroadcastJournal @Inject constructor(
         val content: String,
         val hash: String,
         val accepted: Boolean,
-        val replaced: Boolean = false
+        val replaced: Boolean = false,
+        /** Its nonce was used, nothing tells by what, and the user was told so. */
+        val unverified: Boolean = false
     ) {
         fun encode(): String {
             val state = when {
+                unverified -> "3"
                 replaced -> "2"
                 accepted -> "1"
                 else -> "0"
@@ -258,7 +295,7 @@ class WalletConnectBroadcastJournal @Inject constructor(
         val match = checkNotNull(RECORD.matchEntire(value))
         val (owner, content, hash) = match.destructured
         val state = match.groupValues.last()
-        return Record(owner, content, hash, state == "1", state == "2")
+        return Record(owner, content, hash, state == "1", state == "2", state == "3")
     }
 
     private fun persist(put: Map<String, String>, remove: Set<String>) {
@@ -284,7 +321,7 @@ class WalletConnectBroadcastJournal @Inject constructor(
         // 2^64 - 1 has 20 decimal digits.
         const val MAX_NONCE_DIGITS = 20
         val HASH = Regex("0x[0-9a-f]{64}")
-        val RECORD = Regex("([0-9a-f]{64}) ([0-9a-f]{64}) (0x[0-9a-f]{64}) ([012])")
+        val RECORD = Regex("([0-9a-f]{64}) ([0-9a-f]{64}) (0x[0-9a-f]{64}) ([0123])")
 
         fun digest(vararg fields: String): String {
             val sha = MessageDigest.getInstance("SHA-256")

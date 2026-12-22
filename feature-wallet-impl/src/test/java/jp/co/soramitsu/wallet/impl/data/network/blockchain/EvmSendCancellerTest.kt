@@ -8,6 +8,7 @@ import io.mockk.verify
 import java.math.BigInteger
 import jp.co.soramitsu.common.submission.NoPriorSendToCancel
 import jp.co.soramitsu.common.submission.PriorSendUnresolved
+import jp.co.soramitsu.common.submission.PriorSendUnverified
 import jp.co.soramitsu.common.submission.SendGateDecision
 import jp.co.soramitsu.core.extrinsic.keypair_provider.WalletBoundKeypairProvider
 import jp.co.soramitsu.core.models.Ecosystem
@@ -61,7 +62,7 @@ class EvmSendCancellerTest {
     private val web3 = mockk<Web3j>()
     private val service = mockk<HttpService>()
     private val pool = mockk<EthereumConnectionPool>()
-    private val journal = EvmSendJournal(store, pool, mockk(relaxed = true))
+    private val journal = EvmSendJournal(store, pool, mockk(relaxed = true)).also { it.receiptRetryMillis = 0 }
     private val keys = mockk<WalletBoundKeypairProvider>()
     private val canceller = EvmSendCanceller(journal, pool, keys)
     private val chain = WalletTestModels.chain(id = CHAIN_ID, name = "Ethereum", ecosystem = Ecosystem.Ethereum)
@@ -191,6 +192,25 @@ class EvmSendCancellerTest {
         assertEquals(SendGateDecision(SendGateDecision.Action.ALREADY_SENT, clear = true, hash = copy), journal.admit(CHAIN_ID, sender, other))
         UserScreen.showsOutcome(copy)
         assertEquals(SendGateDecision.SEND, journal.admit(CHAIN_ID, sender, other))
+    }
+
+    @Test fun aUsedNonceWithoutAReceiptIsReportedInsteadOfCancelledUntilAScreenShowsIt() = runBlocking {
+        journal.record(CHAIN_ID, sender, nft, nonce, copy)
+        val quote = canceller.quote(chain, sender)
+        latestNonce("0xa")
+
+        // The quote and the cancel say the same, and neither forgets the payment nobody was told about.
+        val quoted = assertThrows(PriorSendUnverified::class.java) { runBlocking { canceller.quote(chain, sender) } }
+        assertEquals(copy, quoted.transactionHash)
+        UserScreen.restarts()
+        assertThrows(PriorSendUnverified::class.java) { runBlocking { canceller.cancel(chain, WALLET, sender, quote) } }
+        assertEquals(SendGateDecision.Action.OUTCOME_UNKNOWN, journal.admit(CHAIN_ID, sender, nft).action)
+        assertTrue(broadcasts.isEmpty())
+        verify(exactly = 0) { keys.forWallet(any()) }
+
+        UserScreen.showsOutcome(copy)
+        assertThrows(NoPriorSendToCancel::class.java) { runBlocking { canceller.quote(chain, sender) } }
+        assertEquals(SendGateDecision.SEND, journal.admit(CHAIN_ID, sender, nft))
     }
 
     @Test fun anUnknownCancelBroadcastKeepsBothHashesAcrossARestart() = runBlocking {

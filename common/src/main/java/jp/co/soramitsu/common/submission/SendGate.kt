@@ -33,7 +33,7 @@ data class SendGateDecision(
         /** EVM only: the user's cancel of the earlier payment was included instead. Reported once; this one is not sent. */
         CANCELLED,
 
-        /** Substrate only: nothing can tell any more what became of the earlier one. Reported as [ALREADY_SENT] is. */
+        /** Nothing can tell any more what became of the earlier one. Reported as [ALREADY_SENT] is. */
         OUTCOME_UNKNOWN
     }
 
@@ -45,15 +45,16 @@ data class SendGateDecision(
 
 /**
  * The nonce an EVM send is signed with after [decideEvmSend]: null for a new send, the recorded one to sign the same
- * payment again. Throws when nothing may be signed: [PriorSendWentThrough] and [PriorSendCancelled] report the
- * earlier payment once, [PriorSendUnresolved] refuses while it can still land.
+ * payment again. Throws when nothing may be signed: [PriorSendWentThrough], [PriorSendUnverified] and
+ * [PriorSendCancelled] report the earlier payment once, [PriorSendUnresolved] refuses while it can still land.
  */
 fun SendGateDecision.evmReplacementNonce(): BigInteger? = when (action) {
     SendGateDecision.Action.SEND -> null
     SendGateDecision.Action.RESEND_SAME -> requireNotNull(nonce)
     SendGateDecision.Action.ALREADY_SENT -> throw PriorSendWentThrough(requireNotNull(hash))
     SendGateDecision.Action.CANCELLED -> throw PriorSendCancelled()
-    SendGateDecision.Action.REFUSE, SendGateDecision.Action.OUTCOME_UNKNOWN -> throw PriorSendUnresolved()
+    SendGateDecision.Action.OUTCOME_UNKNOWN -> throw PriorSendUnverified(requireNotNull(hash))
+    SendGateDecision.Action.REFUSE -> throw PriorSendUnresolved()
 }
 
 /**
@@ -102,5 +103,10 @@ fun ResourceManager.priorWentThroughMessage(hash: String): String =
     ShownSubmissions.message(hash, getString(R.string.send_prior_went_through, hash))
 
 /** As [priorWentThroughMessage], for an earlier one that nobody can tell the outcome of. */
-fun ResourceManager.priorUnverifiedMessage(hash: String): String =
-    ShownSubmissions.message(hash, getString(R.string.send_solana_prior_unverified) + "\n\n" + hash)
+fun ResourceManager.priorUnverifiedMessage(hash: String): String = unverifiedMessage(hash, prior = true)
+
+/** Nobody can tell the outcome of [hash], the payment that the user looks at or, when [prior], one before it. */
+fun ResourceManager.unverifiedMessage(hash: String, prior: Boolean = false): String {
+    val text = if (prior) R.string.send_solana_prior_unverified else R.string.send_solana_payment_unverified
+    return ShownSubmissions.message(hash, getString(text) + "\n\n" + hash)
+}

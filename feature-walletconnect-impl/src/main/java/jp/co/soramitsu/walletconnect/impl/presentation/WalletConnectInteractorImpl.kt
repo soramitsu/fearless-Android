@@ -357,10 +357,10 @@ class WalletConnectInteractorImpl internal constructor(
                     null
                 }
                 transaction.submission = submission
-                submission?.recover(transaction.recovery?.hash)?.let { return SignedRequest.Response(it) }
+                val ticket = EvmGateTicket(account.accountId.toHexString(withPrefix = true), dappIntent(chain.id, transaction.raw))
+                submission?.recoverWithGate(chain.id, ticket, transaction.recovery?.hash)?.let { return SignedRequest.Response(it) }
                 check(transaction.recovery == null) { "A status check cannot sign a transaction" }
                 transaction.checkFee()
-                val ticket = EvmGateTicket(account.accountId.toHexString(withPrefix = true), dappIntent(chain.id, transaction.raw))
                 val replacementNonce = admitDappSend(chain.id, ticket, transaction.raw.nonce)
                 transaction.checkFee()
                 // The ledger serializes signing and broadcast. Only an omitted nonce can still be
@@ -398,9 +398,29 @@ class WalletConnectInteractorImpl internal constructor(
         }
     }
 
+    // The account's gate holds the transaction of an unverifiable call too: one message ends both, and what the gate can
+    // tell counts more.
+    private suspend fun WalletConnectBroadcastJournal.Entry.recoverWithGate(
+        chainId: ChainId,
+        ticket: EvmGateTicket,
+        expectedHash: String?
+    ): String? = try {
+        recover(expectedHash)
+    } catch (unverified: EvmSendUnverified) {
+        val gateAnswer = try {
+            admitDappSend(chainId, ticket, null)
+            null
+        } catch (refusal: WalletConnectRequestRejectedException) {
+            refusal
+        }
+        val told = gateAnswer.takeIf { it is EvmSendCancelled || it is EvmSendWentThrough && it.hash == unverified.hash }
+        throw told ?: unverified
+    }
+
     // One unresolved EVM send per sender and network: the same call is signed again with the recorded nonce, a
     // different one (for example new calldata with a later deadline, or another nonce) is refused, and a send that
-    // went through, or the user's cancel of it, is reported once. Returns the nonce to sign with, or null for a new send.
+    // went through or cannot be verified, or the user's cancel of it, is reported once. Returns the nonce to sign with,
+    // or null for a new send.
     private suspend fun admitDappSend(
         chainId: ChainId,
         ticket: EvmGateTicket,
@@ -412,8 +432,7 @@ class WalletConnectInteractorImpl internal constructor(
         val otherNonce = recorded != null && dappNonce != null && dappNonce != recorded
         val refusal = when {
             decision.action == SendGateDecision.Action.REFUSE || otherNonce -> EvmSendRefused()
-            // A Substrate decision; anything but a send or a resend signs nothing.
-            decision.action == SendGateDecision.Action.OUTCOME_UNKNOWN -> EvmSendRefused()
+            decision.action == SendGateDecision.Action.OUTCOME_UNKNOWN -> EvmSendUnverified(requireNotNull(decision.hash))
             decision.action == SendGateDecision.Action.ALREADY_SENT -> EvmSendWentThrough(requireNotNull(decision.hash))
             decision.action == SendGateDecision.Action.CANCELLED -> EvmSendCancelled()
             else -> null

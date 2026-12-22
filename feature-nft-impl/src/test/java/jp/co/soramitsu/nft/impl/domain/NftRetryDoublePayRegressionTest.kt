@@ -9,12 +9,14 @@ import jp.co.soramitsu.account.api.domain.interfaces.AccountRepository
 import jp.co.soramitsu.account.api.domain.model.MetaAccount
 import jp.co.soramitsu.common.data.Keypair
 import jp.co.soramitsu.common.data.secrets.v3.EthereumSecrets
+import jp.co.soramitsu.common.submission.PriorSendUnverified
 import jp.co.soramitsu.core.models.Ecosystem
 import jp.co.soramitsu.nft.domain.models.NFT
 import jp.co.soramitsu.runtime.multiNetwork.chain.ChainsRepository
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
 import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumChainConnection
 import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumConnectionPool
+import jp.co.soramitsu.testshared.submission.UserScreen
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmSendJournal
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
@@ -49,6 +51,9 @@ class NftRetryDoublePayRegressionTest {
 
     @Volatile private var refusal: String? = null
 
+    /** How many of the sender's transactions the latest block counts. */
+    @Volatile private var used = 0
+
     @Volatile private var tip = "0x77359400"
     private val gates = mutableMapOf<String, String>()
     private val client = OkHttpClient.Builder().addInterceptor { chain ->
@@ -65,7 +70,7 @@ class NftRetryDoublePayRegressionTest {
             "eth_getTransactionCount" -> {
                 // Every broadcast reached the pool: only the pending count moves.
                 val pending = params[1].asString == "pending"
-                "\"0x" + (7 + if (pending) synchronized(broadcasts) { broadcasts.size } else 0).toString(16) + "\""
+                "\"0x" + (7 + used + if (pending) synchronized(broadcasts) { broadcasts.size } else 0).toString(16) + "\""
             }
             "eth_estimateGas" -> "\"0x5208\""
             "eth_getBlockByNumber" -> "{\"baseFeePerGas\":\"0x3b9aca00\"}"
@@ -130,6 +135,23 @@ class NftRetryDoublePayRegressionTest {
         interactor.send(token, RECEIVER, true)
 
         assertEquals(1, signedNonces().size)
+    }
+
+    // The first transfer landed. Of the endpoint's servers one has its nonce and none has its receipt yet.
+    @Test
+    fun shouldNotSendTheTokensAgain_whenTheNonceWasUsedAndNoReceiptIsFound(): Unit = runBlocking {
+        val token = token("ERC1155", BigInteger.ONE)
+        assertTrue(interactor.send(token, RECEIVER, true).isFailure)
+        used = 1
+
+        val again = interactor.send(token, RECEIVER, true).exceptionOrNull()
+
+        assertEquals(1, broadcasts.size)
+        val hash = Hash.sha3(broadcasts.single())
+        assertEquals(hash, (again as PriorSendUnverified).transactionHash)
+        UserScreen.showsOutcome(hash)
+        assertTrue(interactor.send(token, RECEIVER, true).isFailure)
+        assertEquals(2, broadcasts.size)
     }
 
     @Test

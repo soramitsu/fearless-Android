@@ -5,6 +5,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import java.math.BigDecimal
+import jp.co.soramitsu.common.submission.PriorSendUnverified
 import jp.co.soramitsu.core.models.Asset
 import jp.co.soramitsu.core.models.ChainAssetType
 import jp.co.soramitsu.core.models.Ecosystem
@@ -14,6 +15,7 @@ import jp.co.soramitsu.runtime.multiNetwork.connection.EVMConnection
 import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumConnectionPool
 import jp.co.soramitsu.testshared.network.DroppingServer
 import jp.co.soramitsu.testshared.network.DroppingServer.Reply
+import jp.co.soramitsu.testshared.submission.UserScreen
 import jp.co.soramitsu.wallet.impl.WalletTestModels
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.balance.InMemoryPreferences
 import jp.co.soramitsu.wallet.impl.domain.model.Transfer
@@ -90,6 +92,23 @@ class EvmRetryDoublePayRegressionTest {
 
         assertTrue(other.isFailure)
         verify(exactly = 1) { web3j.ethSendRawTransaction(any()) }
+    }
+
+    // The payment landed. Of the endpoint's servers one has its nonce and none has its receipt yet.
+    @Test
+    fun shouldNotPayAgain_whenTheNonceWasUsedAndNoReceiptIsFound(): Unit = runBlocking {
+        val first = source.performTransfer(chain, transfer(BigDecimal("12.34")), key()).exceptionOrNull() as EvmBroadcastUnknown
+        every { web3j.ethGetTransactionCount(credentials.address, any()) } returns request(
+            EthGetTransactionCount().apply { result = "0xa" }
+        )
+
+        val again = source.performTransfer(chain, transfer(BigDecimal("12.34")), key()).exceptionOrNull()
+
+        verify(exactly = 1) { web3j.ethSendRawTransaction(any()) }
+        assertEquals(first.transactionHash, (again as PriorSendUnverified).transactionHash)
+        UserScreen.showsOutcome(first.transactionHash)
+        assertTrue(source.performTransfer(chain, transfer(BigDecimal("12.34")), key()).exceptionOrNull() is EvmBroadcastUnknown)
+        verify(exactly = 2) { web3j.ethSendRawTransaction(any()) }
     }
 
     @Test

@@ -23,14 +23,14 @@ internal fun retryTestInteractor(
     requestStorage: Preferences,
     gateStorage: Preferences
 ): WalletConnectInteractorImpl {
-    val gate = EvmSendJournal(gateStorage, pool, mockk(relaxed = true))
+    val gate = EvmSendJournal(gateStorage, pool, mockk(relaxed = true)).also { it.receiptRetryMillis = 0 }
     return WalletConnectInteractorImpl(
         chainsRepository = chainsRepository,
         ethereumSource = ethereumSource,
         accountRepository = accountRepository,
         keypairProvider = keypairProvider,
         runtimeSource = { null },
-        broadcastJournal = WalletConnectBroadcastJournal(requestStorage, pool),
+        broadcastJournal = WalletConnectBroadcastJournal(requestStorage, pool).also { it.receiptRetryMillis = 0 },
         transactionSender = PoolEvmTransactionSender(pool, gate),
         featureToggles = featureToggles,
         sessionClient = sessionClient,

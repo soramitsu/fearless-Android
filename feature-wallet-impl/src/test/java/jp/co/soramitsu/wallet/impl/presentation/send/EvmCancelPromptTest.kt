@@ -9,6 +9,7 @@ import jp.co.soramitsu.common.resources.ResourceManager
 import jp.co.soramitsu.common.submission.NoPriorSendToCancel
 import jp.co.soramitsu.common.submission.PriorSendCancelled
 import jp.co.soramitsu.common.submission.PriorSendUnresolved
+import jp.co.soramitsu.common.submission.PriorSendUnverified
 import jp.co.soramitsu.common.submission.PriorSendWentThrough
 import jp.co.soramitsu.core.models.Ecosystem
 import jp.co.soramitsu.feature_wallet_impl.R
@@ -84,6 +85,8 @@ class EvmCancelPromptTest {
         assertEquals(text(R.string.send_prior_cancel_sent), prompt.outcome(null).message)
         assertEquals(text(R.string.send_prior_went_through) + ":$hash", prompt.outcome(PriorSendWentThrough(hash)).message)
         assertTrue(runBlocking { UserScreen.tellsOutcome(prompt.outcome(PriorSendWentThrough(hash)).message, hash) })
+        assertEquals(text(R.string.send_solana_prior_unverified) + "\n\n$hash", prompt.outcome(PriorSendUnverified(hash)).message)
+        assertTrue(runBlocking { UserScreen.tellsOutcome(prompt.outcome(PriorSendUnverified(hash)).message, hash) })
         assertEquals(text(R.string.send_prior_cancelled), prompt.outcome(PriorSendCancelled()).message)
         assertEquals(text(R.string.send_prior_cancel_nothing), prompt.outcome(NoPriorSendToCancel()).message)
         assertEquals(text(R.string.signing_estimate_expired), prompt.outcome(EvmFeeChanged()).message)

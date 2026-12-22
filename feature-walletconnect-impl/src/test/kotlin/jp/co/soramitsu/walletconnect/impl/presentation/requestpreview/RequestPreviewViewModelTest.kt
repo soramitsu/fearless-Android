@@ -30,6 +30,7 @@ import jp.co.soramitsu.walletconnect.impl.presentation.EvmBroadcastUnknown
 import jp.co.soramitsu.walletconnect.impl.presentation.EvmFeeExpired
 import jp.co.soramitsu.walletconnect.impl.presentation.EvmSendCancelled
 import jp.co.soramitsu.walletconnect.impl.presentation.EvmSendRefused
+import jp.co.soramitsu.walletconnect.impl.presentation.EvmSendUnverified
 import jp.co.soramitsu.walletconnect.impl.presentation.EvmSendWentThrough
 import jp.co.soramitsu.walletconnect.impl.presentation.PreparedEvmTransaction
 import jp.co.soramitsu.walletconnect.impl.presentation.PreviousEvmSubmission
@@ -352,6 +353,28 @@ class RequestPreviewViewModelTest {
         dialog.positiveClick()
         verify { router.back() }
         coVerify(exactly = 1) { interactor.handleSignAction(any(), any(), any(), any(), any(), any(), review) }
+        verify(exactly = 0) { router.openOperationSuccessAndPopUpToNearestRelatedScreen(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `a send that cannot be verified is reported with its hash and closes without success`() {
+        val hash = "0x" + "e".repeat(64)
+        for ((ofThisRequest, text) in listOf(
+            false to R.string.send_solana_prior_unverified, true to R.string.send_solana_payment_unverified
+        )) {
+            val request = transfer()
+            val review = estimate(4)
+            coEvery { interactor.prepareEvmTransaction(ethereumChain, request) } returns review
+            coEvery { interactor.handleSignAction(any(), any(), any(), any(), any(), any(), review) } coAnswers {
+                arg<(Exception) -> Unit>(3).invoke(EvmSendUnverified(hash, ofThisRequest))
+            }
+            val model = viewModel(request.request.id)
+            model.onSignClick()
+            val dialog = model.awaitErrorDialog { it.message == "string:$text\n\n$hash" }
+            assertTrue(runBlocking { UserScreen.tellsOutcome(dialog.message, hash) })
+            dialog.positiveClick()
+        }
+        verify(exactly = 2) { router.back() }
         verify(exactly = 0) { router.openOperationSuccessAndPopUpToNearestRelatedScreen(any(), any(), any(), any()) }
     }
 

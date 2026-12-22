@@ -6,7 +6,9 @@ import jp.co.soramitsu.common.resources.ResourceManager
 import jp.co.soramitsu.common.submission.NoPriorSendToCancel
 import jp.co.soramitsu.common.submission.PriorSendCancelled
 import jp.co.soramitsu.common.submission.PriorSendUnresolved
+import jp.co.soramitsu.common.submission.PriorSendUnverified
 import jp.co.soramitsu.common.submission.PriorSendWentThrough
+import jp.co.soramitsu.common.submission.priorUnverifiedMessage
 import jp.co.soramitsu.common.submission.priorWentThroughMessage
 import jp.co.soramitsu.core.utils.amountFromPlanks
 import jp.co.soramitsu.core.utils.utilityAsset
@@ -102,6 +104,7 @@ class EvmCancelPrompt @Inject constructor(
         val message = when (failure) {
             null -> resources.getString(R.string.send_prior_cancel_sent)
             is PriorSendWentThrough -> resources.priorWentThroughMessage(failure.transactionHash)
+            is PriorSendUnverified -> resources.priorUnverifiedMessage(failure.transactionHash)
             is PriorSendCancelled -> resources.getString(R.string.send_prior_cancelled)
             is NoPriorSendToCancel -> resources.getString(R.string.send_prior_cancel_nothing)
             is EvmFeeChanged -> resources.getString(R.string.signing_estimate_expired)

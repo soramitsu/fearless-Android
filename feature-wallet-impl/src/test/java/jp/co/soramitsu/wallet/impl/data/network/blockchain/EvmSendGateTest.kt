@@ -44,8 +44,16 @@ class EvmSendGateTest {
     }
 
     @Test
-    fun shouldClearAndSend_whenTheNoncePassedWithoutAReceipt() {
-        assertEquals(SendGateDecision(Action.SEND, clear = true), decideEvmSend(record, OTHER, read(10, EvmReceipt.NONE, EvmReceipt.NONE)))
+    fun shouldReportAnUnknownOutcomeOnce_whenTheNoncePassedWithoutAReceipt() {
+        val none = read(10, EvmReceipt.NONE, EvmReceipt.NONE)
+        val unknown = SendGateDecision(Action.OUTCOME_UNKNOWN, clear = true, hash = second)
+        // The same payment too: the first one may have landed.
+        assertEquals(unknown, decideEvmSend(record, INTENT, none))
+        assertEquals(unknown, decideEvmSend(record, OTHER, none))
+        // With a cancel recorded, the payment is what the user has to look for.
+        assertEquals(unknown, decideEvmSend(cancelled, OTHER, read(10, EvmReceipt.NONE, EvmReceipt.NONE, EvmReceipt.NONE)))
+        // A reverted transaction used the nonce: nothing was paid.
+        assertEquals(SendGateDecision(Action.SEND, clear = true), decideEvmSend(record, INTENT, read(10, EvmReceipt.NONE, EvmReceipt.REVERTED)))
     }
 
     @Test
@@ -111,7 +119,7 @@ class EvmSendGateTest {
     fun shouldCancelNothing_withoutARecordOrOnceNothingCanLand() {
         assertEquals(EvmCancelDecision(EvmCancelDecision.Action.NOTHING_TO_CANCEL), decideEvmCancel(null, null))
         val passed = decideEvmCancel(record, read(10, EvmReceipt.NONE, EvmReceipt.NONE))
-        assertEquals(EvmCancelDecision(EvmCancelDecision.Action.NOTHING_TO_CANCEL, clear = true), passed)
+        assertEquals(EvmCancelDecision(EvmCancelDecision.Action.OUTCOME_UNKNOWN, clear = true, hash = second), passed)
         val reverted = decideEvmCancel(record, read(9, EvmReceipt.REVERTED, EvmReceipt.NONE))
         assertEquals(EvmCancelDecision(EvmCancelDecision.Action.NOTHING_TO_CANCEL, clear = true), reverted)
     }

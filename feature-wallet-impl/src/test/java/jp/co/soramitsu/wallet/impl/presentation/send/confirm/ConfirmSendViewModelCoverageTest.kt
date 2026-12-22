@@ -437,7 +437,7 @@ class ConfirmSendViewModelCoverageTest {
         every { chain.ecosystem } returns Ecosystem.Ethereum
         val journal = mockk<EvmSendJournal>()
         every { journal.pending(any()) } returns "0x" + "d".repeat(64)
-        every { journal.replaceable(any()) } returns true
+        every { journal.decidedByGate(any()) } returns true
         val vm = viewModel(journal = journal)
         assertNull(vm.state.value.pendingEvmHash)
         vm.onNextClick()
@@ -473,7 +473,7 @@ class ConfirmSendViewModelCoverageTest {
         val hash = "0x" + "3".repeat(64)
         val journal = mockk<EvmSendJournal>()
         every { journal.pending(any()) } returns hash
-        every { journal.replaceable(any()) } returns false
+        every { journal.decidedByGate(any()) } returns false
         coEvery { journal.checkStatus(CHAIN, SENDER, "native", hash) } returnsMany listOf(
             EvmSendJournal.Status.Unknown, EvmSendJournal.Status.Pending, EvmSendJournal.Status.Confirmed
         )
@@ -496,7 +496,7 @@ class ConfirmSendViewModelCoverageTest {
         val hash = "0x" + "4".repeat(64)
         val journal = mockk<EvmSendJournal>()
         every { journal.pending(any()) } returns hash
-        every { journal.replaceable(any()) } returns false
+        every { journal.decidedByGate(any()) } returns false
         coEvery { journal.checkStatus(CHAIN, SENDER, "native", hash) } returns EvmSendJournal.Status.Replaced
         val vm = viewModel(waitForReady = false, journal = journal)
         await { vm.state.value.pendingEvmHash == hash }
@@ -504,6 +504,23 @@ class ConfirmSendViewModelCoverageTest {
         verify(timeout = 5_000) { router.finishSendFlow() }
         verify { resources.getString(R.string.send_evm_replaced) }
         vm.onNextClick()
+        assertTrue(performed.isEmpty())
+    }
+
+    @Test fun `a payment that nothing can tell about closes the review with a message that counts as told`() {
+        every { chain.ecosystem } returns Ecosystem.Ethereum
+        val hash = "0x" + "5".repeat(64)
+        val journal = mockk<EvmSendJournal>()
+        every { journal.pending(any()) } returns hash
+        every { journal.decidedByGate(any()) } returns false
+        coEvery { journal.checkStatus(CHAIN, SENDER, "native", hash) } returns EvmSendJournal.Status.Unverified
+        val vm = viewModel(waitForReady = false, journal = journal)
+        await { vm.state.value.pendingEvmHash == hash }
+        vm.onItemClick(ConfirmSendViewState.CODE_CHECK_TRANSACTION)
+        verify(timeout = 5_000) { router.finishSendFlow() }
+        val shown = requireNotNull(vm.messageLiveData.value).peekContent()
+        assertEquals(text(R.string.send_solana_payment_unverified) + "\n\n" + hash, shown)
+        assertTrue(runBlocking { UserScreen.tellsOutcome(shown, hash) })
         assertTrue(performed.isEmpty())
     }
 

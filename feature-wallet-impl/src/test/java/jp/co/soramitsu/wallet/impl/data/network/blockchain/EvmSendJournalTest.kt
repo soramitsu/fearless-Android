@@ -1,5 +1,6 @@
 package jp.co.soramitsu.wallet.impl.data.network.blockchain
 
+import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -50,7 +51,7 @@ class EvmSendJournalTest {
     private val sender = "0x" + "ab".repeat(20)
     private val recipient = "0x" + "cd".repeat(20)
     private val transfer = Transfer(sender, recipient, BigDecimal.ONE, asset)
-    private val journal = EvmSendJournal(store, pool, operations)
+    private val journal = journal()
     private val signed = "0x123456"
     private val hash = Hash.sha3(signed)
     private val nonce = BigInteger.valueOf(9)
@@ -370,9 +371,9 @@ class EvmSendJournalTest {
             }
         }
 
-    private fun replacement(statusCode: String): EthBlock.TransactionObject {
+    private fun replacement(statusCode: String, minedHash: String = otherHash): EthBlock.TransactionObject {
         val candidate = EthBlock.TransactionObject().apply {
-            hash = otherHash
+            hash = minedHash
             from = sender
             to = sender
             type = "0x2"
@@ -392,13 +393,13 @@ class EvmSendJournalTest {
             val full = secondArg<Boolean>()
             when (val height = firstArg<DefaultBlockParameter>().value) {
                 "finalized", "0x20" -> request(blockResponse("0x20", headHash, emptyList()))
-                "0x1a" -> request(blockResponse(height, block, if (full) listOf(candidate) else listOf(EthBlock.TransactionHash(otherHash))))
+                "0x1a" -> request(blockResponse(height, block, if (full) listOf(candidate) else listOf(EthBlock.TransactionHash(minedHash))))
                 else -> error("Unexpected block $height")
             }
         }
-        every { web3.ethGetTransactionReceipt(otherHash) } returns request(EthGetTransactionReceipt().apply {
+        every { web3.ethGetTransactionReceipt(minedHash) } returns request(EthGetTransactionReceipt().apply {
             result = TransactionReceipt().also {
-                it.transactionHash = otherHash
+                it.transactionHash = minedHash
                 it.blockHash = block
                 it.status = statusCode
                 it.from = sender
@@ -419,8 +420,8 @@ class EvmSendJournalTest {
         assertEquals(SendGateDecision.REFUSE, journal.admit("1", sender, journal.intentOf(other)))
         assertEquals(SendGateDecision.REFUSE, journal.admit("1", sender, EvmSendJournal.intentOf("nft", "contract", "1")))
         assertThrows(PriorSendUnresolved::class.java) { journal.submit(other, web3, nonce + BigInteger.ONE) { error("must not sign") } }
-        assertFalse(journal.replaceable(other))
-        assertTrue(journal.replaceable(transfer))
+        assertFalse(journal.decidedByGate(other))
+        assertTrue(journal.decidedByGate(transfer))
 
         val same = journal.admit("1", sender, journal.intentOf(transfer))
         assertEquals(SendGateDecision(SendGateDecision.Action.RESEND_SAME, nonce = nonce), same)
@@ -434,6 +435,33 @@ class EvmSendJournalTest {
         assertNull(journal.pending(transfer))
         assertEquals(SendGateDecision.SEND, journal.admit("1", sender, journal.intentOf(other)))
         verify(exactly = 1) { web3.ethSendRawTransaction(signed) }
+    }
+
+    // The confirmation screen once kept such a payment from the gate for as long as no receipt came.
+    @Test fun theGateDecidesThePaymentAlsoWhenACancelOrEightCopiesAreRecorded() = runBlocking {
+        val intent = journal.intentOf(transfer)
+        for (cancelled in listOf(true, false)) {
+            unknown()
+            latestNonce("0x9")
+            if (cancelled) {
+                journal.recordCancel("1", sender, requireNotNull(journal.openCancel("1", sender).second), "0x" + "c".repeat(64))
+            } else {
+                every { web3.ethSendRawTransaction(any()) } throws java.io.IOException("no reply")
+                for (copy in 2..EVM_MAX_COPIES) {
+                    assertThrows(EvmBroadcastUnknown::class.java) { journal.submit(transfer, web3, nonce) { "0xabcde$copy" } }
+                }
+            }
+            assertEquals(hash, journal.pending(transfer))
+            assertTrue(journal.decidedByGate(transfer))
+            assertEquals(SendGateDecision.REFUSE, journal.admit("1", sender, intent))
+
+            latestNonce("0xa")
+            val unknown = journal.admit("1", sender, intent)
+            assertEquals(SendGateDecision.Action.OUTCOME_UNKNOWN, unknown.action)
+            UserScreen.showsOutcome(requireNotNull(unknown.hash))
+            assertNull(journal.pending(transfer))
+            assertEquals(SendGateDecision.SEND, journal.admit("1", sender, intent))
+        }
     }
 
     @Test fun aCopyThatWentThroughIsReportedUntilAScreenShowsItThenTheSenderMaySendAgain() = runBlocking {
@@ -460,18 +488,117 @@ class EvmSendJournalTest {
         assertEquals(SendGateDecision.SEND, journal.admit("1", sender, journal.intentOf(other)))
     }
 
-    @Test fun aRevertedCopyOrAPassedNonceLetsTheNextSendGoOn() = runBlocking {
+    @Test fun aRevertedCopyLetsTheNextSendGoOn() = runBlocking {
         unknown()
         latestNonce("0x9")
         receipt(hash, "0x0")
         assertEquals(SendGateDecision(SendGateDecision.Action.SEND, clear = true), journal.admit("1", sender, "f".repeat(64)))
         assertNull(journal.pending(transfer))
+    }
 
-        every { web3.ethSendRawTransaction(signed) } throws java.io.IOException("no reply")
-        every { web3.ethGetTransactionReceipt(hash) } returns request(EthGetTransactionReceipt())
-        assertThrows(EvmBroadcastUnknown::class.java) { journal.submit(transfer, web3, nonce) { signed } }
+    // The payment may have landed: another server of the endpoint has no receipt yet, or a node pruned it.
+    @Test fun aUsedNonceWithoutAReceiptIsReportedUntilAScreenShowsItAlsoForTheSamePayment() = runBlocking {
+        unknown()
         latestNonce("0xa")
-        assertEquals(SendGateDecision(SendGateDecision.Action.SEND, clear = true), journal.admit("1", sender, "f".repeat(64)))
+        clearMocks(web3, answers = false)
+        val unknown = SendGateDecision(SendGateDecision.Action.OUTCOME_UNKNOWN, clear = true, hash = hash)
+
+        for (intent in listOf(journal.intentOf(transfer), "f".repeat(64))) {
+            // Nobody saw the message: a request without a screen, or a process that ended first, forgets nothing.
+            assertEquals(unknown, journal().admit("1", sender, intent))
+            UserScreen.restarts()
+            assertEquals(hash, journal.pending(transfer))
+        }
+        // The receipts were read again before that was said, four times for each send.
+        verify(exactly = 8) { web3.ethGetTransactionReceipt(hash) }
+        coVerify(exactly = 0) { operations.insert(any<OperationLocal>()) }
+
+        assertEquals(unknown, journal.admit("1", sender, journal.intentOf(transfer)))
+        UserScreen.showsOutcome(hash)
+        assertNull(journal.pending(transfer))
+        assertEquals(SendGateDecision.SEND, journal.admit("1", sender, journal.intentOf(transfer)))
+        verify(exactly = 0) { web3.ethSendRawTransaction(any()) }
+    }
+
+    // The status check, too, must end the hold of the same payment: with a cancel recorded, or a record that the release
+    // before the gate kept, it was the only thing left to ask.
+    @Test fun aStatusCheckOfAUsedNonceWithoutAReceiptEndsTheHoldOnceAScreenShowedThat() = runBlocking {
+        for (beforeTheGate in listOf(false, true)) {
+            unknown()
+            latestNonce("0x9")
+            assertEquals(EvmSendJournal.Status.Unknown, journal.checkStatus("1", sender, "ETH", hash))
+            if (beforeTheGate) store.keysWithPrefixes(setOf("evm.gate."), 9, 200, 2_000, true).forEach(store::removeField)
+            assertEquals(!beforeTheGate, journal.decidedByGate(transfer))
+
+            latestNonce("0xa")
+            repeat(2) {
+                assertEquals(EvmSendJournal.Status.Unverified, journal().checkStatus("1", sender, "ETH", hash))
+                UserScreen.restarts()
+                assertEquals(hash, journal.pending(transfer))
+            }
+            assertEquals(EvmSendJournal.Status.Unverified, journal.checkStatus("1", sender, "ETH", hash))
+            UserScreen.showsOutcome(hash)
+            assertNull(journal.pending(transfer))
+            assertEquals(SendGateDecision.SEND, journal.admit("1", sender, journal.intentOf(transfer)))
+        }
+        coVerify(exactly = 0) { operations.insert(any<OperationLocal>()) }
+    }
+
+    @Test fun aStatusCheckCallsAPaymentFailedOrCancelledOnlyFromAReceiptOfWhatUsedItsNonce() = runBlocking {
+        unknown()
+        latestNonce("0xa")
+        val copy = "0xabcdef"
+        every { web3.ethSendRawTransaction(copy) } throws java.io.IOException("no reply")
+        assertThrows(EvmBroadcastUnknown::class.java) { journal.submit(transfer, web3, nonce) { copy } }
+
+        // The second copy went through: the next send says so, with its own hash.
+        minedReceipt(Hash.sha3(copy), "0x1")
+        assertEquals(EvmSendJournal.Status.Unknown, journal.checkStatus("1", sender, "ETH", hash))
+        assertEquals(Hash.sha3(copy), journal.admit("1", sender, journal.intentOf(transfer)).hash)
+        assertEquals(hash, journal.pending(transfer))
+
+        minedReceipt(Hash.sha3(copy), "0x0")
+        assertEquals(EvmSendJournal.Status.Failed, journal.checkStatus("1", sender, "ETH", hash))
+        assertNull(journal.pending(transfer))
+    }
+
+    @Test fun aReceiptThatComesLateReportsThePaymentAsGoneThrough() = runBlocking {
+        unknown()
+        latestNonce("0xa")
+        receipt(hash, "0x1")
+        val found = web3.ethGetTransactionReceipt(hash)
+        val none = request(EthGetTransactionReceipt())
+        val wentThrough = SendGateDecision(SendGateDecision.Action.ALREADY_SENT, clear = true, hash = hash)
+
+        // A server one block behind catches up while the receipts are read again.
+        every { web3.ethGetTransactionReceipt(hash) } returnsMany listOf(none, none, found)
+        assertEquals(wentThrough, journal.admit("1", sender, journal.intentOf(transfer)))
+
+        // It stays behind for the whole of one confirmation and has caught up by the next.
+        every { web3.ethGetTransactionReceipt(hash) } returnsMany listOf(none, none, none, none, found)
+        assertEquals(SendGateDecision.Action.OUTCOME_UNKNOWN, journal.admit("1", sender, journal.intentOf(transfer)).action)
+        assertEquals(wentThrough, journal.admit("1", sender, journal.intentOf(transfer)))
+        assertEquals(hash, journal.pending(transfer))
+    }
+
+    @Test fun aReceiptThatCannotBeReadAgainRefusesAndKeepsTheRecord() = runBlocking {
+        unknown()
+        latestNonce("0xa")
+        val none = request(EthGetTransactionReceipt())
+        every { web3.ethGetTransactionReceipt(hash) } returns none andThenThrows java.io.IOException("offline")
+        assertEquals(SendGateDecision.REFUSE, journal.admit("1", sender, "f".repeat(64)))
+        assertEquals(hash, journal.pending(transfer))
+    }
+
+    @Test fun aFinalizedTransactionThatIsARecordedCopyIsNoReplacement() = runBlocking {
+        unknown()
+        val copy = "0xabcdef"
+        every { web3.ethSendRawTransaction(copy) } throws java.io.IOException("no reply")
+        assertThrows(EvmBroadcastUnknown::class.java) { journal.submit(transfer, web3, nonce) { copy } }
+        replacement("0x0", Hash.sha3(copy))
+
+        assertEquals(EvmSendJournal.Status.Unknown, journal.checkStatus("1", sender, "ETH", hash))
+        assertTrue(journal.pending(transfer) != null)
     }
 
     @Test fun aLookupFailureOrAnotherNetworkRefusesAndKeepsTheRecord() = runBlocking {
@@ -609,6 +736,8 @@ class EvmSendJournalTest {
         assertEquals(SendGateDecision.SEND, journal.admit("1", sender, "f".repeat(64)))
     }
 
+    private fun journal() = EvmSendJournal(store, pool, operations).also { it.receiptRetryMillis = 0 }
+
     /** The gas the mined replacement of [replacement] used. */
     private fun gasUsed(value: String) {
         val receipt = web3.ethGetTransactionReceipt(otherHash).send().result
@@ -627,6 +756,23 @@ class EvmSendJournalTest {
             throw java.io.IOException("no reply")
         }
         assertThrows(EvmBroadcastUnknown::class.java) { journal.submit(transfer, web3, nonce) { signed } }
+    }
+
+    /** [mined] was included in a block, whatever the journal calls it. */
+    private fun minedReceipt(mined: String, code: String) {
+        every { web3.ethGetBlockByNumber(any(), false) } returns request(
+            blockResponse("0x1a", block, listOf(EthBlock.TransactionHash(mined)))
+        )
+        every { web3.ethGetTransactionReceipt(mined) } returns request(EthGetTransactionReceipt().apply {
+            result = TransactionReceipt().also {
+                it.transactionHash = mined
+                it.blockHash = block
+                it.from = sender
+                it.setBlockNumber("0x1a")
+                it.setTransactionIndex("0x0")
+                it.status = code
+            }
+        })
     }
 
     private fun receipt(txHash: String, code: String, minedBlock: String? = block) {

@@ -5,6 +5,7 @@ import javax.inject.Inject
 import jp.co.soramitsu.common.submission.NoPriorSendToCancel
 import jp.co.soramitsu.common.submission.PriorSendCancelled
 import jp.co.soramitsu.common.submission.PriorSendUnresolved
+import jp.co.soramitsu.common.submission.PriorSendUnverified
 import jp.co.soramitsu.common.submission.PriorSendWentThrough
 import jp.co.soramitsu.core.extrinsic.keypair_provider.KeypairProvider
 import jp.co.soramitsu.core.extrinsic.keypair_provider.WalletBoundKeypairProvider
@@ -54,13 +55,13 @@ class EvmSendCanceller @Inject constructor(
      * Signs the cancel with the key that [walletId] holds for [sender] and broadcasts it; returns its hash.
      *
      * Nothing is signed when it would pay more than [approvedMaxFee] ([EvmFeeChanged]), when nothing can be cancelled
-     * ([NoPriorSendToCancel]), when the payment went through ([PriorSendWentThrough]) or an earlier cancel was included
-     * ([PriorSendCancelled]), both reported once, or when the network cannot be asked, cannot estimate the cancel, or
-     * the record changed meanwhile ([PriorSendUnresolved]). The cancel joins the record before any node sees it, in
-     * place of an earlier cancel, and stays there whatever the node answers ([EvmBroadcastUnknown] when the answer is
-     * unknown), because the payment can still be included instead, except after a definite refusal
-     * ([EthereumRequestError]) of a new cancel, which restores the earlier cancel. A refusal of the recorded cancel's
-     * own bytes, signed again unchanged, keeps it.
+     * ([NoPriorSendToCancel]), when the payment went through ([PriorSendWentThrough]), nothing tells whether it did
+     * ([PriorSendUnverified]) or an earlier cancel was included ([PriorSendCancelled]), or when the network cannot be
+     * asked, cannot estimate the cancel, or the record changed meanwhile ([PriorSendUnresolved]). The cancel joins the
+     * record before any node sees it, in place of an earlier cancel, and stays there whatever the node answers
+     * ([EvmBroadcastUnknown] when the answer is unknown), because the payment can still be included instead, except
+     * after a definite refusal ([EthereumRequestError]) of a new cancel, which restores the earlier cancel. A refusal of
+     * the recorded cancel's own bytes, signed again unchanged, keeps it.
      */
     suspend fun cancel(chain: Chain, walletId: Long, sender: String, approvedMaxFee: BigInteger): String = withContext(Dispatchers.IO) {
         val plan = prepare(chain, sender)
@@ -86,6 +87,7 @@ class EvmSendCanceller @Inject constructor(
             EvmCancelDecision.Action.NOTHING_TO_CANCEL -> throw NoPriorSendToCancel()
             EvmCancelDecision.Action.ALREADY_SENT -> throw PriorSendWentThrough(requireNotNull(decision.hash))
             EvmCancelDecision.Action.CANCELLED -> throw PriorSendCancelled()
+            EvmCancelDecision.Action.OUTCOME_UNKNOWN -> throw PriorSendUnverified(requireNotNull(decision.hash))
             EvmCancelDecision.Action.REFUSE -> throw PriorSendUnresolved()
         }
         val pending = requireNotNull(record)

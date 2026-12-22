@@ -28,6 +28,7 @@ import jp.co.soramitsu.runtime.multiNetwork.chain.ChainsRepository
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
 import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumChainConnection
 import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumConnectionPool
+import jp.co.soramitsu.testshared.submission.UserScreen
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EthereumRemoteSource
 import jp.co.soramitsu.walletconnect.impl.presentation.ParityRuntimes.cases
 import jp.co.soramitsu.walletconnect.impl.presentation.ParityRuntimes.text
@@ -927,6 +928,81 @@ class WalletConnectInteractorImplTest {
         assertEquals(listOf(BigInteger.valueOf(4), BigInteger.valueOf(4)), signedNonces)
         verify(exactly = 2) { web3.ethSendRawTransaction(any()) }
         assertTrue(sessionClient.responses.filterIsInstance<WalletConnectResponse.Error>().none { it.message.contains("0x") })
+    }
+
+    // The first call may have landed: a server of the endpoint has its nonce and none has its receipt yet.
+    @Test
+    fun aCallWhoseNonceWasUsedWithoutAReceiptStopsTheNextOneUntilThatWasShown() {
+        val address = approveEvmAccount()
+        val (web3, pool) = lostReplyNode()
+        coEvery { ethereumSource.signRawTransaction("1", any(), any()) } returns Result.success("0xdeadbeef") andThen
+            Result.success("0xcafefeed")
+        val gates = broadcastStorage()
+        fun restarted() = retryTestInteractor(
+            chainsRepository, ethereumSource, accountRepository, keypairProvider, featureToggles, sessionClient, pool,
+            broadcastStorage(), gates
+        )
+        assertTrue(signReviewedTransaction(ethTransaction(640L, address), restarted()).signError is EvmBroadcastUnknown)
+        every { web3.ethGetTransactionCount(any(), any()) } returns mockk {
+            every { send() } returns EthGetTransactionCount().apply { result = "0x5" }
+        }
+        val hash = org.web3j.crypto.Hash.sha3("0xdeadbeef")
+
+        // The same call and one with new calldata are both stopped, until the user saw why.
+        for ((id, data) in listOf(641L to "", 642L to """"data":"0xbb",""")) {
+            val next = signReviewedTransaction(ethTransaction(id, address, """"gas":"0x5208","gasPrice":"0x2",$data"""), restarted())
+            assertEquals(hash, (next.signError as EvmSendUnverified).hash)
+        }
+        verify(exactly = 1) { web3.ethSendRawTransaction(any()) }
+        assertTrue(sessionClient.responses.filterIsInstance<WalletConnectResponse.Error>().none { it.message.contains("0x") })
+
+        runBlocking { UserScreen.showsOutcome(hash) }
+        val sent = signReviewedTransaction(ethTransaction(643L, address, """"nonce":"0x5","gas":"0x5208","gasPrice":"0x2","""), restarted())
+        assertTrue(sent.signError is EvmBroadcastUnknown)
+        verify(exactly = 1) { web3.ethSendRawTransaction("0xcafefeed") }
+    }
+
+    // The same as above, with the request records of the dApp kept over the restart as they are on a phone. They held the
+    // same call for good: no receipt ever comes, and only a finalized cancellation released it.
+    @Test
+    fun aCallThatNothingCanTellAboutHoldsTheSameCallUntilThatWasShownOnce() {
+        val address = approveEvmAccount()
+        val (web3, pool) = lostReplyNode()
+        coEvery { ethereumSource.signRawTransaction("1", any(), any()) } returns Result.success("0xdeadbeef") andThen
+            Result.success("0xcafefeed")
+        val requests = broadcastStorage()
+        val gates = broadcastStorage()
+        fun restarted() = retryTestInteractor(
+            chainsRepository, ethereumSource, accountRepository, keypairProvider, featureToggles, sessionClient, pool, requests, gates
+        )
+        fun latest(nonce: String) = every { web3.ethGetTransactionCount(any(), any()) } returns mockk {
+            every { send() } returns EthGetTransactionCount().apply { result = nonce }
+        }
+        fun signAgain(id: Long) = signReviewedTransaction(ethTransaction(id, address), restarted())
+        latest("0x4")
+        assertTrue(signAgain(650L).signError is EvmBroadcastUnknown)
+        val hash = org.web3j.crypto.Hash.sha3("0xdeadbeef")
+
+        // While its nonce is unused it can still land: the call stays held and nothing else is said.
+        assertTrue(signAgain(651L).signError is EvmBroadcastUnknown)
+
+        latest("0x5")
+        repeat(2) {
+            val again = signAgain(652L).signError as EvmSendUnverified
+            assertEquals(hash, again.hash)
+            assertFalse(again.ofThisRequest)
+            UserScreen.restarts()
+        }
+        assertTrue((signAgain(650L).signError as EvmSendUnverified).ofThisRequest)
+        verify(exactly = 1) { web3.ethSendRawTransaction(any()) }
+
+        // One message ends the hold of the call and of the account.
+        runBlocking { UserScreen.showsOutcome(hash) }
+        val sent = signReviewedTransaction(ethTransaction(653L, address, """"nonce":"0x5","gas":"0x5208","gasPrice":"0x2","""), restarted())
+        assertTrue(sent.signError is EvmBroadcastUnknown)
+        verify(exactly = 1) { web3.ethSendRawTransaction("0xcafefeed") }
+        // The request that may have landed is never signed again.
+        assertEquals(hash, (signAgain(650L).signError as EvmSendUnverified).hash)
     }
 
     // The same call signed again with its recorded nonce keeps the dApp's fees, so it is the same bytes. A node's

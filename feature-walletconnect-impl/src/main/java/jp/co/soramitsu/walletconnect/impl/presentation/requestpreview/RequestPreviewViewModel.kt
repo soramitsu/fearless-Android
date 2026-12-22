@@ -19,6 +19,7 @@ import jp.co.soramitsu.common.data.storage.pin.WalletSessionLock
 import jp.co.soramitsu.common.resources.ResourceManager
 import jp.co.soramitsu.common.submission.ShownSubmissions
 import jp.co.soramitsu.common.submission.priorWentThroughMessage
+import jp.co.soramitsu.common.submission.unverifiedMessage
 import jp.co.soramitsu.common.utils.inBackground
 import jp.co.soramitsu.core.models.Ecosystem
 import jp.co.soramitsu.fearless_utils.extensions.toHexString
@@ -30,6 +31,7 @@ import jp.co.soramitsu.walletconnect.impl.presentation.EvmBroadcastUnknown
 import jp.co.soramitsu.walletconnect.impl.presentation.EvmFeeExpired
 import jp.co.soramitsu.walletconnect.impl.presentation.EvmSendCancelled
 import jp.co.soramitsu.walletconnect.impl.presentation.EvmSendRefused
+import jp.co.soramitsu.walletconnect.impl.presentation.EvmSendUnverified
 import jp.co.soramitsu.walletconnect.impl.presentation.EvmSendWentThrough
 import jp.co.soramitsu.walletconnect.impl.presentation.PreparedEvmTransaction
 import jp.co.soramitsu.walletconnect.impl.presentation.PreviousEvmSubmission
@@ -331,6 +333,7 @@ class RequestPreviewViewModel @Inject constructor(
 
     private fun earlierSubmissionText(e: Exception): String? = when (e) {
         is EvmSendWentThrough -> resourceManager.priorWentThroughMessage(e.hash)
+        is EvmSendUnverified -> resourceManager.unverifiedMessage(e.hash, prior = !e.ofThisRequest)
         is EvmSendRefused -> resourceManager.getString(R.string.send_prior_unresolved)
         is EvmSendCancelled -> resourceManager.getString(R.string.send_prior_cancelled)
         is ReplacedEvmSubmission -> resourceManager.getString(R.string.send_evm_replaced) + "\n" + e.hash

@@ -3,6 +3,7 @@ package jp.co.soramitsu.wallet.impl.data.network.blockchain
 import java.math.BigInteger
 import jp.co.soramitsu.common.submission.PriorSendCancelled
 import jp.co.soramitsu.common.submission.PriorSendUnresolved
+import jp.co.soramitsu.common.submission.PriorSendUnverified
 import jp.co.soramitsu.common.submission.PriorSendWentThrough
 import jp.co.soramitsu.common.submission.SendGateDecision
 import jp.co.soramitsu.common.utils.failure
@@ -101,10 +102,11 @@ class EthereumRemoteSource(
             val gate = journal.admit(chain.id, transfer.sender, journal.intentOf(transfer))
             val replacementNonce = when (gate.action) {
                 SendGateDecision.Action.ALREADY_SENT -> return@withContext Result.failure(PriorSendWentThrough(requireNotNull(gate.hash)))
+                SendGateDecision.Action.OUTCOME_UNKNOWN -> return@withContext Result.failure(PriorSendUnverified(requireNotNull(gate.hash)))
                 // The user's cancel was included instead of the earlier payment: reported once, this one is not sent.
                 SendGateDecision.Action.CANCELLED -> return@withContext Result.failure(PriorSendCancelled())
                 // The same payment keeps its own uncertain display; any other one is refused with a fixed message.
-                SendGateDecision.Action.REFUSE, SendGateDecision.Action.OUTCOME_UNKNOWN ->
+                SendGateDecision.Action.REFUSE ->
                     return@withContext Result.failure(journal.pending(transfer)?.let(::EvmBroadcastUnknown) ?: PriorSendUnresolved())
                 SendGateDecision.Action.RESEND_SAME -> requireNotNull(gate.nonce)
                 SendGateDecision.Action.SEND -> null

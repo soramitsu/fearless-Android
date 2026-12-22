@@ -1,3 +1,7 @@
+## EVM payment without a receipt — 22 December 2026
+
+On a device behind a proxy that answers `eth_getTransactionReceipt` and `eth_getTransactionByHash` with null, send an EVM payment and an NFT, and approve a transaction of a website. Cut the connection just after each broadcast, wait for a block and confirm the same again. Check that the app takes about six seconds, says that the earlier one cannot be verified and shows its hash, says it again after the app was killed, and sends at the next confirmation after the message was seen. Repeat after cancelling the payment, and with the status check in Recent payment. Let the proxy answer the third read and check that the payment is reported as sent.
+
 ## Removed Substrate account — 21 December 2026
 
 On a device, send all of a Westend account's balance, accept the warning that the account will be removed, and cut the connection just after the broadcast. Fund the account again after the validity window and confirm the same payment. Check that the app says it cannot verify the earlier one and shows its hash, and that the confirmation after that sends.

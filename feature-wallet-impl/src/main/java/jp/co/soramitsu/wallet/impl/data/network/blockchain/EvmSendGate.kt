@@ -39,7 +39,10 @@ sealed interface EvmGateLookup {
  * - a lookup failure: refuse and keep the record;
  * - a copy of the payment succeeded: it went through, so report it once, clear, and stop this send;
  * - the cancel succeeded: the payment was cancelled, so report that once, clear, and stop this send;
- * - a copy reverted, or the latest nonce passed the recorded one: no copy can land any more, so clear and send;
+ * - a recorded transaction reverted: it used the nonce and paid nothing, so clear and send;
+ * - the latest nonce passed the recorded one and no recorded transaction has a receipt: none can land any more, but
+ *   that proves nothing about whether one did. Another server can lag behind, and nodes prune old receipts. Report it
+ *   once as unverified, clear, and stop this send, also when it is the same payment;
  * - otherwise the record is unresolved: the same intent is signed again with the recorded nonce, so at most one
  *   copy lands, until it was signed [EVM_MAX_COPIES] times or cancelled; any other send is refused.
  * The nonce is read before the receipts: a copy included between the two reads still shows its receipt.
@@ -65,8 +68,9 @@ private fun settledEvmSend(record: EvmPendingSend, read: EvmGateLookup.Read): Se
     record.cancel?.takeIf { it in succeeded }?.let { hash ->
         return SendGateDecision(SendGateDecision.Action.CANCELLED, clear = true, hash = hash)
     }
-    if (EvmReceipt.REVERTED in read.receipts || read.latestNonce > record.nonce) {
-        return SendGateDecision(SendGateDecision.Action.SEND, clear = true)
+    if (EvmReceipt.REVERTED in read.receipts) return SendGateDecision(SendGateDecision.Action.SEND, clear = true)
+    if (read.latestNonce > record.nonce) {
+        return SendGateDecision(SendGateDecision.Action.OUTCOME_UNKNOWN, clear = true, hash = record.copies.last())
     }
     return null
 }
@@ -78,7 +82,10 @@ const val EVM_MAX_COPIES = 8
 data class EvmCancelDecision(
     val action: Action,
     val clear: Boolean = false,
-    /** The copy that went through for [Action.ALREADY_SENT], the included cancel for [Action.CANCELLED]. */
+    /**
+     * The copy that went through for [Action.ALREADY_SENT], the included cancel for [Action.CANCELLED], the last copy
+     * for [Action.OUTCOME_UNKNOWN].
+     */
     val hash: String? = null,
     /** For [Action.CANCEL]: the nonce the cancel is signed with, the recorded one. */
     val nonce: BigInteger? = null
@@ -87,7 +94,7 @@ data class EvmCancelDecision(
         /** Sign the cancel with [nonce]: a copy of the payment can still land, so the cancel competes with it. */
         CANCEL,
 
-        /** No recorded send can land any more, or none was recorded: nothing is signed. */
+        /** The recorded send reverted, or none was recorded: nothing is signed. */
         NOTHING_TO_CANCEL,
 
         /** The network could not be asked: nothing is signed and the record stays. */
@@ -96,16 +103,20 @@ data class EvmCancelDecision(
         /** The payment went through ([hash]): it is reported once and nothing is signed. */
         ALREADY_SENT,
 
+        /** Nothing recorded can land any more, and nothing tells whether [hash] did: reported once, nothing is signed. */
+        OUTCOME_UNKNOWN,
+
         /** An earlier cancel was included ([hash]): the payment was cancelled; reported once, nothing is signed. */
         CANCELLED
     }
 }
 
 /**
- * Decides the user's cancel of [record] from the same lookup as [decideEvmSend]: without a record, or once nothing
- * recorded can land, there is nothing to cancel; a copy or a cancel that was included is reported once; a lookup
- * failure refuses. Otherwise the cancel is signed with the recorded nonce. It is not bounded by [EVM_MAX_COPIES]:
- * a record holds at most one cancel, and a later one replaces it with higher fees ([evmCancelFees]).
+ * Decides the user's cancel of [record] from the same lookup as [decideEvmSend]: without a record, or once a recorded
+ * transaction reverted, there is nothing to cancel; a copy or a cancel that was included, or a nonce that was used with
+ * no receipt to tell by what, is reported once; a lookup failure refuses. Otherwise the cancel is signed with the
+ * recorded nonce. It is not bounded by [EVM_MAX_COPIES]: a record holds at most one cancel, and a later one replaces it
+ * with higher fees ([evmCancelFees]).
  */
 fun decideEvmCancel(record: EvmPendingSend?, lookup: EvmGateLookup?): EvmCancelDecision {
     if (record == null) return EvmCancelDecision(EvmCancelDecision.Action.NOTHING_TO_CANCEL)
@@ -115,6 +126,8 @@ fun decideEvmCancel(record: EvmPendingSend?, lookup: EvmGateLookup?): EvmCancelD
     return when (settled.action) {
         SendGateDecision.Action.ALREADY_SENT -> EvmCancelDecision(EvmCancelDecision.Action.ALREADY_SENT, clear = true, hash = settled.hash)
         SendGateDecision.Action.CANCELLED -> EvmCancelDecision(EvmCancelDecision.Action.CANCELLED, clear = true, hash = settled.hash)
+        SendGateDecision.Action.OUTCOME_UNKNOWN ->
+            EvmCancelDecision(EvmCancelDecision.Action.OUTCOME_UNKNOWN, clear = true, hash = settled.hash)
         else -> EvmCancelDecision(EvmCancelDecision.Action.NOTHING_TO_CANCEL, clear = true)
     }
 }
