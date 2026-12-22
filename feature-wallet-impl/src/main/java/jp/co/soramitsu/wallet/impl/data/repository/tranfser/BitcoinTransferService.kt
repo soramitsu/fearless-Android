@@ -11,6 +11,8 @@ import jp.co.soramitsu.common.data.network.bitcoin.BitcoinSendRequest
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinSendService
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinSpendableAccountScanner
 import jp.co.soramitsu.common.data.network.bitcoin.paymentState
+import jp.co.soramitsu.common.data.network.bitcoin.signedInputs
+import jp.co.soramitsu.common.data.network.send.DroppedBitcoinSend
 import jp.co.soramitsu.common.data.network.send.ReviewedWalletSend
 import jp.co.soramitsu.common.data.network.send.PendingWalletSend
 import jp.co.soramitsu.common.data.network.send.WalletSendJournal
@@ -55,6 +57,8 @@ class BitcoinTransferService(
         requireDiscovery(binding, scan)
     }
 
+    private suspend fun stateOf(payment: DroppedBitcoinSend) = client.paymentState(payment.transactionId, payment.coins, network, baseUrl)
+
     override suspend fun getTransferFee(transfer: Transfer): BigDecimal = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
         quote(transfer).review.totalFee
     }
@@ -80,9 +84,11 @@ class BitcoinTransferService(
             val account = BitcoinSpendableAccountScanner(client).scan(root.mnemonic, binding.sender, derivationNetwork, baseUrl,
                 passphrase = root.passphrase, includeWrapped = selection?.enabled == true,
                 requireCurrent = { requireDiscovery(binding, scan) })
+            // The review shows the coins and the fee of a payment that excludes every dropped one.
+            val requiredCoins = executor.droppedCoins(binding.account, ::stateOf)
             val plan = BitcoinSendPlanner(client).plan(rawAmount, account.sources,
                 binding.recipient, account.nextChangeAddress, network = network, baseUrl = baseUrl, sendMax = transfer.sendMax,
-                includeWrapped = selection?.enabled == true, requireCurrent = { requireCurrent(binding, scan) })
+                includeWrapped = selection?.enabled == true, requiredCoins = requiredCoins, requireCurrent = { requireCurrent(binding, scan) })
             requireCurrent(binding, scan)
             NativeSendQuoteStore.Quote.Bitcoin(binding, NativeSendReview(BigDecimal.valueOf(plan.amountSats, 8),
                 BigDecimal.valueOf(plan.feeSats, 8), satPerVbyte = plan.feeRateSatPerVbyte), plan, account.nextChangePath, baseUrl)
@@ -98,6 +104,7 @@ class BitcoinTransferService(
         val scan = if (selection?.enabled == true) BitcoinWalletScan(chain).also { it.requireCurrent() } else null
         val binding = intent.copy(bitcoinDiscoveryRevision = selection?.revision)
         return executor.execute(binding, transfer.quoteId, PendingWalletSend.Kind.Bitcoin, { requireCurrent(binding, scan) }, prepare = {
+            val requiredCoins = executor.settleDropped(binding.account, ::stateOf)
             val quoted = quotes.requireQuote(transfer.quoteId, binding) as? NativeSendQuoteStore.Quote.Bitcoin
                 ?: throw NativeSendException(NativeSendException.Code.REVIEW_REQUIRED)
             if (transfer.amount.compareTo(quoted.review.amount) != 0 || transfer.estimateFee?.compareTo(quoted.review.totalFee) != 0) {
@@ -114,17 +121,19 @@ class BitcoinTransferService(
             val signed = BitcoinSendService(client).prepareConfirmedPlan(BitcoinSendRequest(root.mnemonic, quoted.plan.amountSats,
                 quoted.plan.selectedUtxos.map { jp.co.soramitsu.common.data.network.bitcoin.BitcoinUtxoSource(requireNotNull(it.address), it.derivationPath) }.distinct(), binding.recipient,
                 passphrase = root.passphrase, changeAddress = quoted.plan.changeAddress, network = network, baseUrl = quoted.baseUrl,
-                includeWrapped = selection?.enabled == true), quoted.plan, requireCurrent = { requireCurrent(binding, scan) })
+                includeWrapped = selection?.enabled == true, requiredCoins = requiredCoins), quoted.plan, requireCurrent = { requireCurrent(binding, scan) })
             requireCurrent(binding, scan)
             PendingWalletSend(WalletSendJournal.scopeHash(binding.scope), requireNotNull(transfer.quoteId), binding.fingerprint,
                 PendingWalletSend.Kind.Bitcoin, signed.transaction.txid, signed.transaction.txHex, quoted.plan.feeSats.toString(), "0", null,
                 System.currentTimeMillis(), reviewed = ReviewedWalletSend(chain.id, chain.name, binding.assetId, binding.currencyId,
                     transfer.chainAsset.symbol, binding.precision, binding.sender, binding.recipient, quoted.plan.amountSats.toString()))
         }, submit = ::submit, status = { retained ->
-            when (client.paymentState(retained.transactionId, retained.signedPayload, network, baseUrl)) {
+            when (client.paymentState(retained.transactionId, signedInputs(retained.signedPayload), network, baseUrl)) {
                 BitcoinPaymentState.CONFIRMED -> PendingWalletSend.State.Confirmed
                 BitcoinPaymentState.UNDECIDED -> null
                 BitcoinPaymentState.REPLACED -> throw NativeSendNeverLandedException(NativeSendNeverLandedException.Reason.REPLACED)
+                BitcoinPaymentState.UNLISTED -> throw NativeSendUnlistedException(everyService = true)
+                BitcoinPaymentState.UNLISTED_IN_PART -> throw NativeSendUnlistedException(everyService = false)
             }
         })
     }
@@ -135,10 +144,10 @@ class BitcoinTransferService(
         } catch (failure: BitcoinBroadcastFailure) {
             throw when (failure.outcome) {
                 BitcoinBroadcastFailure.Outcome.NOT_SENT -> NativeSendNeverLandedException(NativeSendNeverLandedException.Reason.NOT_SENT)
-                // Refused by every service that was asked. A lookup that fails, or finds it, leaves the payment in doubt.
-                BitcoinBroadcastFailure.Outcome.REFUSED -> if (client.transactionStatus(retained.transactionId, network, baseUrl) == null) {
-                    NativeSendNeverLandedException(NativeSendNeverLandedException.Reason.REFUSED)
-                } else failure
+                // Refused by every service that was asked. It stays in doubt when one has it, or when none says that it does not.
+                BitcoinBroadcastFailure.Outcome.REFUSED -> client.lookUpTransaction(retained.transactionId, network, baseUrl).let {
+                    if (it.status == null && it.absent > 0) NativeSendNeverLandedException(NativeSendNeverLandedException.Reason.REFUSED) else failure
+                }
                 BitcoinBroadcastFailure.Outcome.AMBIGUOUS -> failure
             }
         }

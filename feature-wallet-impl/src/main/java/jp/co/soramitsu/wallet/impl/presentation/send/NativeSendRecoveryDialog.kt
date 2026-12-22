@@ -35,6 +35,7 @@ fun NativeSendRecoveryDialog(state: NativeSendRecoveryUiState, close: () -> Unit
                 .verticalScroll(rememberScrollState()).padding(20.dp)) {
                 H3(text = stringResource(R.string.send_recent_payment))
                 B2(text = stringResource(if (!state.snapshot.networkAvailable) R.string.send_pending_network_unavailable
+                    else if (state.snapshot.unverified && state.snapshot.kind == PendingWalletSend.Kind.Bitcoin) R.string.send_bitcoin_dropped
                     else if (state.snapshot.unverified) R.string.send_solana_payment_unverified
                     else if (state.snapshot.notSent && state.snapshot.kind == PendingWalletSend.Kind.Bitcoin) R.string.send_bitcoin_replaced
                     else if (state.snapshot.notSent) R.string.send_solana_expired_not_sent else when (state.snapshot.state) {

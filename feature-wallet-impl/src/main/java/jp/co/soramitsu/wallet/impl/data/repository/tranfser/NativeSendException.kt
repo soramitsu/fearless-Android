@@ -15,12 +15,19 @@ class NativeSendException(val code: Code, val transactionId: String? = null) : I
         PAYMENT_UNVERIFIED,
         /** A confirmed transaction spent the payment's coins, so it can never confirm; its record was removed. */
         PAYMENT_REPLACED,
+        /**
+         * No Bitcoin service that answered has the payment any more, which proves nothing. Once a screen showed this it
+         * holds nothing, and the account's next payment spends one of its coins.
+         */
+        PAYMENT_DROPPED,
         /** An earlier payment expired with no trace and its record was removed; this payment was not sent. */
         PRIOR_PAYMENT_EXPIRED,
         /** The same for an earlier payment; this payment was not sent. */
         PRIOR_PAYMENT_UNVERIFIED,
         /** A confirmed transaction spent an earlier payment's coins; its record was removed and this payment was not sent. */
-        PRIOR_PAYMENT_REPLACED
+        PRIOR_PAYMENT_REPLACED,
+        /** [PAYMENT_DROPPED] for an earlier payment; this payment was not sent. */
+        PRIOR_PAYMENT_DROPPED
     }
 }
 
@@ -34,3 +41,10 @@ class NativeSendException(val code: Code, val transactionId: String? = null) : I
 class NativeSendNeverLandedException(val reason: Reason, val corroborated: Boolean = false) : Exception(reason.name) {
     enum class Reason { NOT_SENT, REFUSED, EXPIRED, REPLACED }
 }
+
+/**
+ * No service that answered has the retained Bitcoin payment, and no block has a transaction that spent its coins. It
+ * can still land, so the executor only gives it up after a time ([maySendBesideUnlisted]), which is longer when not
+ * [everyService] answered.
+ */
+class NativeSendUnlistedException(val everyService: Boolean) : Exception("everyService=$everyService")

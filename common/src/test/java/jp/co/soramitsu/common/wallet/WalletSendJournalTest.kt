@@ -1,5 +1,7 @@
 package jp.co.soramitsu.common.wallet
 
+import jp.co.soramitsu.common.data.network.bitcoin.BitcoinCoin
+import jp.co.soramitsu.common.data.network.send.DroppedBitcoinSend
 import jp.co.soramitsu.common.data.network.send.PendingWalletSend
 import jp.co.soramitsu.common.data.network.send.ReviewedWalletSend
 import jp.co.soramitsu.common.data.network.send.WalletSendAccount
@@ -224,6 +226,70 @@ class WalletSendJournalTest {
         val error = assertThrows(WalletSendJournalException::class.java) { journal.elsewhere("wallet:9", account) }
         assertEquals(WalletSendJournalException.Code.CORRUPT_RECORD, error.code)
         assertEquals(1, journal.elsewhere("wallet:9", WalletSendAccount("bitcoin", "bob")).size)
+    }
+
+    @Test
+    fun `a dropped payment moves in one step to the list of its account and stays there until it is forgotten`() {
+        val store = InMemoryKeyringPreferences()
+        val journal = WalletSendJournal(store)
+        val account = WalletSendAccount("bitcoin", "alice")
+        val reviewed = ReviewedWalletSend("bitcoin", "Bitcoin", "BTC", null, "BTC", 8, "alice", "carol", "1000")
+        fun payment(scope: String, coin: String, reviewed: ReviewedWalletSend?) = payment().copy(scopeHash = WalletSendJournal.scopeHash(scope),
+            transactionId = coin.reversed(), signedPayload = "0200000001" + coin + "01000000" + "00" + "fdffffff" + "00" + "00000000", reviewed = reviewed)
+        val coins = listOf("1a".repeat(32), "2b".repeat(32))
+        val dropped = coins.map { DroppedBitcoinSend(it.reversed(), setOf(BitcoinCoin(it, 1))) }
+        assertEquals(emptyList<DroppedBitcoinSend>(), journal.dropped(account))
+
+        // One that was offered again, or settled, since the caller looked at it does not move.
+        val first = journal.retain("wallet:1", payment("wallet:1", coins[0], reviewed))
+        assertEquals(1234L, journal.lastOffered(first))
+        assertTrue(journal.markOffered(first, 5000)); assertEquals(5000L, WalletSendJournal(store).lastOffered(first))
+        for ((payment, offered) in listOf(first to 1234L, first.copy(feeUnits = "1") to 5000L)) {
+            val error = assertThrows(WalletSendJournalException::class.java) { journal.drop(payment, account, offered) }
+            assertEquals(WalletSendJournalException.Code.CHANGED_RECORD, error.code)
+        }
+        assertEquals(first, journal.read("wallet:1"))
+
+        // Its own review names the account, whichever wallet found it. A record without one belongs to the finder's.
+        journal.drop(first, account.copy(sender = "bob"), 5000)
+        assertEquals(null, journal.read("wallet:1"))
+        val second = journal.retain("wallet:2", payment("wallet:2", coins[1], null))
+        // The time of the first offer belonged to the first payment.
+        assertEquals(1234L, journal.lastOffered(second.copy(scopeHash = first.scopeHash)))
+        journal.drop(second, account, 1234)
+        assertEquals(dropped, WalletSendJournal(store).dropped(account))
+        assertEquals(emptyList<DroppedBitcoinSend>(), journal.dropped(account.copy(sender = "bob")))
+
+        journal.forgetDropped(account, coins[0].reversed())
+        assertEquals(dropped.drop(1), journal.dropped(account))
+        journal.forgetDropped(account, coins[1].reversed())
+        assertEquals(emptyList<DroppedBitcoinSend>(), journal.dropped(account))
+    }
+
+    @Test
+    fun `a list of dropped payments that cannot be read or written never means none`() {
+        val account = WalletSendAccount("bitcoin", "alice")
+        val payment = payment().copy(signedPayload = "0200000001" + "1a".repeat(32) + "01000000" + "00" + "fdffffff" + "00" + "00000000")
+        val store = Store()
+        val journal = WalletSendJournal(store.preferences)
+        journal.retain(SCOPE, payment); journal.drop(payment, account, 1234)
+        val key = store.values.keys.single()
+        val valid = store.values.getValue(key)
+        for (broken in listOf("", "1", "2" + valid.drop(1), valid.dropLast(2), valid.dropLast(1) + "4294967296", "$valid 1:1", valid + "\n" + "a".repeat(64))) {
+            store.values[key] = broken
+            val error = assertThrows(broken, WalletSendJournalException::class.java) { journal.dropped(account) }
+            assertEquals(WalletSendJournalException.Code.CORRUPT_RECORD, error.code)
+        }
+
+        // The write may have reached the disk: until a restart this process decides nothing any more.
+        val other = Store()
+        val failing = WalletSendJournal(other.preferences)
+        failing.retain(SCOPE, payment); other.commitResult = false
+        assertEquals(false, failing.markOffered(payment, 5000))
+        val error = assertThrows(WalletSendJournalException::class.java) { failing.drop(payment, account, failing.lastOffered(payment)) }
+        assertEquals(WalletSendJournalException.Code.STORAGE_UNAVAILABLE, error.code)
+        assertThrows(WalletSendJournalException::class.java) { failing.dropped(account) }
+        assertThrows(WalletSendJournalException::class.java) { failing.read(SCOPE) }
     }
 
     @Test

@@ -5,6 +5,7 @@ import jp.co.soramitsu.account.api.domain.model.address
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinIndexerClient
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinPaymentState
 import jp.co.soramitsu.common.data.network.bitcoin.paymentState
+import jp.co.soramitsu.common.data.network.bitcoin.signedInputs
 import jp.co.soramitsu.common.data.network.send.PendingWalletSend
 import jp.co.soramitsu.common.data.network.send.WalletSendAccount
 import jp.co.soramitsu.common.data.network.send.WalletSendJournal
@@ -88,13 +89,17 @@ class NativeSendRecovery @Inject constructor(
                 var expiredUnseen = false
                 var replaced = false
                 var corroborated = false
+                // What the services said when no service that answered had the Bitcoin payment: whether every one did.
+                var unlisted: Boolean? = null
                 val observed = safely {
                     when (payment.kind) {
-                        PendingWalletSend.Kind.Bitcoin -> when (bitcoin.paymentState(payment.transactionId, payment.signedPayload,
+                        PendingWalletSend.Kind.Bitcoin -> when (bitcoin.paymentState(payment.transactionId, signedInputs(payment.signedPayload),
                             requireNotNull(chain.universalWalletBitcoinIndexerNetwork()), bitcoinUrl(chain))) {
                             BitcoinPaymentState.CONFIRMED -> PendingWalletSend.State.Confirmed
                             BitcoinPaymentState.UNDECIDED -> null
                             BitcoinPaymentState.REPLACED -> null.also { replaced = true }
+                            BitcoinPaymentState.UNLISTED -> null.also { unlisted = true }
+                            BitcoinPaymentState.UNLISTED_IN_PART -> null.also { unlisted = false }
                         }
                         PendingWalletSend.Kind.Solana -> when (val outcome = requireNotNull(rpc).signatureOutcome(payment.transactionId,
                             requireNotNull(payment.lastValidBlockHeight))) {
@@ -122,6 +127,16 @@ class NativeSendRecovery @Inject constructor(
                     // One that could not be verified may have landed, so its record goes only once the user saw that.
                     if (verified) journal.discard(ended) else ShownSubmissions.whenOutcomeShown(ended.transactionId) { journal.discard(ended) }
                     released = verified
+                } else unlisted?.let { everyService ->
+                    val ended = payment
+                    val offeredAt = journal.lastOffered(ended)
+                    if (!maySendBesideUnlisted(System.currentTimeMillis(), offeredAt, everyService)) return
+                    // It can still land. Once the user saw that nobody has it, it holds nothing and the next payment excludes it.
+                    closeHistoryRow(chain, expected, ended.transactionId, OperationLocal.Status.UNKNOWN)
+                    ShownSubmissions.whenOutcomeShown(ended.transactionId) {
+                        journal.drop(ended, WalletSendAccount(expected.chainId, expected.sender), offeredAt)
+                    }
+                    released = false
                 }
             }
             fun releasedSnapshot(verified: Boolean) = expected.copy(expired = true, notSent = verified, unverified = !verified)
@@ -137,7 +152,8 @@ class NativeSendRecovery @Inject constructor(
                 currentCoroutineContext().ensureActive()
                 if (!expired) safely {
                     when (payment.kind) {
-                        PendingWalletSend.Kind.Bitcoin -> require(bitcoin.broadcastTransaction(payment.signedPayload,
+                        // The time of the last offer is written down first: how long nobody has had the payment counts from it.
+                        PendingWalletSend.Kind.Bitcoin -> require(journal.markOffered(payment, System.currentTimeMillis()) && bitcoin.broadcastTransaction(payment.signedPayload,
                             requireNotNull(chain.universalWalletBitcoinIndexerNetwork()), bitcoinUrl(chain)).trim().lowercase() == payment.transactionId)
                         PendingWalletSend.Kind.Solana -> {
                             // Height/provider failure cannot authorize retry, nor a fresh blockhash/signature.

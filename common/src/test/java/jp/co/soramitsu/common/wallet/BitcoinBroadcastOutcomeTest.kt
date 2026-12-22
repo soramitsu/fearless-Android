@@ -111,13 +111,13 @@ class BitcoinBroadcastOutcomeTest {
         suspend fun state(status: BitcoinEsploraTxStatus?, vararg spends: BitcoinEsploraOutspend?): BitcoinPaymentState {
             val coins = spends.indices.map { BitcoinCoin("%02x".format(it + 1).repeat(32), it.toLong()) }
             val api = object : BitcoinIndexerApi by Unused {
-                override suspend fun getTransaction(url: String) = BitcoinEsploraTransaction(TXID, status ?: throw http(404))
+                override suspend fun getTransaction(url: String) = BitcoinEsploraTransaction(TXID, status ?: throw http(404, "Transaction not found"))
                 override suspend fun getOutspend(url: String): BitcoinEsploraOutspend {
                     val coin = coins.single { url == "https://node.example/tx/${it.txid}/outspend/${it.vout}" }
                     return spends[coins.indexOf(coin)] ?: throw http(400)
                 }
             }
-            return RetrofitBitcoinIndexerClient(api).paymentState(TXID, transaction(coins), Network.Mainnet, "https://node.example")
+            return RetrofitBitcoinIndexerClient(api).paymentState(TXID, signedInputs(transaction(coins)), Network.Mainnet, "https://node.example")
         }
         val unspent = BitcoinEsploraOutspend(false)
         fun spentBy(txid: String, confirmed: Boolean) = BitcoinEsploraOutspend(true, txid, if (confirmed) CONFIRMED else BitcoinEsploraTxStatus(false))
@@ -126,8 +126,10 @@ class BitcoinBroadcastOutcomeTest {
         assertEquals(BitcoinPaymentState.UNDECIDED, state(BitcoinEsploraTxStatus(false), spentBy(other, true)))
         assertEquals(BitcoinPaymentState.REPLACED, state(null, spentBy(other, true)))
         assertEquals(BitcoinPaymentState.REPLACED, state(null, unspent, null, spentBy(other, true)))
-        assertEquals(BitcoinPaymentState.UNDECIDED, state(null, spentBy(other, false)))
-        assertEquals(BitcoinPaymentState.UNDECIDED, state(null, unspent, unspent))
+        // Nobody has it. That proves nothing either, but it is told apart, once every coin was read.
+        assertEquals(BitcoinPaymentState.UNLISTED, state(null, spentBy(other, false)))
+        assertEquals(BitcoinPaymentState.UNLISTED, state(null, unspent, unspent))
+        assertEquals(BitcoinPaymentState.UNDECIDED, state(null, unspent, null))
         assertEquals(BitcoinPaymentState.UNDECIDED, state(null, null))
         assertEquals(BitcoinPaymentState.CONFIRMED, state(null, spentBy(TXID, true)))
         assertEquals(BitcoinPaymentState.UNDECIDED, state(null, spentBy(TXID, false)))

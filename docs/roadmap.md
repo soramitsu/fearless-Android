@@ -1,3 +1,7 @@
+## Bitcoin payment that every service dropped — 23 December 2026
+
+On testnet, with one wallet that has two confirmed coins, send BTC through a proxy that keeps the broadcast from the services and cuts the connection, so that both of them answer "Transaction not found". Check that another payment is refused, move the phone's clock 24 hours ahead and check that the next confirmation says the earlier payment cannot be verified and shows its hash, says it again after the app was killed, and that the one after the message was seen spends the same coin and shows its fee in the review. Repeat with a send of everything, with the status check in Recent payment, and with the same words in a second wallet. Then offer the kept bytes of the first payment to a node before the second one is mined, and check that only one of the two lands and that the app says so when it is the first one. Let the proxy answer 503 for one service and check that the wait is 14 days.
+
 ## Bitcoin payment that every service refused — 23 December 2026
 
 With one Bitcoin testnet wallet on two devices, prepare a payment on both, send it on the first one, wait for a block and then confirm the other. Check that the second device says that the network refused it, and that its next payment sends. Repeat with the second device's answer cut off just after the broadcast: check that the next confirmation says that another transaction spent its coins, that its history row says failed, and that the one after that sends.

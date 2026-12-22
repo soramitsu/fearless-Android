@@ -18,7 +18,10 @@ data class NativeSendRecoverySnapshot(
      * record was removed and nothing was sent.
      */
     val notSent: Boolean = false,
-    /** The payment expired with no trace, but too long ago to show that nothing was sent: its record was removed. */
+    /**
+     * The payment expired with no trace, but too long ago to show that nothing was sent, or no Bitcoin service has it
+     * any more: once this is on screen its record goes and it holds nothing.
+     */
     val unverified: Boolean = false,
     val reviewed: ReviewedWalletSend? = null,
     val feeUnits: String = "0",

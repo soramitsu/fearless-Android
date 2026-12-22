@@ -13,25 +13,45 @@ enum class BitcoinPaymentState {
      * A different transaction that is in a block spent one of its coins, so this one can never confirm. A competing
      * transaction that is only in the mempool proves nothing, because either of the two can still be mined.
      */
-    REPLACED
+    REPLACED,
+
+    /**
+     * Every service says that it has no such transaction, and no block has one that spent its coins. That proves
+     * nothing: whoever kept the signed bytes can offer them again.
+     */
+    UNLISTED,
+
+    /** The same, except that not every service answered. */
+    UNLISTED_IN_PART
 }
 
-/** Reads the state of the payment [txid], whose signed bytes are [txHex]. A failed lookup decides nothing. */
+/**
+ * Reads the state of the payment [txid], which spends [coins]. A failed lookup decides nothing: neither a service that
+ * did not answer about the payment nor one that did not answer about a coin counts as an absence.
+ */
 suspend fun BitcoinIndexerClient.paymentState(
     txid: String,
-    txHex: String,
+    coins: Collection<BitcoinCoin>,
     network: BitcoinIndexerRoutes.Network,
     baseUrl: String?
 ): BitcoinPaymentState {
-    val status = lookup { transactionStatus(txid, network, baseUrl) }
-    if (status != null) return if (status.confirmed) BitcoinPaymentState.CONFIRMED else BitcoinPaymentState.UNDECIDED
-    for (coin in signedInputs(txHex)) {
-        val outspend = lookup { outspend(coin.txid, coin.vout, network, baseUrl) }?.takeIf { it.spent } ?: continue
+    val look = lookup { lookUpTransaction(txid, network, baseUrl) } ?: BitcoinTransactionLook()
+    if (look.status != null) return if (look.status.confirmed) BitcoinPaymentState.CONFIRMED else BitcoinPaymentState.UNDECIDED
+    var everyCoinRead = coins.isNotEmpty()
+    for (coin in coins) {
+        // A reply that does not say who spent the coin, or whether in a block, is no answer.
+        val outspend = lookup { outspend(coin.txid, coin.vout, network, baseUrl) }?.takeIf { !it.spent || it.txid != null && it.status != null }
+        if (outspend == null) everyCoinRead = false
+        if (outspend?.spent != true) continue
         val confirmed = outspend.status?.confirmed == true
         if (outspend.txid == txid) return if (confirmed) BitcoinPaymentState.CONFIRMED else BitcoinPaymentState.UNDECIDED
-        if (confirmed && outspend.txid != null) return BitcoinPaymentState.REPLACED
+        if (confirmed) return BitcoinPaymentState.REPLACED
     }
-    return BitcoinPaymentState.UNDECIDED
+    return when {
+        !everyCoinRead || look.absent == 0 -> BitcoinPaymentState.UNDECIDED
+        look.unanswered == 0 -> BitcoinPaymentState.UNLISTED
+        else -> BitcoinPaymentState.UNLISTED_IN_PART
+    }
 }
 
 private suspend fun <T> lookup(read: suspend () -> T?): T? = try { read() } catch (cancelled: CancellationException) {

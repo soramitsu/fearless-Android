@@ -1585,6 +1585,9 @@
     <string name="send_solana_prior_unverified">Fearless could not verify whether an earlier payment landed and has stopped tracking it. Check your balance and the explorer before sending again. This payment has not been sent.</string>
     <string name="send_bitcoin_replaced">Another confirmed transaction spent the coins this payment needs, so it can never confirm. Nothing was sent with it. Review your balance and make a new payment.</string>
     <string name="send_bitcoin_prior_replaced">Another confirmed transaction spent the coins of an earlier payment, so that payment can never confirm and nothing was sent with it. This payment has not been sent yet. Review it and confirm again.</string>
+    <string name="send_bitcoin_dropped">The Bitcoin services that answered no longer have this payment, so Fearless cannot tell whether it will go through. Your next Bitcoin payment will spend one of the same coins, so only one of the two can go through. Check your balance and the explorer before sending again.</string>
+    <string name="send_bitcoin_prior_dropped">The Bitcoin services that answered no longer have an earlier payment, so Fearless cannot tell whether it will go through. Your next Bitcoin payment will spend one of its coins, so only one of the two can go through. Check your balance and the explorer before sending again. This payment has not been sent.</string>
+    <string name="send_bitcoin_coin_unavailable">An earlier Bitcoin payment may still go through, so a new one has to spend one of its coins. That coin is not available right now, so nothing was sent. Check the earlier payment in the explorer and try again later.</string>
     <string name="send_confirmed_message">The network confirmed this payment.</string>
     <string name="send_failed_message">The network reported that this payment failed. The original transaction is retained.</string>
     <string name="send_check_status">Check status</string>

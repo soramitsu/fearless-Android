@@ -32,19 +32,36 @@ class RetrofitBitcoinIndexerClient(
     override suspend fun feeEstimates(network: BitcoinIndexerRoutes.Network, baseUrl: String?): Map<String, Double> =
         providers.execute(endpoints(network, baseUrl)) { api.getFeeEstimates(BitcoinIndexerRoutes.feeEstimatesUrl(network, it)) }
 
-    override suspend fun transactionStatus(txid: String, network: BitcoinIndexerRoutes.Network, baseUrl: String?): BitcoinEsploraTxStatus? {
+    override suspend fun lookUpTransaction(txid: String, network: BitcoinIndexerRoutes.Network, baseUrl: String?): BitcoinTransactionLook {
         require(BitcoinIndexerRoutes.normalizeTxid(txid) == txid)
-        return providers.execute(endpoints(network, baseUrl)) { endpoint ->
+        var absent = 0
+        var unanswered = 0
+        for (service in endpoints(network, baseUrl)) {
             try {
-                // Never "/status": for a transaction that it does not have a service answers that with 200, unconfirmed.
-                val transaction = api.getTransaction("$endpoint/tx/$txid")
-                require(transaction.txid == txid && (!transaction.status.confirmed || transaction.status.namesItsBlock()))
-                transaction.status
-            } catch (error: HttpException) {
-                if (error.code() == HTTP_NOT_FOUND) null else throw error
+                val status = providers.execute(listOf(service), sticky = { false }) { statusAt(it, txid) }
+                if (status != null) return BitcoinTransactionLook(status, absent, unanswered)
+                absent++
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                unanswered++
             }
         }
+        return BitcoinTransactionLook(null, absent, unanswered)
     }
+
+    /** The status of a transaction that [service] has, or null when it says that it has none. */
+    private suspend fun statusAt(service: String, txid: String): BitcoinEsploraTxStatus? = try {
+        // Never "/status": for a transaction that it does not have a service answers that with 200, unconfirmed.
+        val transaction = api.getTransaction("$service/tx/$txid")
+        require(transaction.txid == txid && (!transaction.status.confirmed || transaction.status.namesItsBlock()))
+        transaction.status
+    } catch (error: HttpException) {
+        // Any address can answer 404. Only a service that knows the question says what it did not find.
+        if (error.code() == HTTP_NOT_FOUND && error.reason().orEmpty().contains(NOT_FOUND, ignoreCase = true)) null else throw error
+    }
+
+    private fun HttpException.reason(): String? = try { response()?.errorBody()?.string() } catch (_: IOException) { null }
 
     override suspend fun outspend(txid: String, vout: Long, network: BitcoinIndexerRoutes.Network, baseUrl: String?): BitcoinEsploraOutspend {
         require(BitcoinIndexerRoutes.normalizeTxid(txid) == txid && vout >= 0)
@@ -113,7 +130,7 @@ class RetrofitBitcoinIndexerClient(
      * "txn-same-nonwitness-data-in-mempool"). The payment is out then; a reason that cannot be read may be one of these.
      */
     private fun nodeAlreadyHasIt(error: HttpException): Boolean {
-        val reason = try { error.response()?.errorBody()?.string().orEmpty() } catch (_: IOException) { return true }
+        val reason = error.reason() ?: return true
         return ALREADY_KNOWN.any { reason.contains(it, ignoreCase = true) }
     }
 
@@ -136,6 +153,7 @@ class RetrofitBitcoinIndexerClient(
         const val HTTP_NOT_FOUND = 404
         const val HTTP_REQUEST_TIMEOUT = 408
         const val HTTP_TOO_MANY_REQUESTS = 429
+        const val NOT_FOUND = "transaction not found"
         val ALREADY_KNOWN = listOf("already", "same-nonwitness-data")
     }
 }

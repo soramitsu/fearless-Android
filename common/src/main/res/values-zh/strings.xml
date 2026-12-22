@@ -1547,6 +1547,9 @@
     <string name="send_solana_prior_unverified">Fearless 无法确认之前的一笔付款是否已完成，已停止跟踪。再次发送之前，请检查您的余额和区块浏览器。此付款尚未发送。</string>
     <string name="send_bitcoin_replaced">另一笔已确认的交易花费了此付款所需的币，因此此付款永远无法确认，也没有发送任何内容。请查看余额并发起新的付款。</string>
     <string name="send_bitcoin_prior_replaced">另一笔已确认的交易花费了之前一笔付款所需的币，因此那笔付款永远无法确认，也没有发送任何内容。此付款尚未发送。请检查后再次确认。</string>
+    <string name="send_bitcoin_dropped">作出响应的比特币服务已不再有此付款，因此 Fearless 无法确定它是否会完成。您的下一笔比特币付款会花费其中一枚相同的币，因此两笔付款中只有一笔能够完成。再次发送之前，请检查您的余额和区块浏览器。</string>
+    <string name="send_bitcoin_prior_dropped">作出响应的比特币服务已不再有之前的一笔付款，因此 Fearless 无法确定它是否会完成。您的下一笔比特币付款会花费它的其中一枚币，因此两笔付款中只有一笔能够完成。再次发送之前，请检查您的余额和区块浏览器。此付款尚未发送。</string>
+    <string name="send_bitcoin_coin_unavailable">之前的一笔比特币付款仍可能完成，因此新的付款必须花费它的其中一枚币。该币目前不可用，因此没有发送任何内容。请在区块浏览器中查看之前的付款，稍后再试。</string>
     <string name="send_confirmed_message">此付款已获得网络确认。</string>
     <string name="send_failed_message">网络报告此付款失败。原始交易仍已保留。</string>
     <string name="send_check_status">检查状态</string>

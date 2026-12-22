@@ -1,8 +1,11 @@
 package jp.co.soramitsu.wallet.impl.data.repository.tranfser
 
+import jp.co.soramitsu.common.data.network.bitcoin.BitcoinCoin
+import jp.co.soramitsu.common.data.network.bitcoin.BitcoinPaymentState
 import jp.co.soramitsu.common.data.network.send.PendingWalletSend
 import jp.co.soramitsu.common.data.network.send.WalletSendJournal
 import jp.co.soramitsu.common.data.storage.Preferences
+import jp.co.soramitsu.common.submission.PriorSendWentThrough
 import jp.co.soramitsu.testshared.submission.UserScreen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
@@ -209,6 +212,46 @@ class NativeSendExecutorTest {
             UserScreen.showsOutcome(payment.transactionId)
             assertEquals(listOf(payment to verified), retried.released)
         }
+    }
+
+    @Test fun `a payment that no service has ends its hold a day after the last offer, or after two weeks when not all of them answered`() {
+        val day = NativeSendExecutor.UNLISTED_HOLD_MILLIS
+        assertEquals(24 * 60 * 60 * 1000L, day)
+        for ((everyService, hold) in listOf(true to day, false to 14 * day)) {
+            for ((age, over) in listOf(0L to false, hold - 1 to false, hold to true, 1 - hold to false, -hold to true, Long.MIN_VALUE to true, Long.MAX_VALUE to true)) {
+                assertEquals("$everyService $age", over, maySendBesideUnlisted(age, 0, everyService))
+            }
+        }
+    }
+
+    @Test fun `a payment that no service has any more is dropped with its history row closed once that was seen`() = runTest {
+        val f = Fixture()
+        val coin = BitcoinCoin("22".repeat(32), 1)
+        val payment = f.payment().copy(signedPayload = "0200000001" + coin.txid + "01000000" + "00" + "fdffffff" + "00" + "00000000")
+        f.journal.retain(binding.scope, payment)
+        suspend fun check() = runCatching {
+            f.executor.execute(binding, NEXT_ID, payment.kind, {}, { throw IllegalStateException("prepared") }, { error("submit") }, { throw NativeSendUnlistedException(everyService = true) })
+        }.exceptionOrNull()
+        f.now = SIGNED_AT + NativeSendExecutor.UNLISTED_HOLD_MILLIS - 1
+        assertEquals(NativeSendException.Code.PAYMENT_PENDING, (check() as NativeSendException).code)
+        f.now += 1
+        assertEquals(NativeSendException.Code.PRIOR_PAYMENT_DROPPED, (check() as NativeSendException).code)
+        assertEquals(payment, f.journal.read(binding.scope)); assertEquals(emptyList<Any>(), f.released)
+
+        UserScreen.showsOutcome(payment.transactionId)
+        assertEquals(listOf(payment to false), f.released); assertEquals(listOf<PendingWalletSend?>(payment), f.retainedWhenReleased)
+        assertEquals("prepared", check()?.message)
+        suspend fun coins(state: BitcoinPaymentState) = f.executor.droppedCoins(binding.account) { state }
+        suspend fun settled(state: BitcoinPaymentState) = f.executor.settleDropped(binding.account) { state }
+        for (open in listOf(BitcoinPaymentState.UNDECIDED, BitcoinPaymentState.UNLISTED, BitcoinPaymentState.UNLISTED_IN_PART)) {
+            assertEquals(listOf(setOf(coin)), coins(open)); assertEquals(listOf(setOf(coin)), settled(open))
+        }
+        // The review asks for nothing more once a block decided, but only the call before signing tells the user.
+        for (final in listOf(BitcoinPaymentState.CONFIRMED, BitcoinPaymentState.REPLACED)) assertEquals(emptyList<Any>(), coins(final))
+        assertEquals(payment.transactionId, (runCatching { settled(BitcoinPaymentState.CONFIRMED) }.exceptionOrNull() as PriorSendWentThrough).transactionHash)
+        assertEquals(listOf(setOf(coin)), coins(BitcoinPaymentState.UNLISTED))
+        assertEquals(emptyList<Any>(), settled(BitcoinPaymentState.REPLACED))
+        assertEquals(emptyList<Any>(), coins(BitcoinPaymentState.UNLISTED))
     }
 
     @Test fun `a payment that only one host proved expired stays pending, is not sent again and holds a different one`() = runTest {

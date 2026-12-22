@@ -22,7 +22,8 @@ object NativeSendError {
         })
 
     private fun unverifiedHash(error: Throwable): String? = (error as? NativeSendException)?.takeIf {
-        it.code == NativeSendException.Code.PAYMENT_UNVERIFIED || it.code == NativeSendException.Code.PRIOR_PAYMENT_UNVERIFIED
+        it.code in setOf(NativeSendException.Code.PAYMENT_UNVERIFIED, NativeSendException.Code.PRIOR_PAYMENT_UNVERIFIED,
+            NativeSendException.Code.PAYMENT_DROPPED, NativeSendException.Code.PRIOR_PAYMENT_DROPPED)
     }?.transactionId
 
     fun message(error: Throwable): Int = when (error) {
@@ -40,6 +41,8 @@ object NativeSendError {
             NativeSendException.Code.PRIOR_PAYMENT_REPLACED -> R.string.send_bitcoin_prior_replaced
             NativeSendException.Code.PRIOR_PAYMENT_EXPIRED -> R.string.send_solana_prior_expired
             NativeSendException.Code.PRIOR_PAYMENT_UNVERIFIED -> R.string.send_solana_prior_unverified
+            NativeSendException.Code.PAYMENT_DROPPED -> R.string.send_bitcoin_dropped
+            NativeSendException.Code.PRIOR_PAYMENT_DROPPED -> R.string.send_bitcoin_prior_dropped
             else -> R.string.fee_calculation_error
         }
         is jp.co.soramitsu.common.data.storage.pin.WalletPinRecoveryRequiredException -> R.string.pin_recovery_view_only_intro
@@ -52,6 +55,7 @@ object NativeSendError {
         }
         is BitcoinUtxoSelectionException -> when (error.code) {
             BitcoinUtxoSelectionException.Code.AMOUNT_BELOW_DUST -> R.string.send_bitcoin_dust
+            BitcoinUtxoSelectionException.Code.REQUIRED_COIN_UNAVAILABLE -> R.string.send_bitcoin_coin_unavailable
             BitcoinUtxoSelectionException.Code.INSUFFICIENT_FUNDS, BitcoinUtxoSelectionException.Code.UTXOS_REQUIRED -> R.string.send_insufficient_spendable
             else -> R.string.fee_calculation_error
         }

@@ -55,7 +55,7 @@ class NativeSendRecoveryTest {
         val operation = OperationLocal(original.transactionId, MAINNET_ADDRESS, f.chain.id, "BTC", 1,
             OperationLocal.Status.PENDING, OperationLocal.Source.APP, OperationLocal.Type.TRANSFER)
         whenever(f.operations.getOperation(original.transactionId)).thenReturn(operation)
-        whenever(f.bitcoin.transactionStatus(any(), any(), any())).thenReturn(BitcoinEsploraTxStatus(true))
+        whenever(f.bitcoin.lookUpTransaction(any(), any(), any())).thenReturn(BitcoinTransactionLook(BitcoinEsploraTxStatus(true)))
         assertEquals(PendingWalletSend.State.Confirmed, f.recovery.refresh(requireNotNull(f.recovery.peek(f.chain.id, 1)), true).state)
         verify(f.operations).insert(operation.copy(status = OperationLocal.Status.COMPLETED))
         verify(f.bitcoin, never()).broadcastTransaction(any(), any(), any())
@@ -69,8 +69,8 @@ class NativeSendRecoveryTest {
     @Test fun `wallet A B A during status check prevents retry and a stale dialog cannot act`() = runTest {
         val f = Fixture(); f.initialize(); val original = f.journal.retain(f.scope, f.payment())
         val handle = requireNotNull(f.recovery.peek(f.chain.id, 1))
-        whenever(f.bitcoin.transactionStatus(any(), any(), any())).thenAnswer {
-            repeat(2) { WalletSelectionEpoch.beginChange(); WalletSelectionEpoch.endChange() }; null
+        whenever(f.bitcoin.lookUpTransaction(any(), any(), any())).thenAnswer {
+            repeat(2) { WalletSelectionEpoch.beginChange(); WalletSelectionEpoch.endChange() }; BitcoinTransactionLook()
         }
         val failure = runCatching { f.recovery.refresh(handle, true) }.exceptionOrNull()
         assertEquals(NativeSendException.Code.WALLET_CHANGED, (failure as NativeSendException).code)
@@ -187,7 +187,7 @@ class NativeSendRecoveryTest {
             whenever(f.solana.signatureOutcome(any(), anyLong(), any())).thenReturn(
                 if (unverified) SolanaSignatureOutcome.Expired(2)
                 else SolanaSignatureOutcome.Seen(SolanaRpcSignatureStatus(10, "finalized", null, null)))
-            whenever(f.bitcoin.transactionStatus(any(), any(), any())).thenReturn(BitcoinEsploraTxStatus(true))
+            whenever(f.bitcoin.lookUpTransaction(any(), any(), any())).thenReturn(BitcoinTransactionLook(BitcoinEsploraTxStatus(true)))
             val checked = f.recovery.refresh(requireNotNull(f.recovery.peek(f.chain.id, 1)), false)
             assertEquals(unverified, checked.unverified)
             // The dialog was closed before it showed that.
@@ -311,7 +311,7 @@ class NativeSendRecoveryTest {
             assertEquals(record, f.values)
             if (solana) whenever(f.solana.signatureOutcome(any(), anyLong(), any())).thenReturn(
                 SolanaSignatureOutcome.Seen(SolanaRpcSignatureStatus(10, "finalized", null, null)))
-            else whenever(f.bitcoin.transactionStatus(any(), any(), any())).thenReturn(BitcoinEsploraTxStatus(true))
+            else whenever(f.bitcoin.lookUpTransaction(any(), any(), any())).thenReturn(BitcoinTransactionLook(BitcoinEsploraTxStatus(true)))
             val settled = f.recovery.refresh(handle, false)
             assertEquals(PendingWalletSend.State.Confirmed, settled.state)
             assertEquals(f.chain.id, f.recovery.explorerChain(settled).id)
@@ -346,6 +346,42 @@ class NativeSendRecoveryTest {
             assertTrue(released.notSent); assertFalse(released.unverified)
             assertNull(f.journal.read(f.scope)); assertNull(f.recovery.peek(f.chain.id, viewer)); assertEquals(emptyList<Any>(), services.broadcasts)
             verify(f.operations).insert(row.copy(status = OperationLocal.Status.FAILED))
+        }
+    }
+
+    @Test fun `a Bitcoin payment that no service has is offered again or checked only until it is old and then becomes a dropped one`() = runTest {
+        val coin = "22".repeat(32)
+        for (viewer in listOf(1L, 2L)) {
+            val services = EsploraServices()
+            val f = Fixture(client = services.client); f.initialize()
+            val bytes = "0200000001" + coin + "01000000" + "00" + "fdffffff" + "01" + "00".repeat(9) + "00000000"
+            val young = f.payment().copy(signedPayload = bytes, createdAtMillis = f.signedAt - NativeSendExecutor.UNLISTED_HOLD_MILLIS + 60_000)
+            val account = WalletSendAccount(f.chain.id, MAINNET_ADDRESS)
+            f.journal.retain(f.scope, young)
+            whenever(f.accounts.getSelectedMetaAccount()).thenReturn(f.wallet.copy(id = viewer))
+            // The time of an offer is written down before the bytes leave.
+            services.onBroadcast = { assertTrue(f.journal.lastOffered(young) >= f.signedAt); EsploraServices.REFUSED }
+            for (retry in listOf(false, true)) {
+                val waiting = f.recovery.refresh(requireNotNull(f.recovery.peek(f.chain.id, viewer)), retry)
+                assertEquals(PendingWalletSend.State.Pending, waiting.state); assertFalse(waiting.unverified)
+            }
+            assertEquals(listOf(bytes), services.broadcasts.map { it.second }.distinct())
+            services.broadcasts.clear()
+
+            f.journal.discard(young)
+            val old = f.journal.retain(f.scope, young.copy(transactionId = "e".repeat(64), createdAtMillis = f.signedAt - NativeSendExecutor.UNLISTED_HOLD_MILLIS))
+            val row = f.historyRow(old).copy(address = MAINNET_ADDRESS)
+            whenever(f.operations.getOperation(old.transactionId)).thenReturn(row)
+            val dropped = f.recovery.refresh(requireNotNull(f.recovery.peek(f.chain.id, viewer)), retry = true)
+            assertTrue(dropped.unverified); assertFalse(dropped.notSent); assertEquals(emptyList<Any>(), services.broadcasts)
+            verify(f.operations).insert(row.copy(status = OperationLocal.Status.UNKNOWN))
+            // The dialog may be gone before it said so: the payment still holds the account.
+            assertEquals(old, f.journal.read(f.scope)); assertEquals(emptyList<Any>(), f.journal.dropped(account))
+            assertEquals(f.chain.id, f.recovery.explorerChain(dropped).id)
+            UserScreen.showsOutcome(old.transactionId)
+            assertNull(f.journal.read(f.scope)); assertNull(f.recovery.peek(f.chain.id, viewer))
+            assertEquals(listOf(DroppedBitcoinSend(old.transactionId, setOf(BitcoinCoin(coin, 1)))), f.journal.dropped(account))
+            assertFalse(f.values.values.any { bytes in it })
         }
     }
 

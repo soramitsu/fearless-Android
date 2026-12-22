@@ -1,6 +1,10 @@
 package jp.co.soramitsu.wallet.impl.data.repository.tranfser
 
+import jp.co.soramitsu.common.data.network.bitcoin.BitcoinCoin
+import jp.co.soramitsu.common.data.network.bitcoin.BitcoinPaymentState
+import jp.co.soramitsu.common.data.network.send.DroppedBitcoinSend
 import jp.co.soramitsu.common.data.network.send.PendingWalletSend
+import jp.co.soramitsu.common.data.network.send.WalletSendAccount
 import jp.co.soramitsu.common.data.network.send.WalletSendJournal
 import jp.co.soramitsu.common.submission.PriorSendWentThrough
 import jp.co.soramitsu.common.submission.ShownSubmissions
@@ -43,7 +47,7 @@ class NativeSendExecutor(
         var prior = journal.read(binding.scope)
         var expired = false
         prior?.takeIf { it.state == PendingWalletSend.State.Pending }?.let { pending ->
-            val observed = observe(quoteId, pending, requireCurrentWallet, status)
+            val observed = observe(binding, quoteId, pending, requireCurrentWallet, status)
             prior = observed.payment
             expired = observed.expired
         }
@@ -61,7 +65,7 @@ class NativeSendExecutor(
                 if (quoteId == null) throw NativeSendException(NativeSendException.Code.REVIEW_REQUIRED)
                 // The same key can be in another wallet, whose payment this one would repeat.
                 val others = journal.elsewhere(binding.scope, binding.account).map { other ->
-                    if (other.state == PendingWalletSend.State.Pending) observe(quoteId, other, requireCurrentWallet, status).payment else other
+                    if (other.state == PendingWalletSend.State.Pending) observe(binding, quoteId, other, requireCurrentWallet, status).payment else other
                 }
                 others.firstOrNull { it.state == PendingWalletSend.State.Pending }?.let {
                     throw NativeSendException(NativeSendException.Code.PAYMENT_PENDING, it.transactionId)
@@ -86,6 +90,10 @@ class NativeSendExecutor(
         if (payment.state == PendingWalletSend.State.Confirmed || expired) return@withAccountLock payment.transactionId
         currentCoroutineContext().ensureActive()
         requireCurrentWallet()
+        // How long nobody has had a Bitcoin payment counts from the last offer, so that one is written down first.
+        if (!firstSubmission && kind == PendingWalletSend.Kind.Bitcoin && !journal.markOffered(payment, nowMillis())) {
+            return@withAccountLock payment.transactionId
+        }
         // Once retained, any failure (including cancellation after submission) leaves the same bytes.
         try {
             // The screen that gets this result says that the payment was sent. After any other answer it is not known.
@@ -102,7 +110,7 @@ class NativeSendExecutor(
                 )
             }
         }
-        when (observe(quoteId, payment, requireCurrentWallet, status).payment.state) {
+        when (observe(binding, quoteId, payment, requireCurrentWallet, status).payment.state) {
             PendingWalletSend.State.Failed -> throw NativeSendException(NativeSendException.Code.PAYMENT_FAILED, payment.transactionId)
             PendingWalletSend.State.Confirmed -> markToldByReceipt(payment)
             PendingWalletSend.State.Pending -> Unit
@@ -121,9 +129,11 @@ class NativeSendExecutor(
      * Settles a pending payment that the network decided. An expiry follows [decideExpiry], and one whose coins a
      * confirmed transaction spent can never land. A release ends the call, because these bytes can never be sent again
      * and a different payment may proceed only once the user, who now knows, confirms it again. One that could not be
-     * verified may have landed, so its record goes only once a screen showed that.
+     * verified may have landed, so its record goes only once a screen showed that. A Bitcoin payment that no service has
+     * any more ([maySendBesideUnlisted]) ends the call in the same way and then becomes a dropped one ([droppedCoins]).
      */
     private suspend fun observe(
+        binding: NativeSendBinding,
         quoteId: String?,
         pending: PendingWalletSend,
         requireCurrentWallet: suspend () -> Unit,
@@ -154,10 +164,48 @@ class NativeSendExecutor(
                 },
                 pending.transactionId
             )
+        } catch (absence: NativeSendUnlistedException) {
+            requireCurrentWallet()
+            val offeredAt = journal.lastOffered(pending)
+            if (!maySendBesideUnlisted(nowMillis(), offeredAt, absence.everyService)) return Observed(pending)
+            ShownSubmissions.whenOutcomeShown(pending.transactionId) {
+                onReleased(pending, false)
+                journal.drop(pending, binding.account, offeredAt)
+            }
+            throw NativeSendException(
+                if (pending.quoteId == quoteId) NativeSendException.Code.PAYMENT_DROPPED else NativeSendException.Code.PRIOR_PAYMENT_DROPPED,
+                pending.transactionId
+            )
         }
         requireCurrentWallet()
         return Observed(if (state == null || state == PendingWalletSend.State.Pending) pending else journal.settle(pending, state))
     }
+
+    /**
+     * The coins of every Bitcoin payment of [account] that was dropped and can still land, by payment. A payment that
+     * spends one coin of each can never land besides any of them, and neither can a later one that does the same.
+     */
+    suspend fun droppedCoins(account: WalletSendAccount, state: suspend (DroppedBitcoinSend) -> BitcoinPaymentState): List<Set<BitcoinCoin>> =
+        journal.dropped(account).filterNot { state(it).isFinal() }.map { it.coins }
+
+    /**
+     * [droppedCoins] right before the account's next payment is signed. A dropped payment that a block has after all
+     * ends the call and leaves the list once a screen showed that it went through. One whose coin another transaction
+     * in a block spent leaves it at once.
+     */
+    suspend fun settleDropped(account: WalletSendAccount, state: suspend (DroppedBitcoinSend) -> BitcoinPaymentState): List<Set<BitcoinCoin>> =
+        journal.dropped(account).mapNotNull { payment ->
+            when (state(payment)) {
+                BitcoinPaymentState.CONFIRMED -> {
+                    ShownSubmissions.whenOutcomeShown(payment.transactionId) { journal.forgetDropped(account, payment.transactionId) }
+                    throw PriorSendWentThrough(payment.transactionId)
+                }
+                BitcoinPaymentState.REPLACED -> null.also { journal.forgetDropped(account, payment.transactionId) }
+                BitcoinPaymentState.UNDECIDED, BitcoinPaymentState.UNLISTED, BitcoinPaymentState.UNLISTED_IN_PART -> payment.coins
+            }
+        }
+
+    private fun BitcoinPaymentState.isFinal() = this == BitcoinPaymentState.CONFIRMED || this == BitcoinPaymentState.REPLACED
 
     /**
      * Removes a payment proven never to land, only while the wallet that found it is still selected. Its history row is closed
@@ -171,10 +219,12 @@ class NativeSendExecutor(
         journal.discard(payment)
     }
 
-    /** Provider failures stay ambiguous; cancellation and a proof that a payment can never land pass through. */
+    /** Provider failures stay ambiguous; cancellation and what a status or submit step found out pass through. */
     private suspend fun <T> safely(block: suspend () -> T): T? = try { block() } catch (error: CancellationException) {
         throw error
     } catch (error: NativeSendNeverLandedException) {
+        throw error
+    } catch (error: NativeSendUnlistedException) {
         throw error
     } catch (_: Exception) { null }
 
@@ -184,6 +234,15 @@ class NativeSendExecutor(
          * part of the ledger, so an empty lookup for an older payment may only mean that its history is gone.
          */
         const val VERIFIABLE_FOR_MILLIS: Long = 6 * 60 * 60 * 1000L
+
+        /** How long after the last offer a Bitcoin payment that every service says it does not have still holds its account. */
+        const val UNLISTED_HOLD_MILLIS: Long = 24 * 60 * 60 * 1000L
+
+        /**
+         * The same when a service gives no answer, which can be for good. A Bitcoin node forgets a transaction that no
+         * block took for 14 days (-mempoolexpiry=336), so by then only a new offer could have kept it anywhere.
+         */
+        const val UNANSWERED_HOLD_MILLIS: Long = 14 * UNLISTED_HOLD_MILLIS
     }
 }
 
@@ -209,3 +268,13 @@ fun decideExpiry(verifiable: Boolean, corroborated: Boolean): ExpiryDecision = w
 /** Whether an expiry seen at [nowMillis] still shows that this payment never left the wallet. */
 fun PendingWalletSend.expiryVerifiable(nowMillis: Long): Boolean =
     nowMillis - createdAtMillis in 0..NativeSendExecutor.VERIFIABLE_FOR_MILLIS
+
+/**
+ * Whether the account of a Bitcoin payment that no service has may go on, seen at [nowMillis] after its signed bytes
+ * were last offered at [offeredAtMillis]. A clock that was moved, in either direction, must not make the hold endless.
+ * It is never a proof that the payment is gone, so the next payment has to spend one of its coins.
+ */
+fun maySendBesideUnlisted(nowMillis: Long, offeredAtMillis: Long, everyService: Boolean): Boolean {
+    val hold = if (everyService) NativeSendExecutor.UNLISTED_HOLD_MILLIS else NativeSendExecutor.UNANSWERED_HOLD_MILLIS
+    return nowMillis - offeredAtMillis !in (1 - hold) until hold
+}

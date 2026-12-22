@@ -2,6 +2,7 @@ package jp.co.soramitsu.wallet.impl.data.repository.tranfser
 
 import jp.co.soramitsu.common.data.network.NetworkApiCreator
 import jp.co.soramitsu.common.data.network.WalletProviderPool
+import jp.co.soramitsu.common.data.network.bitcoin.BitcoinCoin
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinIndexerClient
 import jp.co.soramitsu.common.data.network.bitcoin.RetrofitBitcoinIndexerClient
 import jp.co.soramitsu.common.di.modules.NetworkModule
@@ -24,6 +25,14 @@ class EsploraServices {
 
     /** Takes the broadcasts to its host in place of [onBroadcast], over a real connection. */
     var servers: Map<String, DroppingServer> = emptyMap()
+
+    /** Coins in a block. A service offers each until its mempool or a block has a transaction that spent it. */
+    val coins = mutableListOf<Coin>()
+
+    class Coin(val address: String, val txid: String, val vout: Long, val value: Long)
+
+    /** What a service answers to a read instead of what it knows, if not null. */
+    var onRead: (host: String, path: String) -> Pair<Int, String>? = { _, _ -> null }
 
     /** JSON by path below the API's root. What is not here gets [unknown]'s answer. */
     val found = mutableMapOf<String, String>()
@@ -50,7 +59,7 @@ class EsploraServices {
             broadcasts += request.url.host to Buffer().also { requireNotNull(request.body).writeTo(it) }.readUtf8()
             onBroadcast(request.url.host)
         } else {
-            found[path]?.let { 200 to it } ?: unknown(path)
+            onRead(request.url.host, path) ?: found[path]?.let { 200 to it } ?: unknown(path)
         }
         return Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(code).message("reply").body(body.toResponseBody()).build()
     }
@@ -59,7 +68,17 @@ class EsploraServices {
     private fun unknown(path: String): Pair<Int, String> = when {
         path.endsWith("/status") -> 200 to UNCONFIRMED
         "/outspend/" in path -> 200 to """{"spent":false}"""
+        path == "/fee-estimates" -> 200 to """{"2":2.0}"""
+        path.startsWith("/address/") -> 200 to address(path.split('/')[2], onlyCoins = path.endsWith("/utxo"))
         else -> 404 to "Transaction not found"
+    }
+
+    private fun address(address: String, onlyCoins: Boolean): String {
+        val coins = coins.filter { it.address == address && "/tx/${it.txid}/outspend/${it.vout}" !in found }
+        if (onlyCoins) return coins.joinToString(",", "[", "]") { """{"txid":"${it.txid}","vout":${it.vout},"value":${it.value},"status":$CONFIRMED}""" }
+        fun stats(count: Int, sum: Long) =
+            """{"funded_txo_count":$count,"funded_txo_sum":$sum,"spent_txo_count":0,"spent_txo_sum":0,"tx_count":$count}"""
+        return """{"address":"$address","chain_stats":${stats(coins.size, coins.sumOf { it.value })},"mempool_stats":${stats(0, 0)}}"""
     }
 
     /** Every service has [txid] now, in its mempool or in a block. */
@@ -71,6 +90,12 @@ class EsploraServices {
 
     fun spend(coin: String, vout: Long, by: String, confirmed: Boolean) {
         found["/tx/$coin/outspend/$vout"] = """{"spent":true,"txid":"$by","vin":0,"status":${if (confirmed) CONFIRMED else UNCONFIRMED}}"""
+    }
+
+    /** A block has [txid], which spent [inputs]. */
+    fun mine(txid: String, inputs: List<BitcoinCoin>) {
+        list(txid, confirmed = true)
+        inputs.forEach { spend(it.txid, it.vout, by = txid, confirmed = true) }
     }
 
     companion object {
