@@ -27,12 +27,16 @@ class BitcoinSendService(
             network = request.network,
             baseUrl = request.baseUrl,
             includeWrapped = request.includeWrapped,
+            requiredCoins = request.requiredCoins,
             requireCurrent = requireCurrent
         )
         return prepareConfirmedPlan(request, plan, requireCurrent)
     }
 
-    /** Signs only the reviewed plan after checking that its exact inputs remain unspent. */
+    /**
+     * Signs only the reviewed plan after checking that its exact inputs remain unspent and that it spends one coin of
+     * each set the request requires now, which can be more than when it was planned.
+     */
     suspend fun prepareConfirmedPlan(
         request: BitcoinSendRequest,
         plan: BitcoinSendPlan,
@@ -46,6 +50,9 @@ class BitcoinSendService(
         }
         planner.requireInputsUnchanged(plan, request.baseUrl, requireCurrent)
         requireCurrent()
+        if (request.requiredCoins.any { coins -> plan.selectedUtxos.none { it.coin in coins } }) {
+            throw BitcoinSendPlannerException(BitcoinSendPlannerException.Code.REVIEWED_INPUT_CHANGED)
+        }
         val transaction = BitcoinTransactionBuilder.buildP2wpkhTransaction(
             mnemonic = request.mnemonic,
             passphrase = request.passphrase,
@@ -116,7 +123,9 @@ data class BitcoinSendRequest(
     val maxInputs: Int = BitcoinUtxoSelector.DEFAULT_MAX_INPUTS,
     val network: BitcoinIndexerRoutes.Network = BitcoinIndexerRoutes.Network.Mainnet,
     val baseUrl: String? = null,
-    val includeWrapped: Boolean = false
+    val includeWrapped: Boolean = false,
+    /** The payment must spend at least one coin of each set. */
+    val requiredCoins: List<Set<BitcoinCoin>> = emptyList()
 )
 
 data class BitcoinPreparedSendTransaction(

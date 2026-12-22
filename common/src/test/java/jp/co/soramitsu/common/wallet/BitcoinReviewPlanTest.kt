@@ -1,5 +1,6 @@
 package jp.co.soramitsu.common.wallet
 
+import jp.co.soramitsu.common.data.network.bitcoin.BitcoinCoin
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinEsploraTxStatus
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinEsploraUtxo
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinIndexerClient
@@ -9,6 +10,7 @@ import jp.co.soramitsu.common.data.network.bitcoin.BitcoinSendPlannerException
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinSendRequest
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinSendService
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinSendServiceException
+import jp.co.soramitsu.common.data.network.bitcoin.BitcoinUtxoSelectionException
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinUtxoSource
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -74,6 +76,35 @@ class BitcoinReviewPlanTest {
         assertEquals(150000L, plan.amountSats + plan.feeSats)
         val prepared = BitcoinSendService(client).prepareConfirmedPlan(request().copy(amountSats = plan.amountSats), plan)
         assertEquals(0L, prepared.transaction.changeSats)
+    }
+
+    @Test
+    fun `a plan spends a coin of each required set and one that does not is never signed`() = runBlocking {
+        val client = Client().also { it.coins += coin("22", 50000) }
+        val planner = BitcoinSendPlanner(client)
+        val required = listOf(setOf(BitcoinCoin("22".repeat(32), 1), BitcoinCoin("33".repeat(32), 0)))
+        suspend fun plan(sendMax: Boolean = false, sources: List<BitcoinUtxoSource> = listOf(BitcoinUtxoSource(SENDER)), coins: List<Set<BitcoinCoin>> = required) =
+            planner.plan(30000, sources, RECIPIENT, SENDER, sendMax = sendMax, requiredCoins = coins)
+        assertEquals(listOf("22".repeat(32)), plan().selectedUtxos.map { it.txid })
+        assertEquals(2, plan(sendMax = true).selectedUtxos.size)
+
+        val request = request().copy(amountSats = 30000, requiredCoins = required)
+        assertEquals("22".repeat(32), BitcoinSendService(client).prepareConfirmedPlan(request, plan()).plan.selectedUtxos.single().txid)
+        val before = plan(coins = emptyList())
+        assertEquals(listOf("11".repeat(32)), before.selectedUtxos.map { it.txid })
+        val changed = assertThrows(BitcoinSendPlannerException::class.java) { runBlocking { BitcoinSendService(client).prepareConfirmedPlan(request, before) } }
+        assertEquals(BitcoinSendPlannerException.Code.REVIEWED_INPUT_CHANGED, changed.code)
+
+        // Without the coin the reason is the coin, also when the wallet has nothing else to spend.
+        client.coins = listOf(coin("11", 100000))
+        for (sendMax in listOf(false, true)) for (sources in listOf(listOf(BitcoinUtxoSource(SENDER)), emptyList())) {
+            for (coins in listOf(client.coins, emptyList())) {
+                client.coins = coins
+                val error = assertThrows(BitcoinUtxoSelectionException::class.java) { runBlocking { plan(sendMax, sources) } }
+                assertEquals(BitcoinUtxoSelectionException.Code.REQUIRED_COIN_UNAVAILABLE, error.code)
+            }
+            client.coins = listOf(coin("11", 100000))
+        }
     }
 
     private class Client : BitcoinIndexerClient by mock(BitcoinIndexerClient::class.java) {

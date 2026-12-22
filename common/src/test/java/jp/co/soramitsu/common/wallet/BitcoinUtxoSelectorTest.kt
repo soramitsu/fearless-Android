@@ -1,5 +1,6 @@
 package jp.co.soramitsu.common.wallet
 
+import jp.co.soramitsu.common.data.network.bitcoin.BitcoinCoin
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinEsploraTxStatus
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinEsploraUtxo
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinSpendableUtxo
@@ -41,6 +42,33 @@ class BitcoinUtxoSelectorTest {
         }
         assertSelectionError(BitcoinUtxoSelectionException.Code.TOO_MANY_INPUTS_REQUIRED) { selector.sweep(inputs, 1.0, 1) }
         assertSelectionError(BitcoinUtxoSelectionException.Code.INVALID_FEE_RATE) { selector.sweep(inputs, 0.5) }
+    }
+
+    @Test
+    fun `one coin of every required set leads the selection and a set without one refuses it`() {
+        val coins = listOf(20_000L, 30_000, 40_000, 90_000).mapIndexed { i, value -> spendable(valueSats = value, txid = "%02x".format(i + 1).repeat(32), vout = i.toLong()) }
+        val (first, second, third, largest) = coins
+        fun ids(vararg utxos: BitcoinSpendableUtxo) = utxos.map { BitcoinCoin(it.txid, it.vout) }.toSet()
+        fun spent(amount: Long, vararg required: Set<BitcoinCoin>) =
+            selector.select(amount, MAINNET_ADDRESS, 1.0, utxos = coins, requiredCoins = required.toList()).selectedUtxos
+
+        assertEquals(listOf(largest), spent(10_000))
+        // The one coin that is in both sets does for both, and nothing more is spent when it pays.
+        assertEquals(listOf(second), spent(10_000, ids(first, second), ids(second, third)))
+        assertEquals(listOf(third), spent(10_000, ids(first, second, third)))
+        assertEquals(listOf(third, first), spent(10_000, ids(first), ids(third)))
+        assertEquals(listOf(first, largest), spent(50_000, ids(first)))
+        val gone = BitcoinCoin("ee".repeat(32), 0)
+        assertEquals(listOf(first), spent(10_000, ids(first) + gone))
+        // The same transaction's other output is another coin.
+        for (missing in listOf(setOf(gone), setOf(BitcoinCoin(first.txid, first.vout + 1)))) {
+            assertSelectionError(BitcoinUtxoSelectionException.Code.REQUIRED_COIN_UNAVAILABLE) { spent(10_000, ids(first), missing) }
+            assertSelectionError(BitcoinUtxoSelectionException.Code.REQUIRED_COIN_UNAVAILABLE) { selector.sweep(coins, 1.0, requiredCoins = listOf(missing)) }
+        }
+        assertEquals(4, selector.sweep(coins, 1.0, requiredCoins = listOf(ids(first), ids(second, third))).selectedUtxos.size)
+        assertSelectionError(BitcoinUtxoSelectionException.Code.TOO_MANY_INPUTS_REQUIRED) {
+            selector.select(10_000, MAINNET_ADDRESS, 1.0, utxos = coins, maxInputs = 1, requiredCoins = listOf(ids(first), ids(third)))
+        }
     }
 
     @Test

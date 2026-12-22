@@ -32,6 +32,7 @@ class BitcoinUtxoSelector {
             }
     }
 
+    /** Selects the largest coins first, after one coin of each set of [requiredCoins] ([covering]). */
     fun select(
         amountSats: Long,
         changeAddress: String,
@@ -40,7 +41,8 @@ class BitcoinUtxoSelector {
         network: BitcoinIndexerRoutes.Network = BitcoinIndexerRoutes.Network.Mainnet,
         utxos: List<BitcoinSpendableUtxo>,
         recipientType: BitcoinPaymentAddress.Type = BitcoinPaymentAddress.Type.P2WPKH,
-        includeWrapped: Boolean = false
+        includeWrapped: Boolean = false,
+        requiredCoins: List<Set<BitcoinCoin>> = emptyList()
     ): BitcoinUtxoSelectionResult {
         validateAmount(amountSats, recipientType.dustSats)
         val normalizedChangeAddress = try {
@@ -50,11 +52,12 @@ class BitcoinUtxoSelector {
         }
         validateFeeRate(feeRateSatPerVbyte)
         validateMaxInputs(maxInputs)
-        val normalizedUtxos = normalizeUtxos(utxos, network, includeWrapped)
+        val largestFirst = normalizeUtxos(utxos, network, includeWrapped).sortedWith(UTXO_ORDER)
+        val required = covering(requiredCoins, largestFirst)
         val selected = mutableListOf<BitcoinSpendableUtxo>()
         var total = 0L
 
-        for (utxo in normalizedUtxos.sortedWith(UTXO_ORDER)) {
+        for (utxo in required + (largestFirst - required.toSet())) {
             selected += utxo
             if (selected.size > maxInputs) {
                 throw BitcoinUtxoSelectionException(BitcoinUtxoSelectionException.Code.TOO_MANY_INPUTS_REQUIRED)
@@ -63,6 +66,7 @@ class BitcoinUtxoSelector {
             if (total > MAX_SATOSHI) {
                 throw BitcoinUtxoSelectionException(BitcoinUtxoSelectionException.Code.SATOSHI_OVERFLOW)
             }
+            if (selected.size < required.size) continue
 
             val noChangeFee = estimateFee(selected, outputCount = 1, feeRateSatPerVbyte, recipientType)
             val noChangeRemainder = total - amountSats - noChangeFee
@@ -109,18 +113,36 @@ class BitcoinUtxoSelector {
         throw BitcoinUtxoSelectionException(BitcoinUtxoSelectionException.Code.INSUFFICIENT_FUNDS)
     }
 
-    /** Selects every confirmed eligible coin and computes an exact one-output send-max amount. */
+    /**
+     * The fewest coins found, the larger first, that together have one of each set of [requiredCoins]. A set with none
+     * among [largestFirst] refuses the payment.
+     */
+    private fun covering(requiredCoins: List<Set<BitcoinCoin>>, largestFirst: List<BitcoinSpendableUtxo>): List<BitcoinSpendableUtxo> {
+        val chosen = mutableListOf<BitcoinSpendableUtxo>()
+        var uncovered = requiredCoins
+        while (uncovered.isNotEmpty()) {
+            val next = largestFirst.maxByOrNull { utxo -> uncovered.count { utxo.coin in it } }?.takeIf { utxo -> uncovered.any { utxo.coin in it } }
+                ?: throw BitcoinUtxoSelectionException(BitcoinUtxoSelectionException.Code.REQUIRED_COIN_UNAVAILABLE)
+            chosen += next
+            uncovered = uncovered.filterNot { next.coin in it }
+        }
+        return chosen
+    }
+
+    /** Selects every confirmed eligible coin, one of each set of [requiredCoins] among them, and computes an exact one-output send-max amount. */
     fun sweep(
         utxos: List<BitcoinSpendableUtxo>,
         feeRateSatPerVbyte: Double,
         maxInputs: Int = DEFAULT_MAX_INPUTS,
         recipientType: BitcoinPaymentAddress.Type = BitcoinPaymentAddress.Type.P2WPKH,
         network: BitcoinIndexerRoutes.Network = BitcoinIndexerRoutes.Network.Mainnet,
-        includeWrapped: Boolean = false
+        includeWrapped: Boolean = false,
+        requiredCoins: List<Set<BitcoinCoin>> = emptyList()
     ): BitcoinUtxoSelectionResult {
         validateFeeRate(feeRateSatPerVbyte)
         validateMaxInputs(maxInputs)
         val selected = normalizeUtxos(utxos, network, includeWrapped).sortedWith(UTXO_ORDER)
+        covering(requiredCoins, selected)
         if (selected.size > maxInputs) {
             throw BitcoinUtxoSelectionException(BitcoinUtxoSelectionException.Code.TOO_MANY_INPUTS_REQUIRED)
         }
@@ -295,6 +317,8 @@ data class BitcoinSpendableUtxo(
     val vout: Long
 ) {
     internal val isWrapped get() = derivationPath?.startsWith("m/49'/") == true
+
+    internal val coin get() = BitcoinCoin(txid.trim().lowercase(), vout)
 }
 
 data class BitcoinUtxoSelectionResult(
@@ -325,6 +349,9 @@ class BitcoinUtxoSelectionException(
         INVALID_TXID,
         INVALID_UTXO_VALUE,
         INVALID_VOUT,
+
+        /** A coin that the payment has to spend, so that an earlier one can't be mined beside it, is not offered. */
+        REQUIRED_COIN_UNAVAILABLE,
         SATOSHI_OVERFLOW,
         TOO_MANY_INPUTS_REQUIRED,
         UTXOS_REQUIRED

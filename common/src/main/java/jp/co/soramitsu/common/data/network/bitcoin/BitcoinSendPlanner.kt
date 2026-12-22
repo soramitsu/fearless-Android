@@ -5,6 +5,10 @@ class BitcoinSendPlanner(
     private val feeEstimator: BitcoinFeeEstimator = BitcoinFeeEstimator(client),
     private val utxoSelector: BitcoinUtxoSelector = BitcoinUtxoSelector()
 ) {
+    /**
+     * Plans a payment that spends at least one coin of each set of [requiredCoins], for a fixed amount and for
+     * [sendMax]. Without one of each it fails with [BitcoinUtxoSelectionException.Code.REQUIRED_COIN_UNAVAILABLE].
+     */
     suspend fun plan(
         amountSats: Long,
         sources: List<BitcoinUtxoSource>,
@@ -18,8 +22,10 @@ class BitcoinSendPlanner(
         baseUrl: String? = null,
         sendMax: Boolean = false,
         includeWrapped: Boolean = false,
+        requiredCoins: List<Set<BitcoinCoin>> = emptyList(),
         requireCurrent: suspend () -> Unit = {}
     ): BitcoinSendPlan {
+        if (sources.isEmpty()) requireNoneRequired(requiredCoins)
         val normalizedSources = normalizeSources(sources, network, includeWrapped)
         val recipient = try {
             BitcoinPaymentAddress.decode(recipientAddress, network)
@@ -53,11 +59,12 @@ class BitcoinSendPlanner(
 
         requireCurrent()
         if (spendableUtxos.isEmpty()) {
+            requireNoneRequired(requiredCoins)
             throw BitcoinSendPlannerException(BitcoinSendPlannerException.Code.NO_SPENDABLE_UTXOS)
         }
 
         val selection = if (sendMax) {
-            utxoSelector.sweep(spendableUtxos, resolvedFeeRate, maxInputs, recipient.type, network, includeWrapped)
+            utxoSelector.sweep(spendableUtxos, resolvedFeeRate, maxInputs, recipient.type, network, includeWrapped, requiredCoins)
         } else utxoSelector.select(
             amountSats = amountSats,
             changeAddress = requireNotNull(normalizedChange),
@@ -66,7 +73,8 @@ class BitcoinSendPlanner(
             network = network,
             utxos = spendableUtxos,
             recipientType = recipient.type,
-            includeWrapped = includeWrapped
+            includeWrapped = includeWrapped,
+            requiredCoins = requiredCoins
         )
 
         return BitcoinSendPlan(
@@ -107,6 +115,11 @@ class BitcoinSendPlanner(
                 throw BitcoinSendPlannerException(BitcoinSendPlannerException.Code.REVIEWED_INPUT_CHANGED)
             }
         }
+    }
+
+    /** The wallet has nothing to spend. A coin that it had to spend is then the reason to name. */
+    private fun requireNoneRequired(requiredCoins: List<Set<BitcoinCoin>>) {
+        if (requiredCoins.isNotEmpty()) throw BitcoinUtxoSelectionException(BitcoinUtxoSelectionException.Code.REQUIRED_COIN_UNAVAILABLE)
     }
 
     private fun normalizeSources(
