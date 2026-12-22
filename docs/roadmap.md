@@ -1,3 +1,7 @@
+## EVM payment behind another app's transaction — 22 December 2026
+
+On Sepolia with one account in two wallets, send from the other wallet with a tip and a cap so low that it is never included, then send an EVM payment here and cut the connection just after the broadcast. Check that the same payment is offered again and another one is refused. Move the phone's clock 24 hours ahead and check that the next confirmation says the earlier payment cannot be verified and shows its hash, says it again after the app was killed, and that the one after the message was seen sends. Repeat with the cancel, the status check in Recent payment and a website's transaction. Check that signing the payment again starts the 24 hours anew.
+
 ## TON message nobody can verify — 22 December 2026
 
 On a device behind a proxy, send TON and approve a TON Connect request, and cut the connection just after each broadcast. Let the proxy keep answering the old seqno. Check that the same payment sends the same message again for six minutes and another one is refused, that the next confirmation then says the earlier one cannot be verified and shows its hash, also after the app was killed, and that the confirmation after the message was seen sends. Install 4.3.10, send TON, update and check that the next TON payment stops once at most. Set the phone's clock back an hour after a lost answer and check that the wallet does not stay blocked.

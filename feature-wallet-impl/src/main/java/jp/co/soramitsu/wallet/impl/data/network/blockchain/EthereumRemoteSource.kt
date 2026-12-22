@@ -99,7 +99,7 @@ class EthereumRemoteSource(
             val journal = requireNotNull(sendJournal)
             if (chain.id != transfer.chainAsset.chainId) return@withContext Result.failure("Payment network changed")
             // One unresolved send per sender and network: only the same payment, with its nonce, may follow it.
-            val gate = journal.admit(chain.id, transfer.sender, journal.intentOf(transfer))
+            val gate = journal.admit(transfer)
             val replacementNonce = when (gate.action) {
                 SendGateDecision.Action.ALREADY_SENT -> return@withContext Result.failure(PriorSendWentThrough(requireNotNull(gate.hash)))
                 SendGateDecision.Action.OUTCOME_UNKNOWN -> return@withContext Result.failure(PriorSendUnverified(requireNotNull(gate.hash)))
@@ -111,7 +111,7 @@ class EthereumRemoteSource(
                 SendGateDecision.Action.RESEND_SAME -> requireNotNull(gate.nonce)
                 SendGateDecision.Action.SEND -> null
             }
-            // A status record without a gate record is from before the gate: it still blocks the same payment.
+            // A status record without its nonce, from a version before the gate: only a status check ends its hold.
             if (replacementNonce == null) journal.pending(transfer)?.let { return@withContext Result.failure(EvmBroadcastUnknown(it)) }
             val connection = ethereumConnectionPool.await(chain.id)
                 ?: return@withContext Result.failure("There is no connection created for chain ${chain.name}, ${chain.id}")

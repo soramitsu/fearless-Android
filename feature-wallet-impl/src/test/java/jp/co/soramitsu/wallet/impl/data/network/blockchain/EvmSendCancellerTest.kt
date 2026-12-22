@@ -243,7 +243,8 @@ class EvmSendCancellerTest {
 
     @Test fun aRecordIn256a05fa7FormatLoadsAndCanBeCancelled() = runBlocking {
         journal.record(CHAIN_ID, sender, nft, nonce, copy)
-        val key = store.keysWithPrefixes(setOf("evm.gate.v1."), 8, 512, 4096, true).single()
+        // The time of the payment is beside the record, where 256a05fa7 does not look.
+        val key = store.keysWithPrefixes(setOf("evm.gate.v1."), 8, 512, 4096, true).single { !it.endsWith(".time") }
         // A record without a cancel is stored exactly as 256a05fa7 stored it.
         assertEquals("$nft 9 - $copy", store.getString(key))
         // As 256a05fa7 wrote a wallet payment: its asset, ETH in hex, and two copies.

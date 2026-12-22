@@ -10,7 +10,11 @@ class EvmSendGateTest {
     private val nonce = BigInteger.valueOf(9)
     private val first = "0x" + "a".repeat(64)
     private val second = "0x" + "b".repeat(64)
-    private val record = EvmPendingSend(INTENT, nonce, listOf(first, second))
+    private val record = EvmPendingSend(INTENT, nonce, listOf(first, second), signedAt = SIGNED)
+
+    private fun decideEvmSend(record: EvmPendingSend?, intent: String, lookup: EvmGateLookup?) = decideEvmSend(record, intent, lookup, SIGNED)
+
+    private fun decideEvmCancel(record: EvmPendingSend?, lookup: EvmGateLookup?) = decideEvmCancel(record, lookup, SIGNED)
 
     private fun read(latest: Long, vararg receipts: EvmReceipt) = EvmGateLookup.Read(BigInteger.valueOf(latest), receipts.toList())
 
@@ -139,6 +143,58 @@ class EvmSendGateTest {
     }
 
     @Test
+    fun shouldReportAnUnknownOutcomeOnce_whenTheNonceWasNotReachedForADay() {
+        val unknown = SendGateDecision(Action.OUTCOME_UNKNOWN, clear = true, hash = second)
+        val day = EVM_NONCE_GAP_MILLIS
+        val none = arrayOf(EvmReceipt.NONE, EvmReceipt.NONE)
+        // A day after the last copy, on either side of it, or without its time, as earlier versions kept it.
+        for (now in listOf(SIGNED + day, SIGNED + 2 * day, SIGNED - day, 0L, Long.MIN_VALUE, Long.MAX_VALUE)) {
+            for (latest in listOf(0L, 8L)) {
+                assertEquals(unknown, decideEvmSend(record, INTENT, read(latest, *none), now))
+                assertEquals(unknown, decideEvmSend(record, OTHER, read(latest, *none), now))
+                val cancel = decideEvmCancel(record, read(latest, *none), now)
+                assertEquals(EvmCancelDecision(EvmCancelDecision.Action.OUTCOME_UNKNOWN, clear = true, hash = second), cancel)
+                // The cancel waits behind the same unused nonce.
+                assertEquals(unknown, decideEvmSend(cancelled, OTHER, read(latest, *none, EvmReceipt.NONE), now))
+            }
+        }
+        assertEquals(unknown, decideEvmSend(record.copy(signedAt = null), OTHER, read(8, *none)))
+        assertEquals(unknown, decideEvmSend(record, OTHER, read(10, *none)))
+    }
+
+    @Test
+    fun shouldHoldForADay_whenTheNonceWasNotReached() {
+        val none = arrayOf(EvmReceipt.NONE, EvmReceipt.NONE)
+        for (now in listOf(SIGNED, SIGNED + EVM_NONCE_GAP_MILLIS - 1, SIGNED - EVM_NONCE_GAP_MILLIS + 1)) {
+            assertEquals(SendGateDecision(Action.RESEND_SAME, nonce = nonce), decideEvmSend(record, INTENT, read(8, *none), now))
+            assertEquals(SendGateDecision.REFUSE, decideEvmSend(record, OTHER, read(8, *none), now))
+            assertEquals(EvmCancelDecision(EvmCancelDecision.Action.CANCEL, nonce = nonce), decideEvmCancel(record, read(8, *none), now))
+        }
+    }
+
+    @Test
+    fun shouldHoldAtAnyAge_whileTheRecordedNonceIsTheNextOne() {
+        // Any copy, or the cancel, can still be included.
+        for (old in listOf(record, record.copy(signedAt = null))) {
+            val now = SIGNED + 30 * EVM_NONCE_GAP_MILLIS
+            val none = read(9, EvmReceipt.NONE, EvmReceipt.NONE)
+            assertEquals(SendGateDecision(Action.RESEND_SAME, nonce = nonce), decideEvmSend(old, INTENT, none, now))
+            assertEquals(SendGateDecision.REFUSE, decideEvmSend(old, OTHER, none, now))
+            assertEquals(EvmCancelDecision.Action.CANCEL, decideEvmCancel(old, none, now).action)
+        }
+    }
+
+    @Test
+    fun shouldBelieveTheReceiptOrTheFailedLookupFirst_whenTheNonceWasNotReachedForADay() {
+        val now = SIGNED + EVM_NONCE_GAP_MILLIS
+        // The nonce came from a server that is behind the one that gave the receipt.
+        assertEquals(Action.ALREADY_SENT, decideEvmSend(record, OTHER, read(8, EvmReceipt.SUCCEEDED, EvmReceipt.NONE), now).action)
+        assertEquals(SendGateDecision(Action.SEND, clear = true), decideEvmSend(record, OTHER, read(8, EvmReceipt.NONE, EvmReceipt.REVERTED), now))
+        assertEquals(SendGateDecision.REFUSE, decideEvmSend(record, OTHER, EvmGateLookup.Failed, now))
+        assertEquals(SendGateDecision.REFUSE, decideEvmSend(record, OTHER, read(8, EvmReceipt.NONE), now))
+    }
+
+    @Test
     fun shouldBumpEveryKnownFeeByAtLeastTenPercentRoundedUp() {
         assertEquals(BigInteger.valueOf(11), bumpedEvmFee(BigInteger.TEN))
         // 12.1 and 1.1, rounded up.
@@ -174,5 +230,6 @@ class EvmSendGateTest {
     private companion object {
         val INTENT = "1".repeat(64)
         val OTHER = "2".repeat(64)
+        const val SIGNED = 1_800_000_000_000L
     }
 }

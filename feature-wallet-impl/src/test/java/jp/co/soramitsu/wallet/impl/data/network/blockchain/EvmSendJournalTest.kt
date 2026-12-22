@@ -51,6 +51,7 @@ class EvmSendJournalTest {
     private val sender = "0x" + "ab".repeat(20)
     private val recipient = "0x" + "cd".repeat(20)
     private val transfer = Transfer(sender, recipient, BigDecimal.ONE, asset)
+    private var now = 1_800_000_000_000L
     private val journal = journal()
     private val signed = "0x123456"
     private val hash = Hash.sha3(signed)
@@ -284,21 +285,192 @@ class EvmSendJournalTest {
         unresolved()
     }
 
-    @Test fun corruptOrMissingNoncePreservesTheOriginalReceiptPathWithoutGuessing() = runBlocking {
+    // Without the nonce there is no search for a replacement, and only one message can end the hold of the same payment.
+    @Test fun aRecordFromBeforeTheGateWithoutItsNonceIsReportedUntilAScreenShowsItAndNeverGuessedAbout() = runBlocking {
         unknown()
         replacement("0x0")
+        fromBeforeTheGate()
         val key = store.keysWithPrefixes(setOf("evm.pending."), 8, 512, 4096, true).single { ".nonce." in it }
         val original = requireNotNull(store.getString(key))
         assertTrue(original.startsWith("9 "))
-        store.putString(key, original.replaceFirst("9 ", "10 "))
-        unresolved()
-        store.removeField(key)
-        unresolved()
+        for (lost in listOf<() -> Unit>({ store.putString(key, original.replaceFirst("9 ", "10 ")) }, { store.removeField(key) })) {
+            lost()
+            assertFalse(journal.decidedByGate(transfer))
+            // It holds the same payment: nothing is known of the nonce it would have to be signed with.
+            assertEquals(SendGateDecision.SEND, journal.admit(transfer))
+            assertThrows(EvmBroadcastUnknown::class.java) { journal.submit(transfer, web3, nonce) { error("must not sign") } }
+            assertEquals(EvmSendJournal.Status.Unverified, journal.checkStatus("1", sender, "ETH", hash))
+            UserScreen.restarts()
+            assertEquals(hash, journal.pending(transfer))
+        }
         verify(exactly = 0) { web3.ethGetTransactionCount(any(), any()) }
         receipt(hash, "0x1")
         assertEquals(EvmSendJournal.Status.Confirmed, journal.checkStatus("1", sender, "ETH", hash))
+        every { web3.ethGetTransactionReceipt(hash) } returns request(EthGetTransactionReceipt())
+        assertEquals(EvmSendJournal.Status.Unverified, journal.checkStatus("1", sender, "ETH", hash))
         UserScreen.showsOutcome(hash)
         assertNull(journal.pending(transfer))
+    }
+
+    // The network has not reached the nonce: another app's transaction was before the payment in the pools and was
+    // dropped. Neither the payment nor its cancel can be included, and the account was refused for good.
+    @Test fun aNonceThatIsNotReachedForADayIsReportedUntilAScreenShowsItAndThenHoldsNothing() = runBlocking {
+        unknown()
+        latestNonce("0x8")
+        val other = "f".repeat(64)
+        now += EVM_NONCE_GAP_MILLIS - 1
+        assertEquals(SendGateDecision(SendGateDecision.Action.RESEND_SAME, nonce = nonce), journal.admit(transfer))
+        assertEquals(SendGateDecision.REFUSE, journal.admit("1", sender, other))
+        assertEquals(EvmCancelDecision.Action.CANCEL, journal.openCancel("1", sender).first.action)
+
+        now += 1
+        val unknown = SendGateDecision(SendGateDecision.Action.OUTCOME_UNKNOWN, clear = true, hash = hash)
+        for (intent in listOf(journal.intentOf(transfer), other)) {
+            assertEquals(unknown, journal().admit("1", sender, intent))
+            UserScreen.restarts()
+            assertEquals(hash, journal.pending(transfer))
+        }
+        val cancel = EvmCancelDecision(EvmCancelDecision.Action.OUTCOME_UNKNOWN, clear = true, hash = hash)
+        assertEquals(cancel to null, journal.openCancel("1", sender))
+        UserScreen.showsOutcome(hash)
+        assertNull(journal.pending(transfer))
+        assertEquals(SendGateDecision.SEND, journal.admit("1", sender, other))
+        assertTrue(store.keysWithPrefixes(setOf("evm."), 8, 512, 4096, true).isEmpty())
+        verify(exactly = 1) { web3.ethSendRawTransaction(any()) }
+    }
+
+    // A copy signed an hour ago waits in the pools as the first one did, and would land behind the next payment.
+    @Test fun theDayCountsFromTheLastSignedCopyAndACancelLeavesItAsItIs() = runBlocking {
+        val hour = 60 * 60 * 1_000L
+        for (bytes in listOf("0xabcdef", signed)) {
+            unknown()
+            latestNonce("0x8")
+            now += 23 * hour
+            every { web3.ethSendRawTransaction(bytes) } throws java.io.IOException("no reply")
+            assertThrows(EvmBroadcastUnknown::class.java) { journal.submit(transfer, web3, nonce) { bytes } }
+            now += 23 * hour
+            journal.recordCancel("1", sender, requireNotNull(journal.openCancel("1", sender).second), otherHash)
+            now += hour - 1
+            assertEquals(SendGateDecision.REFUSE, journal().admit(transfer))
+            now += 1
+            assertEquals(Hash.sha3(bytes), journal().admit(transfer).hash)
+            UserScreen.showsOutcome(Hash.sha3(bytes))
+            assertEquals(SendGateDecision.SEND, journal.admit(transfer))
+        }
+    }
+
+    // Otherwise a payment that a node refuses once a day would hold for ever.
+    @Test fun aRefusedCopyLeavesTheTimeOfTheOneBefore() = runBlocking {
+        unknown()
+        latestNonce("0x8")
+        now += EVM_NONCE_GAP_MILLIS - 1
+        every { web3.ethSendRawTransaction(any()) } returns request(EthSendTransaction().apply {
+            error = Response.Error(-32_000, "insufficient funds for gas * price + value")
+        })
+        for (bytes in listOf(signed, "0xabcdef")) {
+            assertThrows(EthereumRequestError::class.java) { journal.submit(transfer, web3, nonce) { bytes } }
+        }
+        now += 1
+        val unknown = SendGateDecision(SendGateDecision.Action.OUTCOME_UNKNOWN, clear = true, hash = hash)
+        assertEquals(unknown, journal.admit(transfer))
+    }
+
+    @Test fun aClockThatWasSetBackOrARecordWithoutItsTimeEndsTheWaitForTheNonce() = runBlocking {
+        unknown()
+        latestNonce("0x8")
+        val signedAt = now
+        val unknown = SendGateDecision(SendGateDecision.Action.OUTCOME_UNKNOWN, clear = true, hash = hash)
+        now = signedAt - EVM_NONCE_GAP_MILLIS + 1
+        assertEquals(SendGateDecision.REFUSE, journal.admit("1", sender, "f".repeat(64)))
+        now -= 1
+        assertEquals(unknown, journal.admit("1", sender, "f".repeat(64)))
+        UserScreen.restarts()
+
+        now = signedAt
+        val gate = store.keysWithPrefixes(setOf("evm.gate."), 9, 200, 2_000, true).single { !it.endsWith(".time") }
+        // The layout that earlier versions read, and the only one they write: they leave the time of another record.
+        assertEquals("${journal.intentOf(transfer)} 9 455448 $hash", store.getString(gate))
+        val time = requireNotNull(store.getString("$gate.time"))
+        assertTrue(time.startsWith("$signedAt "))
+        for (lost in listOf<() -> Unit>(
+            { store.putString(gate, "${journal.intentOf(transfer)} 9 455448 $hash,$otherHash") },
+            { store.putString(gate, "${journal.intentOf(transfer)} 9 455448 $hash"); store.putString("$gate.time", time.replaceFirst("18", "19")) },
+            { store.putString("$gate.time", "damaged") },
+            { store.removeField("$gate.time") }
+        )) {
+            assertEquals(SendGateDecision.REFUSE, journal().admit("1", sender, "f".repeat(64)))
+            lost()
+            assertEquals(SendGateDecision.Action.OUTCOME_UNKNOWN, journal().admit("1", sender, "f".repeat(64)).action)
+            UserScreen.restarts()
+            store.putString(gate, "${journal.intentOf(transfer)} 9 455448 $hash")
+            store.putString("$gate.time", time)
+        }
+        assertEquals(SendGateDecision.REFUSE, journal().admit("1", sender, "f".repeat(64)))
+    }
+
+    // A node that keeps the transaction behind the unused nonce ends the hold no later than one that lost it.
+    @Test fun aStatusCheckReportsANonceThatIsNotReachedForADayAlsoWhenANodeHasTheTransaction() = runBlocking {
+        for (known in listOf(false, true)) {
+            unknown()
+            latestNonce("0x8")
+            every { web3.ethGetTransactionByHash(hash) } returns request(EthTransaction().apply {
+                if (known) result = Transaction().also { it.hash = this@EvmSendJournalTest.hash }
+            })
+            now += EVM_NONCE_GAP_MILLIS - 1
+            val before = if (known) EvmSendJournal.Status.Pending else EvmSendJournal.Status.Unknown
+            assertEquals(before, journal.checkStatus("1", sender, "ETH", hash))
+            now += 1
+            // The nonce is the next one: any copy can still be included.
+            latestNonce("0x9")
+            assertEquals(before, journal.checkStatus("1", sender, "ETH", hash))
+            latestNonce("0x8")
+            assertEquals(EvmSendJournal.Status.Unverified, journal().checkStatus("1", sender, "ETH", hash))
+            UserScreen.restarts()
+            assertEquals(hash, journal.pending(transfer))
+            assertEquals(EvmSendJournal.Status.Unverified, journal.checkStatus("1", sender, "ETH", hash))
+            UserScreen.showsOutcome(hash)
+            assertEquals(SendGateDecision.SEND, journal.admit(transfer))
+        }
+        coVerify(exactly = 0) { operations.insert(any<OperationLocal>()) }
+    }
+
+    @Test fun aTransactionThatANodeHasTellsTheNonceThatItsRecordLost() = runBlocking {
+        unknown()
+        fromBeforeTheGate()
+        store.keysWithPrefixes(setOf("evm.pending."), 8, 512, 4096, true).filter { ".nonce." in it }.forEach(store::removeField)
+        every { web3.ethGetTransactionByHash(hash) } returns request(EthTransaction().apply {
+            result = Transaction().also {
+                it.hash = this@EvmSendJournalTest.hash
+                it.setNonce("0x9")
+            }
+        })
+        latestNonce("0x9")
+        assertEquals(EvmSendJournal.Status.Pending, journal.checkStatus("1", sender, "ETH", hash))
+        latestNonce("0x8")
+        assertEquals(EvmSendJournal.Status.Unverified, journal.checkStatus("1", sender, "ETH", hash))
+    }
+
+    // The version before the gate kept no record that a cancel or the same payment could follow: while no node had the
+    // transaction, the same payment was refused until another payment used the nonce.
+    @Test fun aPaymentFromBeforeTheGateIsSignedAgainWithItsNonceOrCancelled() = runBlocking {
+        unknown()
+        fromBeforeTheGate()
+        latestNonce("0x9")
+        assertEquals(EvmCancelDecision.Action.NOTHING_TO_CANCEL, journal.openCancel("1", sender).first.action)
+        val other = transfer.copy(amount = BigDecimal("1.5"))
+        assertEquals(SendGateDecision.SEND, journal.admit(other))
+        assertTrue(journal.decidedByGate(transfer))
+        assertEquals(EvmCancelDecision.Action.NOTHING_TO_CANCEL, journal.openCancel("1", sender).first.action)
+
+        assertEquals(SendGateDecision(SendGateDecision.Action.RESEND_SAME, nonce = nonce), journal.admit(transfer))
+        assertEquals(SendGateDecision.REFUSE, journal.admit(other))
+        assertEquals(EvmCancelDecision(EvmCancelDecision.Action.CANCEL, nonce = nonce), journal.openCancel("1", sender).first)
+        val copy = "0xabcdef"
+        every { web3.ethSendRawTransaction(copy) } returns request(EthSendTransaction().apply { result = Hash.sha3(copy) })
+        assertEquals(Hash.sha3(copy), journal.submit(transfer, web3, nonce) { copy })
+        UserScreen.showsReceipt(Hash.sha3(copy))
+        assertNull(journal.pending(transfer))
+        assertEquals(SendGateDecision.SEND, journal.admit(other))
     }
 
     @Test fun staleReceiptsAndUnrelatedTransactionsCannotClearTheOriginal() = runBlocking {
@@ -527,8 +699,8 @@ class EvmSendJournalTest {
             unknown()
             latestNonce("0x9")
             assertEquals(EvmSendJournal.Status.Unknown, journal.checkStatus("1", sender, "ETH", hash))
-            if (beforeTheGate) store.keysWithPrefixes(setOf("evm.gate."), 9, 200, 2_000, true).forEach(store::removeField)
-            assertEquals(!beforeTheGate, journal.decidedByGate(transfer))
+            if (beforeTheGate) fromBeforeTheGate()
+            assertTrue(journal.decidedByGate(transfer))
 
             latestNonce("0xa")
             repeat(2) {
@@ -719,30 +891,36 @@ class EvmSendJournalTest {
     @Test fun aRecordedCopyIsSettledByTheNodeAnswer() = runBlocking {
         val dapp = "e".repeat(64)
         val second = "0x" + "d".repeat(64)
-        journal.record("1", sender, dapp, nonce, hash)
-        journal.record("1", sender, dapp, nonce, second)
+        val first = journal.record("1", sender, dapp, nonce, hash)
+        val refused = journal.record("1", sender, dapp, nonce, second)
         assertThrows(PriorSendUnresolved::class.java) { journal.record("1", sender, "f".repeat(64), nonce, otherHash) }
-        journal.settle("1", sender, second, accepted = false)
+        journal.refused("1", sender, refused)
         latestNonce("0x9")
         assertEquals(SendGateDecision.REFUSE, journal.admit("1", sender, "f".repeat(64)))
-        journal.settle("1", sender, otherHash, accepted = true)
+        journal.accepted("1", sender, otherHash)
         UserScreen.showsReceipt(otherHash)
         assertEquals(SendGateDecision.REFUSE, journal.admit("1", sender, "f".repeat(64)))
-        journal.settle("1", sender, hash, accepted = false)
+        journal.refused("1", sender, first)
         assertEquals(SendGateDecision.SEND, journal.admit("1", sender, "f".repeat(64)))
         journal.record("1", sender, dapp, nonce, hash)
-        journal.settle("1", sender, hash.uppercase().replace("0X", "0x"), accepted = true)
+        journal.accepted("1", sender, hash.uppercase().replace("0X", "0x"))
         UserScreen.showsReceipt(hash)
         assertEquals(SendGateDecision.SEND, journal.admit("1", sender, "f".repeat(64)))
     }
 
-    private fun journal() = EvmSendJournal(store, pool, operations).also { it.receiptRetryMillis = 0 }
+    private fun journal() = EvmSendJournal(store, pool, operations).also {
+        it.receiptRetryMillis = 0
+        it.phoneMillis = { now }
+    }
 
     /** The gas the mined replacement of [replacement] used. */
     private fun gasUsed(value: String) {
         val receipt = web3.ethGetTransactionReceipt(otherHash).send().result
         receipt.setGasUsed(value)
     }
+
+    /** Leaves what a version before the gate kept: the status record with its nonce. */
+    private fun fromBeforeTheGate() = store.keysWithPrefixes(setOf("evm.gate."), 9, 200, 2_000, true).forEach(store::removeField)
 
     private fun latestNonce(value: String) {
         every { web3.ethGetTransactionCount(sender, DefaultBlockParameterName.LATEST) } returns request(

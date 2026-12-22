@@ -6,9 +6,10 @@ import jp.co.soramitsu.common.submission.ShownSubmissions
 import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumConnectionPool
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EVM_RECEIPT_RETRY_MILLIS
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.awaitTransactionNode
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.evmNonceGapIsOver
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.hasEvmTransaction
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.leavesEvmTransactionUnknown
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.provesEvmCancellation
-import jp.co.soramitsu.wallet.impl.data.network.blockchain.usedEvmNonceWithoutReceipt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -62,6 +63,9 @@ class WalletConnectBroadcastJournal @Inject constructor(
 
     /** Tests do not wait between the reads of a receipt. */
     internal var receiptRetryMillis = EVM_RECEIPT_RETRY_MILLIS
+
+    /** The phone's clock. */
+    internal var phoneMillis: () -> Long = System::currentTimeMillis
 
     /** Closing the screen cannot turn a submitted transaction into a user rejection. */
     @Synchronized
@@ -148,14 +152,16 @@ class WalletConnectBroadcastJournal @Inject constructor(
             }
 
             val nonce = retainedNonce(previous)
+            val gapIsOver = evmNonceGapIsOver(retainedTime(previous), phoneMillis())
             var replaced = false
             var unverified = false
             val found = try {
                 val node = pool.awaitTransactionNode(chainId)?.first ?: throw EvmBroadcastUnknown(previous.hash)
                 val known = node.hasEvmTransaction(chainId, previous.hash)
-                if (!known && nonce != null) {
-                    replaced = node.provesCancellation(nonce, previous.hash)
-                    unverified = !replaced && node.usedEvmNonceWithoutReceipt(chainId, sender, nonce, previous.hash, receiptRetryMillis)
+                if (!known) {
+                    replaced = nonce != null && node.provesCancellation(nonce, previous.hash)
+                    unverified = !replaced &&
+                        node.leavesEvmTransactionUnknown(chainId, sender, nonce, previous.hash, gapIsOver, receiptRetryMillis)
                 }
                 known
             } catch (cancelled: CancellationException) {
@@ -164,11 +170,11 @@ class WalletConnectBroadcastJournal @Inject constructor(
                 false
             }
             ensureActive()
-            if (replaced && nonce != null) {
+            if (replaced) {
                 close(previous, nonce, previous.copy(replaced = true))
                 throw ReplacedEvmSubmission(previous.hash)
             }
-            if (unverified && nonce != null) {
+            if (unverified) {
                 // The payment holds the same call until the user saw that nothing tells whether it landed.
                 ShownSubmissions.whenOutcomeShown(previous.hash) { close(previous, nonce, previous.copy(unverified = true)) }
                 throw EvmSendUnverified(previous.hash, previous.owner == id)
@@ -188,25 +194,38 @@ class WalletConnectBroadcastJournal @Inject constructor(
             false
         }
 
-        // Preserve the v1 record format for older installations. Missing or corrupt nonce
-        // metadata permits only an exact hash lookup, never a replacement-based release.
+        // Preserve the v1 record format for older installations. Missing or corrupt nonce metadata permits an exact hash
+        // lookup and the message that nothing is known, never a replacement-based release.
         private fun nonceKey(record: Record) = "$pendingKey.nonce.${record.hash}"
 
-        private fun retainedNonce(record: Record): BigInteger? {
-            val key = nonceKey(record)
+        // When the transaction was signed. A missing or corrupt time is that of an earlier version: long ago.
+        private fun timeKey(record: Record) = "$pendingKey.time.${record.hash}"
+
+        private fun retainedNonce(record: Record): BigInteger? =
+            retainedNumber(nonceKey(record), record)?.takeIf { it < EXHAUSTED_NONCE }
+
+        private fun retainedTime(record: Record): Long? =
+            retainedNumber(timeKey(record), record)?.takeIf { it.bitLength() < Long.SIZE_BITS }?.toLong()
+
+        // Bound to its key and its request: a number that belongs to another attempt is none.
+        private fun numberValue(
+            key: String,
+            owner: String,
+            number: BigInteger
+        ) = "$number " + digest(key, owner, number.toString())
+
+        private fun retainedNumber(key: String, record: Record): BigInteger? {
             val encoded = preferences.getString(key) ?: return null
-            val number = encoded.substringBefore(' ')
-            if (number.length !in 1..MAX_NONCE_DIGITS) return null
-            val nonce = number.toBigIntegerOrNull() ?: return null
-            return nonce.takeIf {
-                it.signum() >= 0 && it < EXHAUSTED_NONCE && encoded == "$it " + digest(key, record.owner, it.toString())
-            }
+            val digits = encoded.substringBefore(' ')
+            if (digits.length !in 1..MAX_DIGITS) return null
+            val number = digits.toBigIntegerOrNull() ?: return null
+            return number.takeIf { it.signum() >= 0 && encoded == numberValue(key, record.owner, it) }
         }
 
         // The same call may be reviewed again as a new request, and only as that.
         private fun close(
             previous: Record,
-            nonce: BigInteger,
+            nonce: BigInteger?,
             closed: Record
         ) = synchronized(this@WalletConnectBroadcastJournal) {
             // The lookup may have raced with another resolution. Only this exact pending attempt
@@ -218,7 +237,7 @@ class WalletConnectBroadcastJournal @Inject constructor(
                 check(read(requestKey) == null)
                 updates[requestKey] = closed.copy(content = content).encode()
             }
-            persist(updates, setOf(pendingKey, nonceKey(previous)))
+            persist(updates, setOf(pendingKey, nonceKey(previous), timeKey(previous)))
         }
 
         /** Recheck even for a cached signature whose first connection failed before submission. */
@@ -231,8 +250,9 @@ class WalletConnectBroadcastJournal @Inject constructor(
             val key = nonceKey(record)
             if (signedNonce != null) {
                 require(signedNonce.signum() >= 0 && signedNonce < EXHAUSTED_NONCE)
-                updates[key] = "$signedNonce " + digest(key, id, signedNonce.toString())
+                updates[key] = numberValue(key, id, signedNonce)
             }
+            updates[timeKey(record)] = numberValue(timeKey(record), id, phoneMillis().toBigInteger())
             persist(updates, if (signedNonce == null) setOf(key) else emptySet())
         }
 
@@ -262,9 +282,9 @@ class WalletConnectBroadcastJournal @Inject constructor(
                     check(read(requestKey) == null)
                     saved[requestKey] = record.copy(content = content, accepted = true).encode()
                 }
-                persist(saved, setOf(nonceKey(record)))
+                persist(saved, setOf(nonceKey(record), timeKey(record)))
             } else {
-                persist(emptyMap(), setOf(pendingKey, ownerKey, nonceKey(record)))
+                persist(emptyMap(), setOf(pendingKey, ownerKey, nonceKey(record), timeKey(record)))
             }
         }
     }
@@ -275,7 +295,7 @@ class WalletConnectBroadcastJournal @Inject constructor(
         val hash: String,
         val accepted: Boolean,
         val replaced: Boolean = false,
-        /** Its nonce was used, nothing tells by what, and the user was told so. */
+        /** Nothing tells what became of it, and the user was told so. */
         val unverified: Boolean = false
     ) {
         fun encode(): String {
@@ -319,7 +339,7 @@ class WalletConnectBroadcastJournal @Inject constructor(
         val EXHAUSTED_NONCE: BigInteger = BigInteger.ONE.shiftLeft(64) - BigInteger.ONE
 
         // 2^64 - 1 has 20 decimal digits.
-        const val MAX_NONCE_DIGITS = 20
+        const val MAX_DIGITS = 20
         val HASH = Regex("0x[0-9a-f]{64}")
         val RECORD = Regex("([0-9a-f]{64}) ([0-9a-f]{64}) (0x[0-9a-f]{64}) ([0123])")
 

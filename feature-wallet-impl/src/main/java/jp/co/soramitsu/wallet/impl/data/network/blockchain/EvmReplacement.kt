@@ -108,21 +108,27 @@ internal suspend fun Web3j.hasFinalizedReplacement(sender: String, nonce: BigInt
 }
 
 /**
- * Whether [sender]'s [nonce] was used although no server of the endpoint has the transaction [hash] signed with it or
- * its receipt, looked for [EVM_RECEIPT_READS] times, [retryMillis] apart. It can never land any more, and nothing tells
- * whether it did: the user has to be told that once. False while a node cannot be asked.
+ * Whether nothing tells what became of the transaction [hash] that [sender] signed with [nonce], by the rule of
+ * [decideEvmSend]: no server of the endpoint has it or its receipt, looked for [EVM_RECEIPT_READS] times, [retryMillis]
+ * apart, and its nonce was used, or was not reached and [gapIsOver] ([evmNonceGapIsOver]). Without a [nonce] only the time
+ * counts. The user has to be told that once. False while a node cannot be asked.
  */
-suspend fun Web3j.usedEvmNonceWithoutReceipt(
+suspend fun Web3j.leavesEvmTransactionUnknown(
     chainId: String,
     sender: String,
-    nonce: BigInteger,
+    nonce: BigInteger?,
     hash: String,
+    gapIsOver: Boolean,
     retryMillis: Long = EVM_RECEIPT_RETRY_MILLIS
 ): Boolean {
     fun onChain() = Numeric.decodeQuantity(ethChainId().send().resultOrThrow()) == chainId.toBigInteger()
     if (!onChain()) return false
-    val latest = ethGetTransactionCount(sender, DefaultBlockParameterName.LATEST).send().resultOrThrow()
-    if (Numeric.decodeQuantity(latest) <= nonce) return false
+    if (nonce != null) {
+        val latest = Numeric.decodeQuantity(ethGetTransactionCount(sender, DefaultBlockParameterName.LATEST).send().resultOrThrow())
+        if (latest == nonce || latest < nonce && !gapIsOver) return false
+    } else if (!gapIsOver) {
+        return false
+    }
     repeat(EVM_RECEIPT_READS) { read ->
         if (read > 0) delay(retryMillis)
         if (ethGetTransactionReceipt(hash).send().resultOrThrow() != null || ethGetTransactionByHash(hash).send().resultOrThrow() != null) {

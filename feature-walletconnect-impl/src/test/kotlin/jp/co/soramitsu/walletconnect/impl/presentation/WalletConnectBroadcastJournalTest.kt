@@ -8,6 +8,7 @@ import jp.co.soramitsu.common.data.storage.Preferences
 import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumChainConnection
 import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumConnectionPool
 import jp.co.soramitsu.testshared.submission.UserScreen
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.EVM_NONCE_GAP_MILLIS
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -123,6 +124,7 @@ class WalletConnectBroadcastJournalTest {
     private val to = "0x" + "cd".repeat(20)
     private val sender = "0x" + "01".repeat(20)
     private val nonce = BigInteger.valueOf(4)
+    private var now = 1_800_000_000_000L
 
     private fun entry(
         id: Long = 7,
@@ -138,8 +140,11 @@ class WalletConnectBroadcastJournalTest {
         val raw = RawTransaction.createTransaction(
             BigInteger.ONE, BigInteger.ONE, BigInteger.TEN, toAddress, BigInteger.valueOf(amount), data
         )
-        return WalletConnectBroadcastJournal(store, pool).also { it.receiptRetryMillis = 0 }
-            .entry(request, chain, ByteArray(20) { sender }, raw)
+        val journal = WalletConnectBroadcastJournal(store, pool).also {
+            it.receiptRetryMillis = 0
+            it.phoneMillis = { now }
+        }
+        return journal.entry(request, chain, ByteArray(20) { sender }, raw)
     }
 
     @Test fun unresolvedPaymentMatchesAcrossSessionsButNotChainsSendersValuesOrCallData() = runBlocking {
@@ -333,6 +338,66 @@ class WalletConnectBroadcastJournalTest {
         }
         assertNull(entry(id = 9).recover())
         verify(exactly = 0) { web3.ethSendRawTransaction(any()) }
+    }
+
+    // The transaction waits behind another app's nonce, and that one was dropped: no node includes it any more.
+    @Test fun aNonceThatIsNotReachedForADayClosesTheRequestOnlyOnceAScreenShowedThat() = runBlocking {
+        val web3 = node()
+        web3.cancellationFixture(sender, hash)
+        val latest = EthGetTransactionCount()
+        every { web3.ethGetTransactionCount(sender, DefaultBlockParameterName.LATEST) } returns reply(latest)
+        every { web3.ethGetBlockByNumber(any(), any()) } throws java.io.IOException("no finalized block")
+        for (signedNonce in listOf(nonce, null)) {
+            values.clear()
+            entry().reserve(hash, signedNonce)
+            latest.result = "0x3"
+            now += EVM_NONCE_GAP_MILLIS - 1
+            assertTrue(runCatching { entry().recover() }.exceptionOrNull() is EvmBroadcastUnknown)
+            now += 1
+            if (signedNonce != null) {
+                // The nonce is the next one: the transaction can still be included.
+                latest.result = "0x4"
+                assertTrue(runCatching { entry().recover() }.exceptionOrNull() is EvmBroadcastUnknown)
+                latest.result = "0x3"
+            }
+            assertTrue(runCatching { entry(id = 8).recover() }.exceptionOrNull() is EvmSendUnverified)
+            UserScreen.restarts()
+            assertEquals(hash, entry(id = 9).retained()?.hash)
+
+            val told = runCatching { entry().recover() }.exceptionOrNull() as EvmSendUnverified
+            assertTrue(told.ofThisRequest)
+            UserScreen.showsOutcome(hash)
+            assertTrue(values.keys.none { it.startsWith("wc.evm.pending.") })
+            assertTrue(runCatching { entry().recover() }.exceptionOrNull() is EvmSendUnverified)
+            assertNull(entry(id = 9).recover())
+        }
+        verify(exactly = 0) { web3.ethSendRawTransaction(any()) }
+    }
+
+    @Test fun aRequestOfAnEarlierVersionHasNoTimeAndWaitsForNoNonce() = runBlocking {
+        val web3 = node()
+        web3.cancellationFixture(sender, hash)
+        every { web3.ethGetTransactionCount(sender, DefaultBlockParameterName.LATEST) } returns
+            reply(EthGetTransactionCount().apply { result = "0x3" })
+        every { web3.ethGetBlockByNumber(any(), any()) } throws java.io.IOException("no finalized block")
+        entry().reserve(hash, nonce)
+        val key = values.keys.single { ".time." in it }
+        val time = values.getValue(key)
+        for (lost in listOf(null, "", "damaged", time.replaceFirst("18", "19"), "9".repeat(20) + time.drop(13))) {
+            values[key] = time
+            assertTrue(runCatching { entry().recover() }.exceptionOrNull() is EvmBroadcastUnknown)
+            if (lost == null) values.remove(key) else values[key] = lost
+            assertTrue(runCatching { entry().recover() }.exceptionOrNull() is EvmSendUnverified)
+            UserScreen.restarts()
+        }
+        assertEquals(hash, entry(id = 8).retained()?.hash)
+        // A refusal and an answer of the node leave no time behind.
+        values[key] = time
+        entry().complete(hash, accepted = false)
+        assertTrue(values.isEmpty())
+        entry().reserve(hash, nonce)
+        entry().complete(hash, accepted = true)
+        assertTrue(values.keys.none { ".time." in it || ".nonce." in it })
     }
 
     @Test fun aLateReplacementProofCannotClearANewerAttemptOrPublishTheEarlierHash() = runBlocking {

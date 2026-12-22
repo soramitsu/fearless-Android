@@ -3,6 +3,7 @@ package jp.co.soramitsu.walletconnect.impl.presentation
 import jp.co.soramitsu.common.submission.PriorSendUnresolved
 import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumConnectionPool
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EthereumRequestError
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmRecordedCopy
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmSendJournal
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.awaitTransactionNode
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.broadcastEvmTransaction
@@ -34,7 +35,7 @@ internal class PoolEvmTransactionSender(
                 beforeSend()
                 val hash = Hash.sha3(transaction.signedTransaction)
                 val found = transaction.journalEntry.recover(hash) ?: throw EvmBroadcastUnknown(hash)
-                settleGate(transaction, hash, accepted = true)
+                acceptGate(transaction, hash)
                 beforeSend()
                 return@withContext found
             }
@@ -55,29 +56,30 @@ internal class PoolEvmTransactionSender(
                     throw veto
                 }
             }
-            val recorded = !lookupOnly && recordGate(transaction, hash)
+            val recorded = if (lookupOnly) null else recordGate(transaction, hash)
             // Even cancellation in flight leaves a retry in lookup mode.
             transaction.needsLookup = true
             val result = try {
                 web3.broadcastEvmTransaction(chainId, transaction.signedTransaction, lookupOnly)
             } catch (refused: EthereumRequestError) {
                 transaction.journalEntry?.complete(hash, accepted = false)
-                // One node's refusal says nothing of bytes that went out before: they may be in another node's pool.
-                if (recorded) settleGate(transaction, hash, accepted = false)
+                // A failed cleanup keeps the record: the next send of the sender asks the node first.
+                recorded?.let { copy ->
+                    runCatching { gate?.refused(transaction.chainId, requireNotNull(transaction.gate).sender, copy) }
+                }
                 transaction.needsLookup = false
                 throw refused
             }
             // A failed cleanup leaves the durable pending marker and must never invite a fresh send.
             runCatching { transaction.journalEntry?.complete(hash, accepted = true) }
-            settleGate(transaction, hash, accepted = true)
+            acceptGate(transaction, hash)
             result
         }
 
-    // Another send of the sender recorded meanwhile refuses this one before any byte leaves. False when nothing new was
-    // recorded: no gate, or the same bytes recorded by an earlier broadcast.
-    private fun recordGate(transaction: SignedRequest.Transaction, hash: String): Boolean {
-        val ticket = transaction.gate ?: return false
-        val journal = gate ?: return false
+    // Another send of the sender recorded meanwhile refuses this one before any byte leaves. Null without a gate.
+    private fun recordGate(transaction: SignedRequest.Transaction, hash: String): EvmRecordedCopy? {
+        val ticket = transaction.gate ?: return null
+        val journal = gate ?: return null
         return try {
             journal.record(transaction.chainId, ticket.sender, ticket.intent, requireNotNull(transaction.signedNonce), hash)
         } catch (refused: PriorSendUnresolved) {
@@ -89,14 +91,10 @@ internal class PoolEvmTransactionSender(
         }
     }
 
-    private fun settleGate(
-        transaction: SignedRequest.Transaction,
-        hash: String,
-        accepted: Boolean
-    ) {
+    // As for a refusal: a failed cleanup keeps the record.
+    private fun acceptGate(transaction: SignedRequest.Transaction, hash: String) {
         val ticket = transaction.gate ?: return
-        // A failed cleanup keeps the record: the next send of the sender asks the node first.
-        runCatching { gate?.settle(transaction.chainId, ticket.sender, hash, accepted) }
+        runCatching { gate?.accepted(transaction.chainId, ticket.sender, hash) }
     }
 
     private inline fun <T> queryNode(query: () -> T): T? = try {
