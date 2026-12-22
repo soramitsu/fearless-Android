@@ -8,8 +8,10 @@ import jp.co.soramitsu.common.data.storage.Preferences
  * delay, then a wait that starts at 30 seconds and doubles with each further
  * wrong PIN up to five minutes. Callers compare no PIN while a delay runs.
  *
- * The count is kept in preferences, so it survives restarts, and only the right
- * PIN, a biometric unlock or a newly saved PIN clear it. The limiter never
+ * A PIN counts as wrong before it is compared, in a write that has reached the
+ * file: see [start]. Killing the app during the check or right after it, or
+ * leaving the screen, therefore gives no free guess. Only the right PIN, a
+ * biometric unlock or a newly saved PIN clear the count. The limiter never
  * reads, changes or deletes the PIN or any wallet key.
  */
 class PinAttemptLimiter(
@@ -40,22 +42,63 @@ class PinAttemptLimiter(
         }
     }
 
-    /** Counts a PIN that was checked and did not match. Returns the delay before the next check. */
+    /**
+     * Must come before every comparison of a typed PIN. Counts that PIN as wrong already, or says that a delay is
+     * running and nothing may be compared. The caller then calls [reset] for the right PIN, [withdraw] if nothing could
+     * be compared, and nothing for a wrong PIN.
+     */
+    fun start(): PinAttempt {
+        synchronized(lock) {
+            val remaining = remainingDelayMillis()
+            if (remaining > 0L) return PinAttempt.Delayed(remaining)
+            registerFailure()
+            return PinAttempt.Counted(resets)
+        }
+    }
+
+    /**
+     * Counts one PIN as wrong and returns the delay before the next check. The count and the start of the delay reach
+     * the file in one write before this returns. If they cannot, for example because the phone's storage is full, this
+     * throws and the caller must compare nothing: an unwritten count is lost when the app is killed.
+     */
     fun registerFailure(): Long {
         synchronized(lock) {
             val previous = storedFailures()
             val failures = if (previous < Int.MAX_VALUE) previous + 1 else previous
             val delay = delayAfterFailures(failures)
-            if (delay > 0L) saveStart(DelayStart(clock.sinceBoot(), clock.wallClock())) else forgetStart()
-            preferences.putInt(PREFS_PIN_FAILED_ATTEMPTS, failures)
-            preferences.removeField(PREFS_LEGACY_LOCK_UNTIL_MS)
+            val start = if (delay > 0L) DelayStart(clock.sinceBoot(), clock.wallClock()) else null
+            check(store(failures, start)) { "The PIN attempt could not be stored" }
             return delay
         }
+    }
+
+    /**
+     * Takes back an [attempt] in which no PIN could be compared, such as when this device cannot read the stored one.
+     * It never takes back another attempt: after a [reset] the count no longer includes this one. If this write is lost,
+     * the count is one too high, never too low.
+     */
+    fun withdraw(attempt: PinAttempt.Counted) {
+        synchronized(lock) {
+            val failures = storedFailures()
+            if (attempt.resets == resets && failures > 0) store(failures - 1, start = null)
+        }
+    }
+
+    /** One write for the count and the start of its delay; true once it is on disk. */
+    private fun store(failures: Int, start: DelayStart?): Boolean {
+        val values = mutableMapOf<String, Any>()
+        if (failures > 0) values[PREFS_PIN_FAILED_ATTEMPTS] = failures
+        if (start != null) {
+            values[PREFS_DELAY_START_SINCE_BOOT_MS] = start.sinceBoot
+            values[PREFS_DELAY_START_WALL_CLOCK_MS] = start.wallClock
+        }
+        return preferences.replaceValuesDurably(values, LIMITER_KEYS - values.keys)
     }
 
     /** Clears the count after the right PIN, a biometric unlock or a newly saved PIN. */
     fun reset() {
         synchronized(lock) {
+            resets++
             preferences.removeField(PREFS_PIN_FAILED_ATTEMPTS)
             forgetStart()
             preferences.removeField(PREFS_LEGACY_LOCK_UNTIL_MS)
@@ -123,11 +166,17 @@ class PinAttemptLimiter(
 
         /** The end of a delay on the wall clock, as releases before this one stored it. */
         private const val PREFS_LEGACY_LOCK_UNTIL_MS = "prefs_pin_lock_until_ms"
+        private val LIMITER_KEYS = setOf(
+            PREFS_PIN_FAILED_ATTEMPTS, PREFS_DELAY_START_SINCE_BOOT_MS, PREFS_DELAY_START_WALL_CLOCK_MS, PREFS_LEGACY_LOCK_UNTIL_MS
+        )
         private const val MAX_DOUBLINGS = 16
         private const val MILLIS_IN_SECOND = 1_000L
 
         /** Limiters made in different places share one count, so their updates take one lock. */
         private val lock = Any()
+
+        /** How often the count was cleared in this process; an attempt older than that is no longer counted. */
+        private var resets = 0L
 
         fun delayAfterFailures(failures: Int): Long {
             if (failures < ATTEMPTS_WITHOUT_DELAY) return 0L
@@ -166,4 +215,13 @@ class PinAttemptLimiter(
             if (b < 0L) Long.MAX_VALUE else Long.MIN_VALUE
         }
     }
+}
+
+/** The answer of [PinAttemptLimiter.start]. */
+sealed interface PinAttempt {
+    /** Too many wrong PINs: nothing may be compared for [remainingMillis]. */
+    data class Delayed(val remainingMillis: Long) : PinAttempt
+
+    /** The PIN counts as wrong in storage; it may now be compared. */
+    class Counted internal constructor(internal val resets: Long) : PinAttempt
 }

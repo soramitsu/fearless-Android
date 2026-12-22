@@ -67,6 +67,11 @@ class PinAttemptLimiterTest {
             keysToRemove.forEach(::removeField)
             return true
         }
+        override fun replaceValuesDurably(valuesToPut: Map<String, Any>, keysToRemove: Set<String>): Boolean {
+            values.putAll(valuesToPut)
+            keysToRemove.forEach(::removeField)
+            return true
+        }
         override fun stringFlow(field: String, initialValueProducer: InitialValueProducer<String>?): Flow<String?> =
             flowOf(getString(field))
         override fun stringSetFlow(field: String, initialValueProducer: InitialValueProducer<Set<String>>?): Flow<Set<String>> =
@@ -458,6 +463,43 @@ class PinAttemptLimiterTest {
             executor.shutdownNow()
         }
         assertEquals(threads * perThread, preferences.values[FAILED_ATTEMPTS])
+    }
+
+    @Test
+    fun `an attempt is counted when it starts and refused while a delay runs`() {
+        val preferences = StoredPreferences()
+        val clock = TestClock()
+        val limiter = limiter(preferences, clock)
+        for (attempt in 1..5) {
+            assertTrue(limiter.start() is PinAttempt.Counted)
+            assertEquals(attempt, preferences.values[FAILED_ATTEMPTS])
+        }
+        assertEquals(PinAttempt.Delayed(30 * SECOND), limiter.start())
+        assertEquals("A refused check counts nothing", 5, preferences.values[FAILED_ATTEMPTS])
+        clock.pass(30 * SECOND)
+        assertTrue(limiter.start() is PinAttempt.Counted)
+        assertEquals(PinAttempt.Delayed(60 * SECOND), limiter.start())
+    }
+
+    @Test
+    fun `an attempt that compared nothing is taken back once and no other is`() {
+        val preferences = StoredPreferences(mapOf(FAILED_ATTEMPTS to 4))
+        val clock = TestClock()
+        val limiter = limiter(preferences, clock)
+        val fifth = limiter.start() as PinAttempt.Counted
+        assertEquals(30 * SECOND, limiter.remainingDelayMillis())
+        limiter.withdraw(fifth)
+        assertEquals(mapOf<String, Any>(FAILED_ATTEMPTS to 4), preferences.values)
+
+        val beforeReset = limiter.start() as PinAttempt.Counted
+        limiter.reset()
+        limiter.start()
+        limiter.withdraw(beforeReset)
+        assertEquals("The attempt after the right PIN stays counted", 1, preferences.values[FAILED_ATTEMPTS])
+
+        val only = StoredPreferences()
+        limiter(only, clock).run { withdraw(start() as PinAttempt.Counted) }
+        assertEquals(emptyMap<String, Any>(), only.values)
     }
 
     @Test

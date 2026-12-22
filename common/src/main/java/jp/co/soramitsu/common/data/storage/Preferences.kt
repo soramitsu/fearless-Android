@@ -118,6 +118,17 @@ interface Preferences {
         keysToRemove: Set<String>
     ): Boolean
 
+    /**
+     * Like [replaceStringsDurably] for the other types a preference may have: String, Int, Long, Float, Boolean and a
+     * set of strings. The whole change reaches the file in one write, or false is returned.
+     */
+    fun replaceValuesDurably(
+        valuesToPut: Map<String, Any>,
+        keysToRemove: Set<String>
+    ): Boolean {
+        error("Durable replacement of typed preferences is unavailable")
+    }
+
     fun stringFlow(
         field: String,
         initialValueProducer: InitialValueProducer<String>? = null
