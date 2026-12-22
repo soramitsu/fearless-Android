@@ -95,6 +95,23 @@ class BackupServiceTest {
     }
 
     @Test
+    fun `skips a copy with a damaged path instead of restoring another ethereum account`() = runBlocking<Unit> {
+        val address = mixed.expected.address
+        val whole = mixed.expected.copy(ethDerivationPath = "//44//60//0/0/1")
+        val encrypted = crypto.encryptAccount(whole, "password")
+        val path = requireNotNull(encrypted.encryptedEthDerivationPath)
+        val damaged = encrypted.copy(encryptedEthDerivationPath = path.dropLast(1) + if (path.last() == '0') '1' else '0')
+        storage.addAppFile(address, "old", mapper.mapEncryptedAccountToJson(encrypted), modifiedTime = 1)
+        storage.addAppFile(address, "new", mapper.mapEncryptedAccountToJson(damaged), modifiedTime = 2)
+
+        assertEquals(whole, service.importBackupAccount(address, "password"))
+
+        storage.appFiles.removeAll { it.fileId == "old" }
+        service.getBackupAccounts()
+        assertThrows(DecodingException::class.java) { runBlocking { service.importBackupAccount(address, "password") } }
+    }
+
+    @Test
     fun `import with a cold index lists once before failing`() = runBlocking<Unit> {
         storage.addAppFile(mixed.expected.address, "f1", mixed.content)
 
@@ -246,8 +263,8 @@ class BackupServiceTest {
         val restored = service.importBackupAccount(drifted.address, "password")
 
         assertEquals(drifted, restored)
-        assertEquals(setOf(BackupAccountType.SEED), service.restoringSecretTypes(restored))
-        assertEquals(setOf(BackupAccountType.PASSPHRASE, BackupAccountType.SEED), service.restoringSecretTypes(mixed.expected))
+        assertEquals(setOf(BackupAccountType.SEED, BackupAccountType.JSON), service.restoringSecretTypes(restored))
+        assertEquals(BackupAccountType.entries.toSet(), service.restoringSecretTypes(mixed.expected))
     }
 
     @Test
@@ -263,7 +280,7 @@ class BackupServiceTest {
         assertNull(restored.mnemonicPhrase)
         assertEquals(listOf(BackupAccountType.SEED, BackupAccountType.JSON), restored.backupAccountType)
         assertEquals(mixed.expected.seed, restored.seed)
-        assertEquals(setOf(BackupAccountType.SEED), service.restoringSecretTypes(restored))
+        assertEquals(setOf(BackupAccountType.SEED, BackupAccountType.JSON), service.restoringSecretTypes(restored))
     }
 
     @Test

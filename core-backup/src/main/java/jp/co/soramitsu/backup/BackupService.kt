@@ -234,8 +234,8 @@ class BackupService internal constructor(
     }
 
     /**
-     * Which of an imported backup's phrase and seed restore the wallet it is filed under; null when its
-     * address cannot be checked. Apps before this version uploaded both unchecked, so an importer
+     * Which of an imported backup's phrase, seed and JSON restore the wallet it is filed under; null when
+     * its address cannot be checked. Apps before this version uploaded them unchecked, so an importer
      * should skip one that restores another account and use the seed or JSON beside it.
      */
     suspend fun restoringSecretTypes(account: DecryptedBackupAccount): Set<BackupAccountType>? {
@@ -299,7 +299,7 @@ class BackupService internal constructor(
         return try {
             backupAccountCrypto.decryptAccount(encryptedBackupAccount, password)
         } catch (e: IllegalArgumentException) {
-            // The mapper rejected malformed files, so this is a SEED backup whose seeds did not open.
+            // The mapper rejected malformed files, so this is a SEED backup none of whose secrets opened.
             throw BackupWrongPasswordException(e)
         }
     }

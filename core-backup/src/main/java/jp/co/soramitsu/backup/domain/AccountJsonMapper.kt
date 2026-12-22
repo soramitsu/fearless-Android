@@ -32,8 +32,8 @@ internal class AccountJsonMapper(private val json: Json = backupJson()) {
         return copy(backupAccountType = listOf(BackupAccountType.PASSPHRASE.name.lowercase()))
     }
 
-    // Rejects files that BackupAccountCrypto would fail on for reasons other than the password, so
-    // that every failure left at decryption time means "wrong password".
+    // Rejects files whose layout BackupAccountCrypto cannot read, so that what is left at decryption
+    // time is a wrong password, or a field that the right password does not open.
     private fun requireDecryptable(account: EncryptedBackupAccount) {
         val types = account.backupAccountType.map { type ->
             BackupAccountType.entries.firstOrNull { it.name == type.uppercase() }

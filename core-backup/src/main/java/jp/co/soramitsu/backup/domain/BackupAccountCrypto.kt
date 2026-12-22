@@ -1,5 +1,6 @@
 package jp.co.soramitsu.backup.domain
 
+import jp.co.soramitsu.backup.domain.exceptions.DecodingException
 import jp.co.soramitsu.backup.domain.exceptions.DecryptionException
 import jp.co.soramitsu.backup.domain.models.BackupAccountType
 import jp.co.soramitsu.backup.domain.models.DecryptedBackupAccount
@@ -55,6 +56,11 @@ internal class BackupAccountCrypto {
         )
     }
 
+    /**
+     * Opens every encrypted field. A password that opens the phrase or a seed is the right one, so any other
+     * field it does not open is damaged: reported as a missing key or path, the backup would restore another
+     * account.
+     */
     fun decryptAccount(encryptedBackupAccount: EncryptedBackupAccount, password: String): DecryptedBackupAccount {
         val types = encryptedBackupAccount.backupAccountType
             .map {
@@ -74,22 +80,10 @@ internal class BackupAccountCrypto {
                 )
             }
 
-            val substrateSeed = encryptedSeed.substrateSeed?.let {
-                decrypt(it, password)
-            }
-
-            val ethSeed = encryptedSeed.ethSeed?.let {
-                decrypt(it, password)
-            }
-
-            if (substrateSeed == null && ethSeed == null) {
-                throw IllegalArgumentException(
-                    "${BackupAccountType.SEED} is selected but" +
-                            "ethSeed == null and substrateSeed == null"
-                )
-            }
-
-            seed = Seed(substrateSeed = substrateSeed, ethSeed = ethSeed)
+            seed = Seed(
+                substrateSeed = encryptedSeed.substrateSeed?.let { decrypt(it, password) },
+                ethSeed = encryptedSeed.ethSeed?.let { decrypt(it, password) }
+            )
         }
 
         var passphrase: String? = null
@@ -98,7 +92,16 @@ internal class BackupAccountCrypto {
                 "${BackupAccountType.PASSPHRASE} is selected but encryptedMnemonicPhrase is null"
             }
 
-            passphrase = decryptNotNull(encryptedMnemonic, password)
+            passphrase = decrypt(encryptedMnemonic, password)
+        }
+
+        val opened = passphrase != null || seed?.substrateSeed != null || seed?.ethSeed != null
+        if (!opened && types.contains(BackupAccountType.PASSPHRASE)) throw DecryptionException()
+        if (!opened && types.contains(BackupAccountType.SEED)) {
+            throw IllegalArgumentException(
+                "${BackupAccountType.SEED} is selected but" +
+                        "ethSeed == null and substrateSeed == null"
+            )
         }
 
         if (types.contains(BackupAccountType.JSON)) {
@@ -107,12 +110,17 @@ internal class BackupAccountCrypto {
             }
         }
 
-        val ethDerivationPath = encryptedBackupAccount.encryptedEthDerivationPath?.let {
-            decrypt(encryptedBackupAccount.encryptedEthDerivationPath, password)
-        }
+        val ethDerivationPath = encryptedBackupAccount.encryptedEthDerivationPath?.let { decrypt(it, password) }
+        val substrateDerivationPath = encryptedBackupAccount.encryptedSubstrateDerivationPath?.let { decrypt(it, password) }
 
-        val substrateDerivationPath = encryptedBackupAccount.encryptedSubstrateDerivationPath?.let {
-            decrypt(encryptedBackupAccount.encryptedSubstrateDerivationPath, password)
+        if (opened) {
+            if (types.contains(BackupAccountType.PASSPHRASE) && passphrase == null) throw damaged()
+            if (types.contains(BackupAccountType.SEED)) {
+                requireWhole(encryptedBackupAccount.encryptedSeed?.substrateSeed, seed?.substrateSeed)
+                requireWhole(encryptedBackupAccount.encryptedSeed?.ethSeed, seed?.ethSeed)
+            }
+            requireWhole(encryptedBackupAccount.encryptedSubstrateDerivationPath, substrateDerivationPath)
+            requireWhole(encryptedBackupAccount.encryptedEthDerivationPath, ethDerivationPath)
         }
 
         return DecryptedBackupAccount(
@@ -128,15 +136,18 @@ internal class BackupAccountCrypto {
         )
     }
 
+    /** An empty text also opens as null; its field is exactly as long as an empty message. */
+    private fun requireWhole(encrypted: String?, opened: String?) {
+        if (encrypted != null && opened == null && encrypted.fromHex().size != EMPTY_MESSAGE_SIZE) throw damaged()
+    }
+
+    private fun damaged() = DecodingException(IllegalArgumentException("A field does not open with the backup's password"))
+
     private fun encrypt(message: String, password: String): String {
         return XSalsa20Poly1305Cryptor.encrypt(
             ScryptKeyGenerator.generate(password.toByteArray()),
             message.toByteArray()
         ).toHexString()
-    }
-
-    private fun decryptNotNull(encryptedMessage: String, password: String): String {
-        return decrypt(encryptedMessage, password) ?: throw DecryptionException()
     }
 
     private fun decrypt(encryptedMessage: String, password: String): String? {
@@ -151,5 +162,10 @@ internal class BackupAccountCrypto {
         )?.let {
             String(it)
         }
+    }
+
+    private companion object {
+        /** salt 32, scrypt parameters 12, nonce 24, authenticator 16 (see AccountJsonMapper). */
+        const val EMPTY_MESSAGE_SIZE = 84
     }
 }
