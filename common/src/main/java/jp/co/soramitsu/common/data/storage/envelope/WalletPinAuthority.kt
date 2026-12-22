@@ -74,6 +74,7 @@ class WalletPinAuthority @Inject constructor(
                     } finally {
                         opening.key.close()
                     }
+                    alignLegacyPinQuietly(pin)
                     return PinVerification.CORRECT
                 }
 
@@ -274,6 +275,22 @@ class WalletPinAuthority @Inject constructor(
         val matches = isWalletPin(pin) &&
             MessageDigest.isEqual(checkNotNull(stored).toByteArray(Charsets.US_ASCII), pin.toByteArray(Charsets.US_ASCII))
         return if (matches) PinVerification.CORRECT else PinVerification.WRONG
+    }
+
+    /**
+     * A PIN change stores the wrap first and `pin_code` second, so one cut short in between leaves the old PIN
+     * there. It would answer again if the wrap were lost before anything is sealed, so the PIN that just opened
+     * the wrap replaces it. An unreadable `pin_code` answers to no PIN and stays as it is.
+     */
+    private fun alignLegacyPinQuietly(pin: String): Unit = synchronized(encryptedPreferences) {
+        try {
+            if (legacyPinHealth() == PinHealth.HEALTHY && verifyLegacy(pin) == PinVerification.WRONG) {
+                encryptedPreferences.savePinCodeDurably(pin)
+            }
+        } catch (failure: Exception) {
+            if (failure is InterruptedException) throw failure
+            // The wrap is the PIN check; the next unlock tries again.
+        }
     }
 
     /** The legacy `pin_code` alone, never the keyring's published health. */

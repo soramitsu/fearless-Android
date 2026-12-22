@@ -60,10 +60,10 @@ class WalletSecretKeyring(
         /** No keyring: the PIN is still the legacy `pin_code` preference, or none was set. */
         ABSENT,
 
-        /** A well-formed PIN wrap whose device factor still authenticates. */
+        /** A well-formed PIN wrap of the current SK whose device factor still authenticates. */
         USABLE,
 
-        /** A keyring whose PIN wrap can never open: malformed, or its device factor is gone or corrupt. */
+        /** A keyring whose PIN wrap can never open: malformed, of another SK, or its device factor is gone or corrupt. */
         UNUSABLE
     }
 
@@ -83,7 +83,9 @@ class WalletSecretKeyring(
     /** An unavailable device key propagates: that is "try again", never an unusable wrap. */
     fun pinWrapState(): PinWrapState {
         if (!exists()) return PinWrapState.ABSENT
+        val keyId = currentKeyId() ?: return PinWrapState.UNUSABLE
         val record = pinRecord()?.let(::parsePinWrapOrNull) ?: return PinWrapState.UNUSABLE
+        if (!record.keyIdMatches(keyId)) return PinWrapState.UNUSABLE
         return if (deviceFactorUsable(record.alias)) PinWrapState.USABLE else PinWrapState.UNUSABLE
     }
 
