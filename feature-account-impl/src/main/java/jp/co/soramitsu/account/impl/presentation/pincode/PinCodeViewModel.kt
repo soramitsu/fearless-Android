@@ -494,9 +494,10 @@ class PinCodeViewModel @Inject constructor(
     fun declineAuthWithBiometry() {
         pendingBiometricPin = null
         viewModelScope.launch {
-            biometricVault.acknowledgeInvalidation()
-            withContext(vaultDispatcher) { biometricVault.clear() }
+            // Biometrics are off before the question counts as answered: killed in between, the app asks again.
             interactor.setBiometricOff()
+            withContext(vaultDispatcher) { biometricVault.clear() }
+            biometricVault.acknowledgeInvalidation()
             authSuccess()
         }
     }
