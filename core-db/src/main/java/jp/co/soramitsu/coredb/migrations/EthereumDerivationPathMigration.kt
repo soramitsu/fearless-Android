@@ -721,6 +721,31 @@ class EthereumDerivationPathMigration internal constructor(
             return
         }
 
+        // An earlier attempt stored this key, but its database transaction rolled back.
+        fun isCorrectedRetry(): Boolean {
+            if (
+                secrets.ethereumDerivationPath != correctedPath ||
+                !ethereumKeypair.privateKey.contentEquals(correctedKeypair.privateKey) ||
+                !ethereumKeypair.publicKey.contentEquals(correctedKeypair.publicKey)
+            ) {
+                return false
+            }
+            walletRootSecretValidation.validateEthereum(
+                encoded = EthereumSecrets(
+                    entropy = secrets.entropy,
+                    seed = ethereumKeypair.privateKey,
+                    ethereumKeypair = ethereumKeypair,
+                    ethereumDerivationPath =
+                        secrets.ethereumDerivationPath
+                ).toHexString(),
+                expectedPublicKey = correctedKeypair.publicKey,
+                expectedAddress = correctedAddress
+            ).requireVerifiedRecovery()
+            return true
+        }
+        // A wallet that had no Ethereum key then has no identity to compare with yet.
+        if (account.ethereumPublicKey == null && account.ethereumAddress == null && isCorrectedRetry()) return
+
         val expectedPublicKey = account.ethereumPublicKey
             ?: throw WalletPublicIdentityIntegrityException(
                 "A DB31 Ethereum secret has no durable public key"
@@ -748,28 +773,7 @@ class EthereumDerivationPathMigration internal constructor(
             "A DB31 Ethereum public key does not match its address"
         )
 
-        val isCorrectedRetry =
-            secrets.ethereumDerivationPath == correctedPath &&
-                ethereumKeypair.privateKey.contentEquals(
-                    correctedKeypair.privateKey
-                ) &&
-                ethereumKeypair.publicKey.contentEquals(
-                    correctedKeypair.publicKey
-                )
-        if (isCorrectedRetry) {
-            walletRootSecretValidation.validateEthereum(
-                encoded = EthereumSecrets(
-                    entropy = secrets.entropy,
-                    seed = ethereumKeypair.privateKey,
-                    ethereumKeypair = ethereumKeypair,
-                    ethereumDerivationPath =
-                        secrets.ethereumDerivationPath
-                ).toHexString(),
-                expectedPublicKey = correctedKeypair.publicKey,
-                expectedAddress = correctedAddress
-            ).requireVerifiedRecovery()
-            return
-        }
+        if (isCorrectedRetry()) return
 
         if (!ethereumKeypair.publicKey.contentEquals(expectedPublicKey)) {
             throw EthereumDerivationPathSecretCorruptionException(
