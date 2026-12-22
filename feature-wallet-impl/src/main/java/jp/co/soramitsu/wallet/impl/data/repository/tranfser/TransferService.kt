@@ -105,7 +105,7 @@ class TransferServiceProvider(
                 accountRepository = accountRepository,
                 client = bitcoinIndexerClient,
                 quotes = quoteStore,
-                executor = NativeSendExecutor(requireNotNull(sendJournal)),
+                executor = NativeSendExecutor(requireNotNull(sendJournal), onPaymentReleased),
                 pausePolicy = sendPausePolicy,
                 wrappedAccounts = wrappedAccounts
             )

@@ -111,7 +111,7 @@ class BitcoinBroadcastOutcomeTest {
         suspend fun state(status: BitcoinEsploraTxStatus?, vararg spends: BitcoinEsploraOutspend?): BitcoinPaymentState {
             val coins = spends.indices.map { BitcoinCoin("%02x".format(it + 1).repeat(32), it.toLong()) }
             val api = object : BitcoinIndexerApi by Unused {
-                override suspend fun getTransactionStatus(url: String) = status ?: throw http(404)
+                override suspend fun getTransaction(url: String) = BitcoinEsploraTransaction(TXID, status ?: throw http(404))
                 override suspend fun getOutspend(url: String): BitcoinEsploraOutspend {
                     val coin = coins.single { url == "https://node.example/tx/${it.txid}/outspend/${it.vout}" }
                     return spends[coins.indexOf(coin)] ?: throw http(400)
@@ -146,7 +146,7 @@ class BitcoinBroadcastOutcomeTest {
         override suspend fun getAddress(url: String): BitcoinEsploraAddress = error(url)
         override suspend fun getUtxos(url: String): List<BitcoinEsploraUtxo> = error(url)
         override suspend fun getTransactions(url: String): List<BitcoinEsploraTransaction> = error(url)
-        override suspend fun getTransactionStatus(url: String): BitcoinEsploraTxStatus = error(url)
+        override suspend fun getTransaction(url: String): BitcoinEsploraTransaction = error(url)
         override suspend fun getFeeEstimates(url: String): Map<String, Double> = error(url)
         override suspend fun getOutspend(url: String): BitcoinEsploraOutspend = error(url)
         override suspend fun broadcastTransaction(url: String, body: RequestBody): String = error(url)

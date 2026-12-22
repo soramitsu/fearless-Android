@@ -1,3 +1,7 @@
+## Android Bitcoin payment that every service refused — 23 December 2026
+
+A Bitcoin payment that every service refused, or whose coin another transaction spent in a block, is now released, and its history row closes. The app asked a service for the status of a transaction, and blockstream.info and mempool.space answer that with "not confirmed" also for a transaction that they do not have. So the app never learned that a payment was unknown to them, and the two releases that were added on 21 December never happened with the real services: the payment stayed pending and refused every later Bitcoin payment of the account. It now asks for the transaction itself, which a service answers with "not found", as the iOS app does.
+
 ## Android first TON transfer expires — 22 December 2026
 
 The first TON transfer of a wallet now expires on the network after 150 seconds, like every later one. It was signed as valid until the year 2106, while the app's own record said 150 seconds. A wallet's first message has seqno 0. When the account is deleted later, for example by a "send all" of another app with the same words, its seqno starts at 0 again. Once such a wallet had TON again, anyone who kept that first message, its recipient for one, could hand it to the network once more and be paid a second time. A first payment that was reported as not verifiable could also still land much later. TON Connect messages and transfers after the first one always had their expiry. A second helper that wrote a first message without an expiry was called by nothing and is deleted.

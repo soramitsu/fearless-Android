@@ -22,13 +22,15 @@ class BitcoinIndexerClientTest {
         val api = FakeBitcoinIndexerApi()
         val client = RetrofitBitcoinIndexerClient(api)
         assertEquals(true, client.transactionStatus(TXID, baseUrl = "http://localhost:18300")?.confirmed)
-        assertEquals("http://localhost:18300/tx/$TXID/status", api.lastUrl)
+        assertEquals("http://localhost:18300/tx/$TXID", api.lastUrl)
         assertEquals(false, client.outspend(TXID, 1, baseUrl = "http://localhost:18300").spent)
         assertEquals("http://localhost:18300/tx/$TXID/outspend/1", api.lastUrl)
-        val malformed = object : BitcoinIndexerApi by api {
-            override suspend fun getTransactionStatus(url: String) = BitcoinEsploraTxStatus(true)
+        // A block that is not named proves nothing, and neither does what a service says about another transaction.
+        for (malformed in listOf(BitcoinEsploraTransaction(TXID, BitcoinEsploraTxStatus(true)),
+            BitcoinEsploraTransaction("22".repeat(32), BitcoinEsploraTxStatus(false)))) {
+            val service = object : BitcoinIndexerApi by api { override suspend fun getTransaction(url: String) = malformed }
+            assertThrows(IllegalArgumentException::class.java) { runBlocking { RetrofitBitcoinIndexerClient(service).transactionStatus(TXID) } }
         }
-        assertThrows(IllegalArgumentException::class.java) { runBlocking { RetrofitBitcoinIndexerClient(malformed).transactionStatus(TXID) } }
         assertThrows(IllegalArgumentException::class.java) { runBlocking { client.transactionStatus("../other") } }
         Unit
     }
@@ -141,9 +143,9 @@ class BitcoinIndexerClientTest {
         var lastRequestBody: RequestBody? = null
             private set
 
-        override suspend fun getTransactionStatus(url: String): BitcoinEsploraTxStatus {
+        override suspend fun getTransaction(url: String): BitcoinEsploraTransaction {
             lastUrl = url
-            return BitcoinEsploraTxStatus(true, TXID, 1, 1234)
+            return BitcoinEsploraTransaction(TXID, BitcoinEsploraTxStatus(true, TXID, 1, 1234))
         }
 
         override suspend fun getOutspend(url: String): BitcoinEsploraOutspend {

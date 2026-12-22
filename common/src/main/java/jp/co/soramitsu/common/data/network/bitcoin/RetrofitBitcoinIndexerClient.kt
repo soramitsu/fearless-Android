@@ -33,12 +33,15 @@ class RetrofitBitcoinIndexerClient(
         providers.execute(endpoints(network, baseUrl)) { api.getFeeEstimates(BitcoinIndexerRoutes.feeEstimatesUrl(network, it)) }
 
     override suspend fun transactionStatus(txid: String, network: BitcoinIndexerRoutes.Network, baseUrl: String?): BitcoinEsploraTxStatus? {
-        require(Regex("^[0-9a-f]{64}$").matches(txid))
+        require(BitcoinIndexerRoutes.normalizeTxid(txid) == txid)
         return providers.execute(endpoints(network, baseUrl)) { endpoint ->
             try {
-                api.getTransactionStatus("$endpoint/tx/$txid/status").also { require(!it.confirmed || it.namesItsBlock()) }
+                // Never "/status": for a transaction that it does not have a service answers that with 200, unconfirmed.
+                val transaction = api.getTransaction("$endpoint/tx/$txid")
+                require(transaction.txid == txid && (!transaction.status.confirmed || transaction.status.namesItsBlock()))
+                transaction.status
             } catch (error: HttpException) {
-                if (error.code() == 404) null else throw error
+                if (error.code() == HTTP_NOT_FOUND) null else throw error
             }
         }
     }
@@ -130,6 +133,7 @@ class RetrofitBitcoinIndexerClient(
     private companion object {
         val TEXT_PLAIN_MEDIA_TYPE = "text/plain".toMediaType()
         val HTTP_CLIENT_ERRORS = 400..499
+        const val HTTP_NOT_FOUND = 404
         const val HTTP_REQUEST_TIMEOUT = 408
         const val HTTP_TOO_MANY_REQUESTS = 429
         val ALREADY_KNOWN = listOf("already", "same-nonwitness-data")

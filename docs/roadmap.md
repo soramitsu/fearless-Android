@@ -1,3 +1,7 @@
+## Bitcoin payment that every service refused — 23 December 2026
+
+With one Bitcoin testnet wallet on two devices, prepare a payment on both, send it on the first one, wait for a block and then confirm the other. Check that the second device says that the network refused it, and that its next payment sends. Repeat with the second device's answer cut off just after the broadcast: check that the next confirmation says that another transaction spent its coins, that its history row says failed, and that the one after that sends.
+
 ## First TON transfer expires — 22 December 2026
 
 With a new TON testnet wallet, send TON once and keep the message's BOC from the proxy. Send all in another app with the option that deletes the account, wait three minutes, fund the wallet again and post the kept BOC. Check that the network refuses it and the balance stays. Check that the first transfer of a new wallet still deploys it.

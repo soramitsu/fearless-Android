@@ -25,7 +25,7 @@ class EsploraServices {
     /** Takes the broadcasts to its host in place of [onBroadcast], over a real connection. */
     var servers: Map<String, DroppingServer> = emptyMap()
 
-    /** JSON by path below the API's root; everything else is 404. */
+    /** JSON by path below the API's root. What is not here gets [unknown]'s answer. */
     val found = mutableMapOf<String, String>()
 
     val client: BitcoinIndexerClient = RetrofitBitcoinIndexerClient(
@@ -50,19 +50,32 @@ class EsploraServices {
             broadcasts += request.url.host to Buffer().also { requireNotNull(request.body).writeTo(it) }.readUtf8()
             onBroadcast(request.url.host)
         } else {
-            found[path]?.let { 200 to it } ?: (404 to "Transaction not found")
+            found[path]?.let { 200 to it } ?: unknown(path)
         }
         return Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(code).message("reply").body(body.toResponseBody()).build()
     }
 
-    fun confirm(txid: String) { found["/tx/$txid/status"] = CONFIRMED }
+    /** blockstream.info and mempool.space, asked on 23 December 2026 for a transaction that does not exist: only its own path says so. */
+    private fun unknown(path: String): Pair<Int, String> = when {
+        path.endsWith("/status") -> 200 to UNCONFIRMED
+        "/outspend/" in path -> 200 to """{"spent":false}"""
+        else -> 404 to "Transaction not found"
+    }
+
+    /** Every service has [txid] now, in its mempool or in a block. */
+    fun list(txid: String, confirmed: Boolean) {
+        val status = if (confirmed) CONFIRMED else UNCONFIRMED
+        found["/tx/$txid"] = """{"txid":"$txid","version":2,"locktime":0,"vin":[],"vout":[],"size":222,"weight":561,"fee":282,"status":$status}"""
+        found["/tx/$txid/status"] = status
+    }
 
     fun spend(coin: String, vout: Long, by: String, confirmed: Boolean) {
-        found["/tx/$coin/outspend/$vout"] = """{"spent":true,"txid":"$by","vin":0,"status":${if (confirmed) CONFIRMED else """{"confirmed":false}"""}}"""
+        found["/tx/$coin/outspend/$vout"] = """{"spent":true,"txid":"$by","vin":0,"status":${if (confirmed) CONFIRMED else UNCONFIRMED}}"""
     }
 
     companion object {
         val REFUSED = 400 to """sendrawtransaction RPC error: {"code":-25,"message":"bad-txns-inputs-missingorspent"}"""
+        private const val UNCONFIRMED = """{"confirmed":false}"""
         private val CONFIRMED = """{"confirmed":true,"block_height":800000,"block_hash":"${"00".repeat(32)}","block_time":1700000000}"""
     }
 }

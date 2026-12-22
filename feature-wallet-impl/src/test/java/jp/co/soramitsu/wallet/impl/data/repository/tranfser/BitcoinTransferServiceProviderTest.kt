@@ -1213,13 +1213,16 @@ class BitcoinTransferServiceProviderTest {
     ) {
         private val chain = bitcoinChain()
         val scope = "$walletId:${chain.id.length}:${chain.id}"
+
+        /** The payments whose history rows were closed, and whether as failed. */
+        val closed = mutableListOf<Pair<String, Boolean>>()
         private val service = provider(accountRepository(bitcoinMetaAccount(chain).copy(id = walletId), MNEMONIC),
             bitcoinIndexerClient = object : BitcoinIndexerClient by services.client {
                 private val quotes = FakeBitcoinIndexerClient()
                 override suspend fun address(address: String, network: BitcoinIndexerRoutes.Network, baseUrl: String?) = quotes.address(address, network, baseUrl)
                 override suspend fun utxos(address: String, network: BitcoinIndexerRoutes.Network, baseUrl: String?) = quotes.utxos(address, network, baseUrl)
                 override suspend fun feeEstimates(network: BitcoinIndexerRoutes.Network, baseUrl: String?) = quotes.feeEstimates(network, baseUrl)
-            }, journal = journal).provide(chain)
+            }, journal = journal, onPaymentReleased = { payment, failed -> closed += payment.transactionId to failed }).provide(chain)
         fun review(amount: String = "0.0005") =
             Transfer(MAINNET_ADDRESS, MAINNET_RECIPIENT, BigDecimal(amount), chain.assets.single(), quoteId = UUID.randomUUID().toString())
         suspend fun send(intent: Transfer = review()) = runCatching { service.transfer(intent.copy(estimateFee = service.getTransferFee(intent))) }
@@ -1267,7 +1270,7 @@ class BitcoinTransferServiceProviderTest {
         }
         // Every service refused it, but one lists it: it is out.
         val seen = BitcoinSender(EsploraServices())
-        seen.services.onBroadcast = { seen.services.found["/tx/${seen.record!!.transactionId}/status"] = """{"confirmed":false}"""; EsploraServices.REFUSED }
+        seen.services.onBroadcast = { seen.services.list(seen.record!!.transactionId, confirmed = false); EsploraServices.REFUSED }
         val listed = seen.send().getOrThrow()
         assertEquals(listed, seen.record?.transactionId); assertEquals(PendingWalletSend.State.Pending, seen.record?.state)
     }
@@ -1321,7 +1324,7 @@ class BitcoinTransferServiceProviderTest {
             val before = services.broadcasts.size
             val released = wallet.send(wallet.review("0.0004")).sendError
             assertEquals("PRIOR_PAYMENT_REPLACED", released?.code?.name); assertEquals(lost, released?.transactionId)
-            assertNull(recorded.record); assertEquals(before, services.broadcasts.size)
+            assertNull(recorded.record); assertEquals(before, services.broadcasts.size); assertEquals(listOf(lost to true), wallet.closed)
             services.found.clear()
             services.onBroadcast = { 200 to requireNotNull(wallet.record).transactionId }
             assertEquals(wallet.send(wallet.review("0.0004")).getOrThrow(), wallet.record?.transactionId)
@@ -1435,7 +1438,8 @@ class BitcoinTransferServiceProviderTest {
         currentChain: (suspend (String) -> Chain)? = null,
         quoteStore: NativeSendQuoteStore = NativeSendQuoteStore(),
         journal: WalletSendJournal = testJournal(),
-        wrappedAccounts: jp.co.soramitsu.wallet.impl.data.BitcoinWrappedAccounts? = null
+        wrappedAccounts: jp.co.soramitsu.wallet.impl.data.BitcoinWrappedAccounts? = null,
+        onPaymentReleased: suspend (PendingWalletSend, Boolean) -> Unit = { _, _ -> }
     ): TransferServiceProvider {
         return TransferServiceProvider(
             substrateSource = mock(SubstrateRemoteSource::class.java),
@@ -1452,7 +1456,8 @@ class BitcoinTransferServiceProviderTest {
             sendJournal = journal,
             currentChain = currentChain,
             wrappedAccounts = wrappedAccounts,
-            quoteStore = quoteStore
+            quoteStore = quoteStore,
+            onPaymentReleased = onPaymentReleased
         )
     }
 
