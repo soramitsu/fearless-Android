@@ -1,5 +1,7 @@
 package jp.co.soramitsu.irohaconnect.impl.domain
 
+import jp.co.soramitsu.common.utils.IrohaKeyAlgorithm
+import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectAccountKey
 import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectAppPayload
 import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectControl
 import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectCrypto
@@ -13,7 +15,9 @@ import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectLink
 import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectNetwork
 import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectPermissions
 import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectRelay
+import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectSessionShare
 import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectWalletPayload
+import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectWalletSignature
 import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectWire
 import jp.co.soramitsu.irohaconnect.impl.review.IrohaConnectTransactionErrorCode
 import jp.co.soramitsu.irohaconnect.impl.review.IrohaConnectTransactionException
@@ -43,7 +47,8 @@ class IrohaConnectService(
     private val accountProvider: IrohaConnectAccountProvider,
     private val now: () -> Long = System::currentTimeMillis,
     private val makeRequestId: () -> String = { IrohaConnectEncoding.hex(IrohaConnectCrypto.randomBytes(16)) },
-    private val makeWalletKeyPair: () -> Pair<ByteArray, ByteArray> = IrohaConnectCrypto::x25519KeyPair,
+    /** Test seam for the protocol vectors: the coins of the session's key agreement. Null draws fresh ones. */
+    private val agreementEntropy: () -> ByteArray? = { null },
     private val makePingNonce: () -> Long = {
         IrohaConnectCrypto.randomBytes(4).fold(0L) { acc, byte -> (acc shl 8) or (byte.toLong() and 0xff) }
     },
@@ -76,9 +81,9 @@ class IrohaConnectService(
     private class ApprovalDraft(
         val session: Session,
         val account: IrohaConnectAccount,
+        val accountKey: IrohaConnectAccountKey,
         val permissionsField: ByteArray,
-        val walletPrivateKey: ByteArray,
-        val walletPublicKey: ByteArray,
+        val share: IrohaConnectSessionShare,
         val preimage: ByteArray
     )
 
@@ -160,29 +165,30 @@ class IrohaConnectService(
             val account = state.value.accounts.firstOrNull { it.address == accountId }
                 ?: throw IrohaConnectActionException(IrohaConnectActionError.ACCOUNT_UNAVAILABLE)
             val permissionsField = current.permissionsField ?: throw IrohaConnectActionException(IrohaConnectActionError.NOT_AVAILABLE)
-            val (walletPrivateKey, walletPublicKey) = makeWalletKeyPair()
-            if (walletPrivateKey.size != 32 || walletPublicKey.size != 32) {
-                walletPrivateKey.fill(0)
-                throw IrohaConnectActionException(IrohaConnectActionError.NOT_AVAILABLE)
-            }
+            val link = current.link
+            val accountKey = IrohaConnectAccountKey(IrohaKeyAlgorithm.ED25519, IrohaConnectEncoding.unhex(account.publicKeyHex))
+            val share = link.agreement.agree(link.appPublicKey, link.sidBytes, agreementEntropy())
             // The approval stays with the account's controller key; its preimage is wallet-built, never dApp bytes.
             val preimage = IrohaConnectWire.approvalPreimage(
-                sidBytes = current.link.sidBytes,
-                networkIdBytes = current.link.networkIdBytes,
-                appPublicKey = current.link.appPublicKey,
-                walletPublicKey = walletPublicKey,
+                agreement = link.agreement,
+                sidBytes = link.sidBytes,
+                networkIdBytes = link.networkIdBytes,
+                appPublicKey = link.appPublicKey,
+                walletShare = share.walletShare,
                 accountId = account.address,
+                accountKey = accountKey,
                 permissionsField = permissionsField,
-                relayToken = current.link.relayToken
+                relayToken = link.relayToken
             )
-            ApprovalDraft(current, account, permissionsField, walletPrivateKey, walletPublicKey, preimage)
+            ApprovalDraft(current, account, accountKey, permissionsField, share, preimage)
         }
         try {
             val signed = accountProvider.sign(draft.account, draft.session.link.profile.networkPrefix, draft.preimage)
             if (signed.publicKeyHex != draft.account.publicKeyHex) throw IrohaConnectActionException(IrohaConnectActionError.KEY_MISMATCH)
             action { sendApproval(draft, signed.signature) }
         } finally {
-            draft.walletPrivateKey.fill(0)
+            // Once the approval is sent, the session owns the keys and wipes them when it ends.
+            if (draft.session.keys !== draft.share.keys) draft.share.keys.wipe()
         }
     }
 
@@ -191,35 +197,31 @@ class IrohaConnectService(
         if (session !== current || state.value.phase != IrohaConnectPhase.SESSION_APPROVAL) {
             throw IrohaConnectActionException(IrohaConnectActionError.NOT_AVAILABLE)
         }
-        var keys: IrohaConnectDirectionKeys? = IrohaConnectWire.deriveDirectionKeys(draft.walletPrivateKey, current.link.appPublicKey, current.link.sidBytes)
-        try {
-            send(
-                IrohaConnectWire.encodeApproveFrame(
-                    sidBytes = current.link.sidBytes,
-                    sequence = current.walletSequence,
-                    walletPublicKey = draft.walletPublicKey,
-                    accountId = draft.account.address,
-                    permissionsField = draft.permissionsField,
-                    signature = signature
-                )
+        send(
+            IrohaConnectWire.encodeApproveFrame(
+                agreement = current.link.agreement,
+                sidBytes = current.link.sidBytes,
+                sequence = current.walletSequence,
+                walletShare = draft.share.walletShare,
+                accountId = draft.account.address,
+                accountKey = draft.accountKey,
+                permissionsField = draft.permissionsField,
+                signature = IrohaConnectWalletSignature(IrohaKeyAlgorithm.ED25519, signature)
             )
-            current.walletSequence += 1
-            current.keys = keys
-            keys = null
-            selectedAccount = draft.account
-            publish(
-                state.value.copy(
-                    phase = IrohaConnectPhase.CONNECTED,
-                    selectedAccountId = draft.account.address,
-                    failure = null,
-                    notice = null,
-                    session = state.value.session?.copy(connectedAt = now())
-                )
+        )
+        current.walletSequence += 1
+        current.keys = draft.share.keys
+        selectedAccount = draft.account
+        publish(
+            state.value.copy(
+                phase = IrohaConnectPhase.CONNECTED,
+                selectedAccountId = draft.account.address,
+                failure = null,
+                notice = null,
+                session = state.value.session?.copy(connectedAt = now())
             )
-            scheduleKeepAlive()
-        } finally {
-            keys?.wipe()
-        }
+        )
+        scheduleKeepAlive()
     }
 
     suspend fun rejectSession() = action {
@@ -245,7 +247,7 @@ class IrohaConnectService(
             if (signed.publicKeyHex != request.account.publicKeyHex) throw IrohaConnectActionException(IrohaConnectActionError.KEY_MISMATCH)
             action {
                 if (pending !== request || session !== current) throw IrohaConnectActionException(IrohaConnectActionError.NOT_AVAILABLE)
-                sendEncrypted(IrohaConnectWalletPayload.SignResultOk(signed.signature))
+                sendEncrypted(IrohaConnectWalletPayload.SignResultOk(IrohaConnectWalletSignature(IrohaKeyAlgorithm.ED25519, signed.signature)))
                 clearPending()
                 publishConnected()
             }
@@ -369,7 +371,7 @@ class IrohaConnectService(
     private suspend fun onFrame(bytes: ByteArray) {
         try {
             val current = session ?: error("The IrohaConnect session is unavailable")
-            val frame = IrohaConnectWire.decodeFrame(bytes, current.link.sidBytes)
+            val frame = IrohaConnectWire.decodeFrame(bytes, current.link.sidBytes, current.link.agreement)
             if (frame is IrohaConnectFrame.Control && frame.control is IrohaConnectControl.ServerEvent) {
                 // Torii numbers its own events independently of either peer.
                 if (frame.sequence != current.serverSequence + 1) protocolError("out-of-order relay event")
@@ -603,7 +605,7 @@ class IrohaConnectService(
     private fun sendEncrypted(payload: IrohaConnectWalletPayload) {
         val current = requireSession()
         val keys = current.keys ?: throw IrohaConnectActionException(IrohaConnectActionError.NOT_AVAILABLE)
-        send(IrohaConnectWire.sealEnvelope(keys.walletKey, current.link.sidBytes, current.walletSequence, payload))
+        send(IrohaConnectWire.sealEnvelope(current.link.agreement, keys.walletKey, current.link.sidBytes, current.walletSequence, payload))
         current.walletSequence += 1
     }
 

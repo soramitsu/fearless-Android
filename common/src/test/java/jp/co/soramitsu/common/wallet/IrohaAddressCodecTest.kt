@@ -3,9 +3,12 @@ package jp.co.soramitsu.common.wallet
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import jp.co.soramitsu.common.model.UniversalWalletRegistry
+import jp.co.soramitsu.common.utils.IrohaAccountId
 import jp.co.soramitsu.common.utils.IrohaAddressCodec
 import jp.co.soramitsu.common.utils.IrohaAddressCodec.ErrorCode
 import jp.co.soramitsu.common.utils.IrohaAddressCodec.IrohaAddressException
+import jp.co.soramitsu.common.utils.IrohaDataModel
+import jp.co.soramitsu.common.utils.IrohaKeyAlgorithm
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -22,8 +25,14 @@ class IrohaAddressCodecTest {
             val taira = iroha.getAsJsonObject("taira")
             val nexus = iroha.getAsJsonObject("nexus")
 
-            assertEquals(taira["canonicalHex"].asString, IrohaAddressCodec.canonicalHex(taira["publicKeyHex"].asString))
-            assertEquals(nexus["canonicalHex"].asString, IrohaAddressCodec.canonicalHex(nexus["publicKeyHex"].asString))
+            assertEquals(
+                taira["canonicalHex"].asString,
+                IrohaAddressCodec.canonicalHex(taira["publicKeyHex"].asString, IrohaDataModel.COMMITTED)
+            )
+            assertEquals(
+                nexus["canonicalHex"].asString,
+                IrohaAddressCodec.canonicalHex(nexus["publicKeyHex"].asString, IrohaDataModel.KEYED)
+            )
             assertEquals(
                 taira["i105"].asString,
                 IrohaAddressCodec.encode(taira["publicKeyHex"].asString, UniversalWalletRegistry.taira.chainDiscriminant)
@@ -38,8 +47,11 @@ class IrohaAddressCodecTest {
                     chainDiscriminant = UniversalWalletRegistry.taira.chainDiscriminant,
                     network = IrohaAddressCodec.NetworkKind.TAIRA,
                     canonicalHex = taira["canonicalHex"].asString,
-                    publicKeyHex = taira["publicKeyHex"].asString,
-                    i105 = taira["i105"].asString
+                    publicKeyHex = null,
+                    i105 = taira["i105"].asString,
+                    dataModel = IrohaDataModel.COMMITTED,
+                    accountClass = IrohaAccountId.AccountClass.SINGLE,
+                    algorithm = IrohaKeyAlgorithm.ED25519
                 ),
                 IrohaAddressCodec.parse(taira["i105"].asString, UniversalWalletRegistry.taira.chainDiscriminant)
             )
@@ -49,10 +61,19 @@ class IrohaAddressCodecTest {
                     network = IrohaAddressCodec.NetworkKind.NEXUS,
                     canonicalHex = nexus["canonicalHex"].asString,
                     publicKeyHex = nexus["publicKeyHex"].asString,
-                    i105 = nexus["i105"].asString
+                    i105 = nexus["i105"].asString,
+                    dataModel = IrohaDataModel.KEYED,
+                    accountClass = IrohaAccountId.AccountClass.SINGLE,
+                    algorithm = IrohaKeyAlgorithm.ED25519
                 ),
                 IrohaAddressCodec.parse(nexus["i105"].asString, UniversalWalletRegistry.nexus.chainDiscriminant)
             )
+            val retired = taira.getAsJsonObject("retired")["i105"].asString
+            assertEquals(
+                retired,
+                IrohaAddressCodec.encode(taira["publicKeyHex"].asString, UniversalWalletRegistry.taira.chainDiscriminant, IrohaDataModel.KEYED)
+            )
+            assertError(ErrorCode.ERR_INVALID_NORM_VERSION) { IrohaAddressCodec.parse(retired) }
         }
     }
 
@@ -96,10 +117,10 @@ class IrohaAddressCodecTest {
     @Test
     fun `supports canonical custom numeric prefixes only`() {
         val publicKeyHex = loadVectors().first().getAsJsonObject("expected").getAsJsonObject("iroha").getAsJsonObject("taira")["publicKeyHex"].asString
-        val custom = IrohaAddressCodec.encode(publicKeyHex, 42)
+        val custom = IrohaAddressCodec.encode(publicKeyHex, 42, IrohaDataModel.KEYED)
 
         assertTrue(custom.startsWith("n42"))
-        assertEquals(IrohaAddressCodec.NetworkKind.CUSTOM, IrohaAddressCodec.parse(custom, 42).network)
+        assertEquals(IrohaAddressCodec.NetworkKind.CUSTOM, IrohaAddressCodec.parse(custom, 42, IrohaDataModel.KEYED).network)
         assertError(ErrorCode.ERR_UNEXPECTED_NETWORK_PREFIX) {
             IrohaAddressCodec.parse(custom, UniversalWalletRegistry.taira.chainDiscriminant)
         }
@@ -121,33 +142,33 @@ class IrohaAddressCodecTest {
     }
 
     @Test
-    fun `rejects checksum-valid payloads outside single-key Ed25519 shape`() {
-        val canonicalHex = loadVectors().first().getAsJsonObject("expected").getAsJsonObject("iroha").getAsJsonObject("taira")["canonicalHex"].asString
-        val tairaDiscriminant = UniversalWalletRegistry.taira.chainDiscriminant
+    fun `rejects checksum-valid keyed payloads outside single-key Ed25519 shape`() {
+        val canonicalHex = loadVectors().first().getAsJsonObject("expected").getAsJsonObject("iroha").getAsJsonObject("nexus")["canonicalHex"].asString
+        val nexusDiscriminant = UniversalWalletRegistry.nexus.chainDiscriminant
 
         assertError(ErrorCode.ERR_INVALID_HEADER_VERSION) {
-            IrohaAddressCodec.parse(IrohaAddressCodec.encodeCanonicalHex("0x22${canonicalHex.drop(4)}", tairaDiscriminant))
+            IrohaAddressCodec.parse(IrohaAddressCodec.encodeCanonicalHex("0x22${canonicalHex.drop(4)}", nexusDiscriminant))
         }
         assertError(ErrorCode.ERR_INVALID_NORM_VERSION) {
-            IrohaAddressCodec.parse(IrohaAddressCodec.encodeCanonicalHex("0x00${canonicalHex.drop(4)}", tairaDiscriminant))
+            IrohaAddressCodec.parse(IrohaAddressCodec.encodeCanonicalHex("0x00${canonicalHex.drop(4)}", nexusDiscriminant))
         }
         assertError(ErrorCode.ERR_UNKNOWN_ADDRESS_CLASS) {
-            IrohaAddressCodec.parse(IrohaAddressCodec.encodeCanonicalHex("0x12${canonicalHex.drop(4)}", tairaDiscriminant))
+            IrohaAddressCodec.parse(IrohaAddressCodec.encodeCanonicalHex("0x12${canonicalHex.drop(4)}", nexusDiscriminant))
         }
         assertError(ErrorCode.ERR_UNEXPECTED_EXTENSION_FLAG) {
-            IrohaAddressCodec.parse(IrohaAddressCodec.encodeCanonicalHex("0x03${canonicalHex.drop(4)}", tairaDiscriminant))
+            IrohaAddressCodec.parse(IrohaAddressCodec.encodeCanonicalHex("0x03${canonicalHex.drop(4)}", nexusDiscriminant))
         }
         assertError(ErrorCode.ERR_UNKNOWN_CONTROLLER_TAG) {
-            IrohaAddressCodec.parse(IrohaAddressCodec.encodeCanonicalHex("${canonicalHex.take(4)}01${canonicalHex.drop(6)}", tairaDiscriminant))
+            IrohaAddressCodec.parse(IrohaAddressCodec.encodeCanonicalHex("${canonicalHex.take(4)}01${canonicalHex.drop(6)}", nexusDiscriminant))
         }
         assertError(ErrorCode.ERR_UNKNOWN_CURVE) {
-            IrohaAddressCodec.parse(IrohaAddressCodec.encodeCanonicalHex("${canonicalHex.take(6)}02${canonicalHex.drop(8)}", tairaDiscriminant))
+            IrohaAddressCodec.parse(IrohaAddressCodec.encodeCanonicalHex("${canonicalHex.take(6)}02${canonicalHex.drop(8)}", nexusDiscriminant))
         }
         assertError(ErrorCode.ERR_INVALID_LENGTH) {
-            IrohaAddressCodec.parse(IrohaAddressCodec.encodeCanonicalHex("${canonicalHex.take(8)}1f${canonicalHex.drop(10)}", tairaDiscriminant))
+            IrohaAddressCodec.parse(IrohaAddressCodec.encodeCanonicalHex("${canonicalHex.take(8)}1f${canonicalHex.drop(10)}", nexusDiscriminant))
         }
         assertError(ErrorCode.ERR_UNEXPECTED_TRAILING_BYTES) {
-            IrohaAddressCodec.parse(IrohaAddressCodec.encodeCanonicalHex("${canonicalHex}00", tairaDiscriminant))
+            IrohaAddressCodec.parse(IrohaAddressCodec.encodeCanonicalHex("${canonicalHex}00", nexusDiscriminant))
         }
     }
 

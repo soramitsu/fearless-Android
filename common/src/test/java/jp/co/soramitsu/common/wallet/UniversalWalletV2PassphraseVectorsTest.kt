@@ -88,7 +88,7 @@ class UniversalWalletV2PassphraseVectorsTest {
                 val address = IrohaKeyDerivation.deriveAddress(mnemonic, passphrase, chainDiscriminant = network.chainDiscriminant)
                 assertEquals(entry["chainDiscriminant"].asInt, network.chainDiscriminant)
                 assertEquals(entry["publicKeyHex"].asString, address.account.publicKeyHex)
-                assertEquals(entry["canonicalHex"].asString, address.account.canonicalHex)
+                assertEquals(entry["canonicalHex"].asString, address.account.canonicalHex(network.dataModel))
                 assertEquals(entry["i105"].asString, address.i105)
             }
         }

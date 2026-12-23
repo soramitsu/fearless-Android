@@ -9,11 +9,14 @@ import org.bouncycastle.crypto.digests.Blake2bDigest
 import org.bouncycastle.crypto.digests.Blake3Digest
 import org.bouncycastle.crypto.digests.SHA256Digest
 import org.bouncycastle.crypto.generators.HKDFBytesGenerator
+import org.bouncycastle.crypto.kems.MLKEMGenerator
 import org.bouncycastle.crypto.modes.ChaCha20Poly1305
 import org.bouncycastle.crypto.params.AEADParameters
 import org.bouncycastle.crypto.params.Ed25519PublicKeyParameters
 import org.bouncycastle.crypto.params.HKDFParameters
 import org.bouncycastle.crypto.params.KeyParameter
+import org.bouncycastle.crypto.params.MLKEMParameters
+import org.bouncycastle.crypto.params.MLKEMPublicKeyParameters
 import org.bouncycastle.crypto.params.X25519PrivateKeyParameters
 import org.bouncycastle.crypto.params.X25519PublicKeyParameters
 import org.bouncycastle.crypto.signers.Ed25519Signer
@@ -24,6 +27,8 @@ import java.security.SecureRandom
 internal object IrohaConnectCrypto {
     const val KEY_BYTES = 32
     const val SIGNATURE_BYTES = 64
+    private const val MLKEM_PUBLIC_KEY_BYTES = 1184
+    private const val MLKEM_Q = 3329
     private const val AEAD_TAG_BITS = 128
     private const val CRC64_XZ_POLY = -0x3693a86a2878f0beL // 0xC96C5795D7870F42
     private val CRC64_TABLE = LongArray(256) { index ->
@@ -75,11 +80,6 @@ internal object IrohaConnectCrypto {
         return X25519PrivateKeyParameters(privateKey, 0).generatePublicKey().encoded
     }
 
-    fun x25519KeyPair(): Pair<ByteArray, ByteArray> {
-        val privateKey = X25519PrivateKeyParameters(random)
-        return privateKey.encoded to privateKey.generatePublicKey().encoded
-    }
-
     /** The raw X25519 shared secret; refuses low-order peers whose secret is all zeroes. */
     fun x25519SharedSecret(privateKey: ByteArray, peerPublicKey: ByteArray): ByteArray {
         require(privateKey.size == KEY_BYTES && peerPublicKey.size == KEY_BYTES) { "X25519 keys must be 32 bytes" }
@@ -93,6 +93,32 @@ internal object IrohaConnectCrypto {
         }
         require(shared.any { it.toInt() != 0 }) { "X25519 key agreement failed" }
         return shared
+    }
+
+    /** The FIPS 203 check of an encapsulation key: every 12-bit coefficient is below q = 3329. */
+    fun isMlKem768PublicKey(publicKey: ByteArray): Boolean {
+        if (publicKey.size != MLKEM_PUBLIC_KEY_BYTES) return false
+        return (0 until MLKEM_PUBLIC_KEY_BYTES - KEY_BYTES step 3).all { offset ->
+            val first = publicKey[offset].toInt() and 0xff
+            val middle = publicKey[offset + 1].toInt() and 0xff
+            val last = publicKey[offset + 2].toInt() and 0xff
+            (first or ((middle and 0x0f) shl 8)) < MLKEM_Q && ((middle ushr 4) or (last shl 4)) < MLKEM_Q
+        }
+    }
+
+    /** FIPS 203 encapsulation with the given 32 coins; returns the ciphertext and the shared secret. */
+    fun mlKem768Encapsulate(publicKey: ByteArray, coins: ByteArray): Pair<ByteArray, ByteArray> {
+        require(isMlKem768PublicKey(publicKey)) { "ML-KEM-768 public key is not canonical" }
+        require(coins.size == KEY_BYTES) { "ML-KEM coins must be 32 bytes" }
+        val encapsulated = MLKEMGenerator.internalGenerateEncapsulated(
+            MLKEMPublicKeyParameters(MLKEMParameters.ml_kem_768, publicKey),
+            coins
+        )
+        try {
+            return encapsulated.encapsulation to encapsulated.secret
+        } finally {
+            encapsulated.destroy()
+        }
     }
 
     fun chaCha20Poly1305Seal(

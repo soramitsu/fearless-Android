@@ -12,7 +12,7 @@ import jp.co.soramitsu.irohaconnect.impl.review.IrohaNativeTransferCodec.Request
 import jp.co.soramitsu.irohaconnect.impl.review.IrohaNativeTransferCodec.Signed;
 import jp.co.soramitsu.irohaconnect.impl.review.IrohaNativeTransferCodec.Terms;
 
-/** Exercises Android's actual v4 payment codec using only immutable public fixtures. No signing or HTTP. */
+/** Exercises Android's actual payment codec, data model 5 on Taira and 4 on SORA Nexus, using only immutable public fixtures. No signing or HTTP. */
 public final class IrohaAndroidWireProbe {
     private static final long CLOCK = 1_797_033_600_000L;
     private static final String SENDER = "8dea60946dd00558e61254c7aadeccabd1e39d5b9a12a45b678e22209f19426f";
@@ -21,21 +21,21 @@ public final class IrohaAndroidWireProbe {
 
     public static void main(String[] args) throws Exception {
         if (args.length != 1) throw new IllegalArgumentException("Expected the public vector directory");
-        verify(args[0], "taira", 369, "6TEAJqbb8oEPmLncoNiMRbLEK6tw",
-                "hash:4978D0BD15FC32B834672B27BBD8A03653B1DF060A1EEE7E9374D29AF3886D91#6774",
-                "dc851263d6f0b45626b82aa40475ca01a2e30beb455c72e78bd8410c3bf7ae38",
-                "0d13b33099738791e497d16c64d90115d3ddab50abffff887821ffd3c6d4ccd5");
-        verify(args[0], "nexus", 753, "6QkzMtaz7jvBUWnMcuqmR59X4JU2",
+        verify(args[0], "taira", 5, 369, "6TEAJqbb8oEPmLncoNiMRbLEK6tw",
+                "hash:2536F59628AD89451C8B54A43AD37D59C7A002381D38041A682624624FFAEE5B#21F5",
+                "82553f5cc11e454fe7157cb4e62369c0445a687b40370dd5be09511964d0405b",
+                "b30ef0d29b10d8e0090e882a498f1fd07b808ce3edd19a4022c4289b74652efb");
+        verify(args[0], "nexus", 4, 753, "6QkzMtaz7jvBUWnMcuqmR59X4JU2",
                 "hash:92BA5E1F9D6327C0CF8591C9F879D9F2F2A87C2B43EFEC86B3717138B6719BD3#FE85",
                 "5162f631cd46186c28a235dab5323c380647e64cc5753a27779eecb1d09b384c",
                 "da852fde6ccab6a8b39c4afade04d37d71df4e6038bb8d43964aa0bf3a1dbf93");
     }
 
-    private static void verify(String directory, String name, int prefix, String asset, String network,
+    private static void verify(String directory, String name, int model, int prefix, String asset, String network,
                                String sha256, String intent) throws Exception {
-        byte[] file = Files.readAllBytes(new File(directory, "iroha-v4-" + name + ".b64").toPath());
+        byte[] file = Files.readAllBytes(new File(directory, "iroha-v" + model + "-" + name + ".b64").toPath());
         byte[] wire = Base64.getDecoder().decode(Arrays.copyOf(file, file.length - 1));
-        if (file[file.length - 1] != '\n' || wire.length != 665
+        if (file[file.length - 1] != '\n' || wire.length != (model == 5 ? 653 : 665)
                 || !Arrays.equals(Base64.getEncoder().encode(wire), Arrays.copyOf(file, file.length - 1))
                 || !sha256.equals(hex(MessageDigest.getInstance("SHA-256").digest(wire)))) {
             throw new AssertionError(name + " fixture changed");
@@ -47,15 +47,15 @@ public final class IrohaAndroidWireProbe {
             if (wire[13 + i * 2] != 1) throw new AssertionError("unexpected signature framing");
             signature[i] = wire[14 + i * 2];
         }
-        String sender = IrohaAddressCodec.INSTANCE.encode(SENDER, prefix);
-        String recipient = IrohaAddressCodec.INSTANCE.encode(RECIPIENT, prefix);
+        String sender = IrohaAddressCodec.INSTANCE.encode(SENDER, prefix, null);
+        String recipient = IrohaAddressCodec.INSTANCE.encode(RECIPIENT, prefix, null);
         IrohaConnectTransactionExpectation expected =
                 new IrohaConnectTransactionExpectation(network, prefix, sender, SENDER);
         Request request = new Request(expected, recipient, "0.5", CLOCK);
-        Terms terms = terms(network, prefix, asset, "0.001");
+        Terms terms = terms(network, model, prefix, asset, "0.001");
         Quote quote = CODEC.quote(request, terms);
         Signed signed = CODEC.finalize(quote, terms, signature, CLOCK + 59_999L);
-        if (!"0.01".equals(quote.getFee()) || quote.getFrameBytes() != 560
+        if (!"0.01".equals(quote.getFee()) || quote.getFrameBytes() != (model == 5 ? 547 : 560)
                 || !Arrays.equals(signed.getBytes(), wire) || !intent.equals(signed.getTransactionHashHex())) {
             throw new AssertionError(name + " did not reproduce the fee, wire and intent");
         }
@@ -65,13 +65,14 @@ public final class IrohaAndroidWireProbe {
         reject(() -> CODEC.finalize(quote, terms, altered, CLOCK), "altered proof");
         reject(() -> CODEC.finalize(quote, terms, signature, CLOCK - 1), "future creation time");
         reject(() -> CODEC.finalize(quote, terms, signature, CLOCK + 60_000L), "expired approval");
-        reject(() -> CODEC.finalize(quote, terms(network, prefix, asset, "0.002"), signature, CLOCK), "changed fee");
-        reject(() -> CODEC.quote(request, terms(network, prefix == 369 ? 753 : 369, asset, "0.001")), "wrong ledger");
-        System.out.println(name + " " + wire.length + " bytes, intent " + intent + ", 5 refusals passed");
+        reject(() -> CODEC.finalize(quote, terms(network, model, prefix, asset, "0.002"), signature, CLOCK), "changed fee");
+        reject(() -> CODEC.quote(request, terms(network, model, prefix == 369 ? 753 : 369, asset, "0.001")), "wrong ledger");
+        reject(() -> CODEC.quote(request, terms(network, 9 - model, prefix, asset, "0.001")), "wrong data model");
+        System.out.println(name + " " + wire.length + " bytes, intent " + intent + ", 6 refusals passed");
     }
 
-    private static Terms terms(String network, int prefix, String asset, String unitFee) {
-        return new Terms(network, prefix, 4, "7ab5ff9c572efb316deac478f19209c5",
+    private static Terms terms(String network, int model, int prefix, String asset, String unitFee) {
+        return new Terms(network, prefix, model, "7ab5ff9c572efb316deac478f19209c5",
                 asset, 9, asset, "0", "0", unitFee, "0.00005");
     }
 

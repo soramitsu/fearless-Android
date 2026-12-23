@@ -1,7 +1,10 @@
 package jp.co.soramitsu.irohaconnect.impl.review
 
+import jp.co.soramitsu.common.utils.IrohaDataModel
+import jp.co.soramitsu.common.utils.IrohaKeyAlgorithm
 import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectCrypto
 import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectEncoding
+import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectProfile
 import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectProfiles
 import jp.co.soramitsu.irohaconnect.impl.protocol.NoritoBytes
 import java.math.BigDecimal
@@ -16,7 +19,6 @@ internal object IrohaNativeTransferCodec {
     private const val TTL_MS = 60_000L
     private const val MAX_REFINEMENTS = 4
     private const val SCHEMA = "7ab5ff9c572efb316deac478f19209c5"
-    private const val DATA_MODEL_VERSION = 4
     private const val NATIVE_ASSET_SCALE = 9
     private val decimal = Regex("(0|[1-9][0-9]{0,153})(\\.[0-9]{1,9})?")
 
@@ -58,7 +60,7 @@ internal object IrohaNativeTransferCodec {
         require(expected.networkIdLiteral == profile.networkId.literal && terms.networkId == expected.networkIdLiteral)
         require(
             terms.prefix == profile.networkPrefix &&
-                terms.dataModelVersion == DATA_MODEL_VERSION &&
+                terms.dataModelVersion == profile.dataModel.version &&
                 terms.signedTransactionSchema == SCHEMA
         )
         require(
@@ -70,10 +72,11 @@ internal object IrohaNativeTransferCodec {
         require(amount.signum() > 0)
         val fixed = units(terms.baseFee) + units(terms.perInstructionFee) + units(terms.perGasUnitFee) * BigDecimal.valueOf(GAS_UNITS)
         val perByte = units(terms.perByteFee)
+        val witnessBytes = authorityWitness(profile, IrohaConnectEncoding.unhex(expected.signingPublicKeyHex))?.size ?: 0
         var fee = fixed
         repeat(MAX_REFINEMENTS) {
             val payload = payload(request, amount, fee)
-            val frameBytes = FRAME_HEADER_BYTES + payload.size
+            val frameBytes = FRAME_HEADER_BYTES + payload.size + witnessBytes
             val next = fixed + perByte * BigDecimal.valueOf(frameBytes.toLong())
             if (fee.compareTo(next) == 0) {
                 val review = IrohaConnectTransactionReviewer.review(payload, expected).review
@@ -104,10 +107,28 @@ internal object IrohaNativeTransferCodec {
         require(IrohaConnectCrypto.ed25519Verify(key, hash, signed))
         val signatureBytes = NoritoBytes.concat(signed.map { NoritoBytes.compactField(byteArrayOf(it)) })
         val vector = NoritoBytes.u64(signed.size.toLong()) + signatureBytes
-        val bytes = byteArrayOf(1) + NoritoBytes.compactStruct(listOf(NoritoBytes.compactField(vector), payload, byteArrayOf(0)))
+        val profile = requireNotNull(IrohaConnectProfiles.forPrefix(request.expected.networkPrefix))
+        val fields = listOfNotNull(NoritoBytes.compactField(vector), payload, byteArrayOf(0), authorityWitness(profile, key))
+        val bytes = byteArrayOf(1) + NoritoBytes.compactStruct(fields)
         val intentHash = IrohaConnectCrypto.irohaHash(NoritoBytes.u32(0) + NoritoBytes.compactField(payload))
         return Signed(bytes, IrohaConnectEncoding.hex(intentHash))
     }
+
+    /**
+     * An address of data model 5 does not contain its key, so the transaction states it: outside the signed bytes, and
+     * inside the bytes a per-byte fee is charged for. `AuthorityWitness::Single` is the enum tag, the key's suite and
+     * the key's bytes. Null on data model 4, whose transactions have no such field.
+     */
+    private fun authorityWitness(profile: IrohaConnectProfile, publicKey: ByteArray): ByteArray? =
+        if (profile.dataModel == IrohaDataModel.KEYED) {
+            null
+        } else {
+            NoritoBytes.concat(
+                NoritoBytes.u32(0),
+                NoritoBytes.compactField(NoritoBytes.u32(IrohaKeyAlgorithm.ED25519.wireTag.toLong())),
+                NoritoBytes.compactField(NoritoBytes.field(publicKey))
+            )
+        }
 
     private fun payload(
         request: Request,

@@ -30,9 +30,9 @@ import org.junit.Test
 
 class WalletIrohaConnectAccountProviderTest {
 
-    private val publicKey = IrohaConnectEncoding.unhex(WebVectors.accountPublicKeyHex)
+    private val publicKey = IrohaConnectEncoding.unhex(WebVectors.taira.accountPublicKeyHex)
     private val taira = UniversalWalletRegistry.taira
-    private val account = IrohaConnectAccount(1, WebVectors.accountAddress, "Wallet 1", WebVectors.accountPublicKeyHex)
+    private val account = IrohaConnectAccount(1, WebVectors.taira.accountAddress, "Wallet 1", WebVectors.taira.accountPublicKeyHex)
     private val rootAccount: IrohaConnectAccount by lazy {
         val derived = IrohaKeyDerivation.deriveAccount(MnemonicCreator.fromEntropy(ROOT_3_ENTROPY.clone()).words)
         IrohaConnectAccount(3, IrohaAddressCodec.encode(derived.publicKeyHex, taira.chainDiscriminant), "Wallet 3", derived.publicKeyHex)
@@ -117,7 +117,7 @@ class WalletIrohaConnectAccountProviderTest {
     fun shouldSignWithTheRederivedKey_whenItReproducesTheStoredAccount() = runTest {
         val provider = WalletIrohaConnectAccountProvider(repository())
         val signed = provider.sign(account, taira.chainDiscriminant, byteArrayOf(1, 2, 3))
-        assertEquals(WebVectors.accountPublicKeyHex, signed.publicKeyHex)
+        assertEquals(WebVectors.taira.accountPublicKeyHex, signed.publicKeyHex)
         assertTrue(IrohaConnectCrypto.ed25519Verify(publicKey, byteArrayOf(1, 2, 3), signed.signature))
     }
 

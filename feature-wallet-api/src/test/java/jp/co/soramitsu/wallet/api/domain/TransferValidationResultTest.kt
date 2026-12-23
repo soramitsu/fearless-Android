@@ -90,6 +90,21 @@ class TransferValidationResultTest {
     }
 
     @Test
+    fun anAddressOfAnotherFormatOfTheNetworkSaysWhatToDo() {
+        val texts = mapOf(
+            TransferValidationResult.RetiredAddress to R.string.iroha_recipient_retired,
+            TransferValidationResult.NewerAddress to R.string.iroha_recipient_newer
+        )
+        for ((result, text) in texts) {
+            val exception = ValidationException.fromValidationResult(result, resources)!!
+            // A plain error: a warning could be confirmed, and then the payment would go on.
+            assertEquals(ValidationException::class, exception::class)
+            assertEquals("s${R.string.common_warning}", exception.message)
+            assertEquals("s$text", exception.explanation)
+        }
+    }
+
+    @Test
     fun onlyExistentialDepositWarningsAreWarnings() {
         assertTrue(TransferValidationResult.ExistentialDepositWarning("1").isExistentialDepositWarning)
         assertTrue(TransferValidationResult.UtilityExistentialDepositWarning("1").isExistentialDepositWarning)

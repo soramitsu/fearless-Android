@@ -320,7 +320,8 @@ const expected = `return TransferServiceProvider(
                             else jp.co.soramitsu.coredb.model.OperationLocal.Status.UNKNOWN))
                     }
                 }
-            }
+            },
+            tonSendJournal = tonSendJournal
         )`;
 
 if (calls.length !== 1 || !source.includes(expected)) {

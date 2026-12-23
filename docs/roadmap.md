@@ -1,3 +1,9 @@
+## SORA addresses of data model 5 — 23 December 2026
+
+On a device, open an upgraded wallet and check that Taira shows a `testQ…` address on Receive and in history, that Minamoto still shows the same `sorauﾛ1…` address, and that a saved `testuﾛ1…` contact is refused on Send with the message about the network update. Repeat the [offline Android wire check](iroha-production-send-readiness.md#verify-the-android-app-codec-on-an-isolated-emulator) on an emulator: its last receipt is from before data model 5. Pair a dApp that uses the current SDK with `live.sh`. When SORA Nexus migrates, follow "After a ledger restarts or migrates" in that document.
+
+A per-byte fee can have no stable value: the fee is part of the bytes it is charged for, and dropping its trailing zeros can make the transaction shorter again. The app then refuses the quote. Both ledgers charge nothing per byte today. Settle this with the browser wallet and Apple apps before a ledger sets such a fee.
+
 ## Bitcoin payment that every service dropped — 23 December 2026
 
 On testnet, with one wallet that has two confirmed coins, send BTC through a proxy that keeps the broadcast from the services and cuts the connection, so that both of them answer "Transaction not found". Check that another payment is refused, move the phone's clock 24 hours ahead and check that the next confirmation says the earlier payment cannot be verified and shows its hash, says it again after the app was killed, and that the one after the message was seen spends the same coin and shows its fee in the review. Repeat with a send of everything, with the status check in Recent payment, and with the same words in a second wallet. Then offer the kept bytes of the first payment to a node before the second one is mined, and check that only one of the two lands and that the app says so when it is the first one. Let the proxy answer 503 for one service and check that the wait is 14 days.

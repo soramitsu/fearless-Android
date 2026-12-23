@@ -5,6 +5,7 @@
 package jp.co.soramitsu.irohaconnect.impl.protocol
 
 import jp.co.soramitsu.common.model.UniversalWalletRegistry
+import jp.co.soramitsu.common.utils.IrohaDataModel
 
 /**
  * The exact identity of one Iroha network: the marked 32-byte hash of its genesis header, written as the
@@ -60,10 +61,15 @@ internal data class IrohaConnectProfile(
     val toriiBaseUrl: String,
     val networkId: IrohaNetworkId,
     val networkPrefix: Int,
+    val dataModel: IrohaDataModel,
     val nativeAssetDefinition: String,
     /** A ledger identity alone cannot attest a deployed, verified Connect relay. */
     val pairingAvailable: Boolean
-)
+) {
+    /** The ledger's data model fixes the key agreement, so nothing in a link or a frame can change it. */
+    val agreement: IrohaConnectAgreement =
+        if (dataModel == IrohaDataModel.COMMITTED) IrohaConnectAgreement.ML_KEM_768 else IrohaConnectAgreement.X25519
+}
 
 internal enum class IrohaConnectNetwork { TAIRA, NEXUS }
 
@@ -87,6 +93,7 @@ internal object IrohaConnectProfiles {
         toriiBaseUrl = requireNotNull(ledger.toriiBaseUrl),
         networkId = requireNotNull(IrohaNetworkId.parse(ledger.networkId)),
         networkPrefix = ledger.chainDiscriminant,
+        dataModel = ledger.dataModel,
         nativeAssetDefinition = requireNotNull(ledger.nativeAsset).id,
         pairingAvailable = pairingAvailable
     )

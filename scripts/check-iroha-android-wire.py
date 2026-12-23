@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the public Iroha v4 vectors against a debug APK and an R8-optimized codec on an offline emulator."""
+"""Run the public Iroha vectors (Taira on data model 5, Minamoto on 4) against a debug APK and an R8-optimized codec on an offline emulator."""
 import argparse
 import base64
 import hashlib
@@ -21,9 +21,14 @@ BUILD_LOCK = Path("buildscript-gradle.lockfile")
 PINS = Path("gradle/verification-metadata.xml")
 CODEC = "jp.co.soramitsu.irohaconnect.impl.review.IrohaNativeTransferCodec"
 EXPECTED = [
-    "taira 665 bytes, intent 0d13b33099738791e497d16c64d90115d3ddab50abffff887821ffd3c6d4ccd5, 5 refusals passed",
-    "nexus 665 bytes, intent da852fde6ccab6a8b39c4afade04d37d71df4e6038bb8d43964aa0bf3a1dbf93, 5 refusals passed",
+    "taira 653 bytes, intent b30ef0d29b10d8e0090e882a498f1fd07b808ce3edd19a4022c4289b74652efb, 6 refusals passed",
+    "nexus 665 bytes, intent da852fde6ccab6a8b39c4afade04d37d71df4e6038bb8d43964aa0bf3a1dbf93, 6 refusals passed",
 ]
+FILES = {"taira": "iroha-v5-taira.b64", "nexus": "iroha-v4-nexus.b64"}
+# Data model 5 ends with the authority's key outside the signature: a u32 variant, the Ed25519 suite, its counted bytes.
+SENDER = "8dea60946dd00558e61254c7aadeccabd1e39d5b9a12a45b678e22209f19426f"
+WITNESS = bytes.fromhex("32" "00000000" "0400000000" "28" "2000000000000000" + SENDER)
+FRAMES = {"taira": (653, b"\xc9\x03", b"\x01\x00" + WITNESS), "nexus": (665, b"\x88\x04", b"\x01\x00")}
 
 
 def check(ok, message):
@@ -39,17 +44,18 @@ def run(*cmd):
     return subprocess.check_output([str(arg) for arg in cmd], cwd=ROOT, text=True, timeout=360).strip()
 
 
-def verify_framing(file, expected):
+def verify_framing(file, expected, ledger):
     """Check the exact field boundaries of this pair of public vectors independently of wallet code."""
     wire = base64.b64decode(file.read_bytes().removesuffix(b"\n"), validate=True)
-    check(len(wire) == 665 and wire[:13] == bytes.fromhex("018a0188014000000000000000"),
+    size, payload_length, suffix = FRAMES[ledger]
+    check(len(wire) == size and wire[:13] == bytes.fromhex("018a0188014000000000000000"),
           "Unexpected signed envelope")
-    check(wire[13:141:2] == bytes([1]) * 64 and wire[141:143] == b"\x88\x04" and wire[-2:] == b"\x01\x00",
-          "Unexpected signature vector, compact 520-byte payload or proof suffix")
-    # Norito TransactionEntrypoint::External hashes the compact payload field, excluding the proof.
-    marked = bytearray(hashlib.blake2b(bytes(4) + wire[141:-2], digest_size=32).digest())
+    check(wire[13:141:2] == bytes([1]) * 64 and wire[141:143] == payload_length and wire.endswith(suffix),
+          "Unexpected signature vector, compact payload length, proof suffix or authority key")
+    # Norito TransactionEntrypoint::External hashes the compact payload field, excluding the proof and the key.
+    marked = bytearray(hashlib.blake2b(bytes(4) + wire[141:-len(suffix)], digest_size=32).digest())
     marked[-1] |= 1
-    check(marked.hex() == expected, "Incorrect v4 external intent hash")
+    check(marked.hex() == expected, "Incorrect external intent hash")
     return marked.hex()
 
 
@@ -74,7 +80,9 @@ def collect_classes():
     groups = {
         "feature-irohaconnect-impl": ["irohaconnect/impl/protocol/*.class", "irohaconnect/impl/review/*.class"],
         "common": ["common/model/UniversalWalletRegistry*.class", "common/model/UniversalWalletEcosystem*.class",
-                   "common/model/UniversalWalletChainRegistry*.class", "common/utils/IrohaAddressCodec*.class"],
+                   "common/model/UniversalWalletChainRegistry*.class", "common/utils/IrohaAddressCodec*.class",
+                   "common/utils/IrohaAccountId*.class", "common/utils/IrohaDataModel*.class",
+                   "common/utils/IrohaKeyAlgorithm*.class"],
     }
     result = {}
     for module, patterns in groups.items():
@@ -100,7 +108,7 @@ def build(tmp, sdk, classes, dependencies, tools):
     cp = os.pathsep.join(map(str, [tmp / "wallet.jar"] + libs))
     run("javac", "-proc:none", "--release", "11", "-cp", cp, "-d", tmp, PROBE)
     reference = run("java", "-cp", str(tmp) + os.pathsep + cp, PROBE.stem, VECTORS)
-    check(reference.splitlines() == EXPECTED, "Host codec results differ from the v4 fixtures")
+    check(reference.splitlines() == EXPECTED, "Host codec results differ from the fixtures")
     compiler = ["java", "-XX:ActiveProcessorCount=3", "-Xmx2400m", "-cp", tools]
     flags = ["--min-api", "26", "--lib", android]
     probe = tmp / (PROBE.stem + ".class")
@@ -135,7 +143,7 @@ def on_device(tmp, adb, avd):
     check(re.fullmatch(r"/data/local/tmp/fw-wire\.[a-zA-Z0-9]{8}", directory), "Unrecognized emulator scratch path")
     results = {}
     try:
-        for path in [APK, VECTORS / "iroha-v4-taira.b64", VECTORS / "iroha-v4-nexus.b64",
+        for path in [APK, *(VECTORS / name for name in FILES.values()),
                      tmp / "probe.jar", tmp / "optimized.jar"]:
             destination = f"{directory}/{path.name}"
             run(*adb, "push", path, destination)
@@ -178,16 +186,16 @@ def main():
     shared = Path("common/src/main/java/jp/co/soramitsu/common")
     code = sorted([*source_dir.glob("protocol/*.kt"), *source_dir.glob("review/*.kt"),
                    *shared.glob("model/UniversalWalletRegistry*.kt"), shared / "model/UniversalWalletEcosystem.kt",
-                   shared / "utils/IrohaAddressCodec.kt"])
+                   shared / "utils/IrohaAddressCodec.kt", shared / "utils/IrohaAccountId.kt"])
     inputs = [Path(__file__).resolve().relative_to(ROOT), PROBE, APK, LOCK, BUILD_LOCK, PINS, *code,
-              VECTORS / "iroha-v4-taira.b64", VECTORS / "iroha-v4-nexus.b64", *classes.values()]
+              *(VECTORS / name for name in FILES.values()), *classes.values()]
     files = {str(file): file for file in inputs}
     files.update({name: path for name, path in libraries.items()})
     files["com.android.tools.build:builder"] = tools
     files["platforms/android-36/android.jar"] = sdk / "platforms/android-36/android.jar"
     hashes = {name: digest(path) for name, path in files.items()}
-    intents = {line.split()[0]: verify_framing(VECTORS / ("iroha-v4-" + line.split()[0] + ".b64"),
-                                                line.split()[4].rstrip(",")) for line in EXPECTED}
+    intents = {line.split()[0]: verify_framing(VECTORS / FILES[line.split()[0]],
+                                                line.split()[4].rstrip(","), line.split()[0]) for line in EXPECTED}
     base = run("git", "rev-parse", "HEAD")
     with tempfile.TemporaryDirectory() as temp:
         results = build(Path(temp), sdk, classes, libraries, tools)
@@ -198,7 +206,7 @@ def main():
     with args.output.open("x") as stream:
         json.dump(results, stream, indent=2, sort_keys=True)
         stream.write("\n")
-    print("Android v4 checks passed for Taira and Minamoto on JVM, debug APK and R8 codec")
+    print("Android checks passed for Taira (data model 5) and Minamoto (4) on JVM, debug APK and R8 codec")
 
 
 if __name__ == "__main__":

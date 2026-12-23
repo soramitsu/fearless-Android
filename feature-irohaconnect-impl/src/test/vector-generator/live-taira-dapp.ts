@@ -5,16 +5,18 @@
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 
-import { NetworkId } from '@iroha/iroha-js/browser';
-import { createConnectAppSession, createConnectSessionPreview, registerConnectSession, rewriteConnectUriProtocol } from '@iroha/iroha-js/connect-browser';
-import { browserTransactionPayloadHashHex, buildBrowserExecutableBatchPayload, buildBrowserTransferPayload } from '@iroha/iroha-js/transaction-codec';
+import { NetworkId } from '@iroha/iroha-js-dm5/browser';
+import { createConnectAppSession, createConnectSessionPreview, registerConnectSession, rewriteConnectUriProtocol } from '@iroha/iroha-js-dm5/connect-browser';
+import { browserTransactionPayloadHashHex, buildBrowserExecutableBatchPayload, buildBrowserTransferPayload } from '@iroha/iroha-js-dm5/transaction-codec';
 import { ed25519 } from '@noble/curves/ed25519';
 
 import { IROHA_CONNECT_PROFILES } from '@extension-base/services/iroha-connect-service/wire';
 import { UNIVERSAL_WALLET_IROHA_NETWORKS } from '@/consts/universalWallet';
-import { encodeIrohaI105Address, parseIrohaI105Address } from '@/util/iroha';
+import { encodeIrohaI105Address, irohaAccountHasKey } from '@/util/iroha';
 
 const [evidencePath, serial] = process.argv.slice(2);
+// The key of the account that approves. Default: the public test phrase `abandon … about`.
+const publicKeyHex = process.env.ACCOUNT_KEY ?? '8dea60946dd00558e61254c7aadeccabd1e39d5b9a12a45b678e22209f19426f';
 const TAIRA = IROHA_CONNECT_PROFILES.taira;
 const NETWORK = NetworkId.parse(TAIRA.networkId!);
 const XOR = UNIVERSAL_WALLET_IROHA_NETWORKS.taira.nativeAsset.id;
@@ -53,6 +55,8 @@ const app = createConnectAppSession({
   webSocketImpl: LoggedWebSocket,
   appMeta: { name: 'Fearless Android live check', url: 'https://fearlesswallet.io' },
   permissions: { methods: ['sign_transaction', 'sign_raw'], events: [], resources: ['iroha:torii:canonical-request:v1'] },
+  // The SDK sends a raw request only for an account with a registered signing key. The wallet refuses it either way.
+  resolveAccountSigningKey: async () => ({ publicKey: new Uint8Array(32).fill(7), generation: 1 }),
 } as never);
 const approval = app.waitForApproval();
 approval.catch(() => undefined);
@@ -63,7 +67,8 @@ try {
   log('STEP approve-session: launched irohaconnect:// on the device; approve the connection there');
   const approved = await timeout(approval, 600_000, 'session approval');
   const accountId = approved.accountId as string;
-  const publicKeyHex = parseIrohaI105Address(accountId).publicKeyHex;
+  // The SDK has checked the approval against the key inside it. The address does not hold that key, so name it here.
+  if (!irohaAccountHasKey(accountId, publicKeyHex, 'taira')) throw new Error(`${accountId} is not the account of ${publicKeyHex}`);
   evidence.approvedAccount = accountId;
   log(`approved by ${accountId}`);
 

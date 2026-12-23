@@ -10,23 +10,22 @@ import jp.co.soramitsu.irohaconnect.impl.WebVectors.objects
 import jp.co.soramitsu.irohaconnect.impl.WebVectors.str
 import jp.co.soramitsu.irohaconnect.impl.WebVectors.strOrNull
 import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectEncoding
-import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectProfiles
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Each payload was built by the iroha-js 0.0.3 codec (or hand-encoded around it) and reviewed by the browser wallet's
+ * Each payload was built by the iroha-js 0.0.3 codec of its ledger's data model (or hand-encoded around it) and reviewed by the browser wallet's
  * `reviewIrohaConnectTransaction`; the Android review must show the same fields or refuse with the same code.
  */
 class IrohaConnectTransactionReviewVectorsTest {
 
-    private val expectation = IrohaConnectTransactionExpectation(
-        networkIdLiteral = IrohaConnectProfiles.TAIRA_NETWORK_ID,
-        networkPrefix = IrohaConnectProfiles.taira.networkPrefix,
-        authority = WebVectors.accountAddress,
-        signingPublicKeyHex = WebVectors.accountPublicKeyHex
+    private fun expectation(ledger: WebVectors.Ledger) = IrohaConnectTransactionExpectation(
+        networkIdLiteral = ledger.profile.networkId.literal,
+        networkPrefix = ledger.profile.networkPrefix,
+        authority = ledger.accountAddress,
+        signingPublicKeyHex = ledger.accountPublicKeyHex
     )
 
     private fun JsonObject.nullableString(name: String): String? =
@@ -70,35 +69,46 @@ class IrohaConnectTransactionReviewVectorsTest {
     )
 
     @Test
-    fun shouldReviewOrRefuseEveryPayloadLikeTheBrowserWallet_whenGivenWebVectors() {
-        val vectors = WebVectors.root.array("reviews").objects()
+    fun shouldReviewOrRefuseEveryPayloadLikeTheBrowserWallet_whenGivenWebVectors() = WebVectors.ledgers.forEach { ledger ->
+        val vectors = ledger.root.array("reviews").objects()
         assertTrue(vectors.size >= 70)
         vectors.forEach { vector ->
-            val name = vector.str("name")
+            val name = "$ledger ${vector.str("name")}"
             val payload = vector.bytes("payloadHex")
             val expectedError = vector.strOrNull("error")
             if (expectedError != null) {
                 val error = assertThrows(name, IrohaConnectTransactionException::class.java) {
-                    IrohaConnectTransactionReviewer.review(payload, expectation)
+                    IrohaConnectTransactionReviewer.review(payload, expectation(ledger))
                 }
                 assertEquals(name, expectedError.uppercase(), error.code.name)
                 return@forEach
             }
-            val reviewed = IrohaConnectTransactionReviewer.review(payload, expectation)
+            val reviewed = IrohaConnectTransactionReviewer.review(payload, expectation(ledger))
             assertEquals(name, expectedReview(vector.obj("review")), reviewed.review)
             assertEquals(name, vector.str("payloadHashHex"), IrohaConnectEncoding.hex(reviewed.payloadHash))
         }
     }
 
     @Test
-    fun shouldRefuseAPayloadForAnotherSigningKey_whenTheAuthorityDoesNotMatchTheKey() {
-        val payload = WebVectors.root.array("reviews").objects().first().bytes("payloadHex")
+    fun shouldRefuseEveryPayloadOfTheOtherLedger_whenTheDataModelsDiffer() {
+        listOf(WebVectors.taira to WebVectors.nexus, WebVectors.nexus to WebVectors.taira).forEach { (from, to) ->
+            from.root.array("reviews").objects().forEach { vector ->
+                assertThrows("$from ${vector.str("name")}", IrohaConnectTransactionException::class.java) {
+                    IrohaConnectTransactionReviewer.review(vector.bytes("payloadHex"), expectation(to))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun shouldRefuseAPayloadForAnotherSigningKey_whenTheAuthorityDoesNotMatchTheKey() = WebVectors.ledgers.forEach { ledger ->
+        val payload = ledger.root.array("reviews").objects().first().bytes("payloadHex")
         val error = assertThrows(IrohaConnectTransactionException::class.java) {
-            IrohaConnectTransactionReviewer.review(payload, expectation.copy(signingPublicKeyHex = "11".repeat(32)))
+            IrohaConnectTransactionReviewer.review(payload, expectation(ledger).copy(signingPublicKeyHex = "11".repeat(32)))
         }
         assertEquals(IrohaConnectTransactionErrorCode.INVALID_TRANSACTION, error.code)
         val wrongNetwork = assertThrows(IrohaConnectTransactionException::class.java) {
-            IrohaConnectTransactionReviewer.review(payload, expectation.copy(networkIdLiteral = "not a network id"))
+            IrohaConnectTransactionReviewer.review(payload, expectation(ledger).copy(networkIdLiteral = "not a network id"))
         }
         assertEquals(IrohaConnectTransactionErrorCode.INVALID_TRANSACTION, wrongNetwork.code)
     }

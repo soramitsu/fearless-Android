@@ -13,12 +13,14 @@ import jp.co.soramitsu.irohaconnect.impl.protocol.NoritoBytes.tagged
 import jp.co.soramitsu.irohaconnect.impl.protocol.NoritoBytes.u16
 import jp.co.soramitsu.irohaconnect.impl.protocol.NoritoBytes.u32
 import jp.co.soramitsu.irohaconnect.impl.protocol.NoritoBytes.u64
+import jp.co.soramitsu.common.utils.IrohaKeyAlgorithm
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 
-// Wallet side of the current Iroha Connect v1 protocol: the one Torii relays on Taira and that
-// `@iroha/iroha-js/connect-browser` and `@iroha/connect-widget` speak on the app side. A port of the browser wallet's
+// Wallet side of the current Iroha Connect v1 protocol: the one Torii relays and that
+// `@iroha/iroha-js/connect-browser` and `@iroha/connect-widget` speak on the app side. The network of the link picks the
+// key agreement (IrohaConnectAgreement). A port of the browser wallet's
 // `iroha-connect-service/wire.ts` (fearless-wallet-web PR #1122); upstream references are hyperledger-iroha
 // `javascript/iroha_js/src/connect.browser.js` and `crates/iroha_torii_shared/examples/connect_wallet.rs`.
 
@@ -80,7 +82,7 @@ internal sealed class IrohaConnectAppPayload {
 }
 
 internal sealed class IrohaConnectWalletPayload {
-    class SignResultOk(val signature: ByteArray) : IrohaConnectWalletPayload()
+    class SignResultOk(val signature: IrohaConnectWalletSignature) : IrohaConnectWalletPayload()
     data class SignResultErr(val code: String, val message: String) : IrohaConnectWalletPayload()
     data class ControlClose(
         val code: Int,
@@ -89,11 +91,21 @@ internal sealed class IrohaConnectWalletPayload {
     ) : IrohaConnectWalletPayload()
 }
 
-/** Per-direction ChaCha20-Poly1305 keys of an approved session. */
-internal class IrohaConnectDirectionKeys(val appKey: ByteArray, val walletKey: ByteArray) {
-    fun wipe() {
-        appKey.fill(0)
-        walletKey.fill(0)
+/** An account's public key with its suite. */
+internal class IrohaConnectAccountKey(val algorithm: IrohaKeyAlgorithm, val publicKey: ByteArray) {
+    /** The suite's wire tag, which differs from the curve in an address, and the key. */
+    fun tagged(): ByteArray {
+        require(publicKey.size == algorithm.publicKeyBytes) { "account key does not match its algorithm" }
+        return byteOf(algorithm.wireTag) + publicKey
+    }
+}
+
+/** A signature with the suite that made it. */
+internal class IrohaConnectWalletSignature(val algorithm: IrohaKeyAlgorithm, val bytes: ByteArray) {
+    /** `WalletSignatureV1` as Torii relays it: a u32 algorithm and a counted, element-framed byte sequence. */
+    fun relayed(): ByteArray {
+        require(bytes.size == algorithm.signatureBytes) { "signature does not match its algorithm" }
+        return struct(listOf(u32(algorithm.wireTag.toLong()), concat(u64(bytes.size.toLong()), elementFramed(bytes))))
     }
 }
 
@@ -117,14 +129,12 @@ internal object IrohaConnectLimits {
 
 internal object IrohaConnectWire {
     private val AAD_PREFIX = "connect:v1".ascii()
-    private val SALT_PREFIX = "iroha-connect|salt|".ascii()
-    private val K_APP = "iroha-connect|k_app".ascii()
-    private val K_WALLET = "iroha-connect|k_wallet".ascii()
-    private val X25519_HKDF_SALT = "iroha:x25519:hkdf:v1".ascii()
-    private val X25519_HKDF_INFO = "iroha:x25519:session-key".ascii()
+    private val KEM_NAME = "ml-kem-768".ascii()
     private val APPROVE_DOMAIN = "iroha-connect|approve|v1".ascii()
     private val RELAY_AUTH_DOMAIN = "iroha-connect|relay-auth|v1".ascii()
     private const val ENVELOPE_TYPE_NAME = "iroha_torii_shared::connect::EnvelopeV1"
+    private const val PUBLIC_KEY_TYPE_NAME = "iroha_crypto::PublicKey"
+    private const val NORITO_COMPACT_LENGTHS = 0x02
     private val NORITO_MAGIC = "NRT0".ascii()
     const val NORITO_HEADER_BYTES = 40
 
@@ -148,13 +158,14 @@ internal object IrohaConnectWire {
     private const val PAYLOAD_SIGN_RESULT_ERR = 4L
     private const val CONTROL_AFTER_KEY_CLOSE = 0L
     private const val CONTROL_AFTER_KEY_REJECT = 1L
-    private const val ALGORITHM_ED25519 = 0
     private const val FIXED_BYTES = 32
     private val CODE_ID = Regex("^[A-Za-z][A-Za-z0-9_]*$")
 
-    val envelopeSchemaHash: ByteArray = IrohaConnectCrypto.sha256(
-        concat("norito:v1:type-name\u0000".ascii(), ENVELOPE_TYPE_NAME.ascii())
-    ).copyOf(16)
+    val envelopeSchemaHash: ByteArray = schemaHash(ENVELOPE_TYPE_NAME)
+    private val publicKeySchemaHash: ByteArray = schemaHash(PUBLIC_KEY_TYPE_NAME)
+
+    private fun schemaHash(typeName: String): ByteArray =
+        IrohaConnectCrypto.sha256(concat("norito:v1:type-name\u0000".ascii(), typeName.ascii())).copyOf(16)
 
     private fun String.ascii(): ByteArray = toByteArray(Charsets.UTF_8)
 
@@ -339,7 +350,17 @@ internal object IrohaConnectWire {
         return IrohaConnectControl.Reject(code, codeId, reason)
     }
 
-    private fun decodeControl(bytes: ByteArray): IrohaConnectControl {
+    private fun decodeAppPublicKey(bodyReader: NoritoReader, agreement: IrohaConnectAgreement): ByteArray {
+        if (agreement == IrohaConnectAgreement.X25519) {
+            return decodeFixed32(bodyReader.readField("app_pk", FIXED_BYTES * NoritoBytes.ELEMENT_FRAME_BYTES.toLong()), "app_pk")
+        }
+        // An ML-KEM value is one length-prefixed string, not a sequence of framed bytes.
+        val publicKey = bodyReader.readField("app_pk", agreement.appKeyBytes.toLong())
+        if (!agreement.isUsableAppKey(publicKey)) invalidFrame("app_pk is not a public key of the network")
+        return publicKey
+    }
+
+    private fun decodeControl(bytes: ByteArray, agreement: IrohaConnectAgreement): IrohaConnectControl {
         val outer = reader(bytes, "control")
         val tag = outer.readU32("tag")
         val body = outer.readField("body", IrohaConnectLimits.FRAME_BYTES)
@@ -347,10 +368,7 @@ internal object IrohaConnectWire {
         val bodyReader = reader(body, "control.body")
         return when (tag) {
             CONTROL_OPEN -> {
-                val appPublicKey = decodeFixed32(
-                    bodyReader.readField("app_pk", FIXED_BYTES * NoritoBytes.ELEMENT_FRAME_BYTES.toLong()),
-                    "app_pk"
-                )
+                val appPublicKey = decodeAppPublicKey(bodyReader, agreement)
                 val appMeta = decodeAppMeta(bodyReader.readField("app_meta", 8192))
                 val constraints = reader(bodyReader.readField("constraints", 64), "constraints")
                 val networkIdBytes = constraints.readField("network_id", FIXED_BYTES.toLong())
@@ -376,7 +394,11 @@ internal object IrohaConnectWire {
             else -> invalidFrame("$label is not a Connect direction")
         }
 
-    fun decodeFrame(bytes: ByteArray, sidBytes: ByteArray): IrohaConnectFrame {
+    fun decodeFrame(
+        bytes: ByteArray,
+        sidBytes: ByteArray,
+        agreement: IrohaConnectAgreement
+    ): IrohaConnectFrame {
         if (bytes.isEmpty() || bytes.size > IrohaConnectLimits.FRAME_BYTES) invalidFrame("frame size is invalid")
         val frameReader = reader(bytes, "frame")
         val sid = decodeFixed32(frameReader.readField("sid", FIXED_BYTES * NoritoBytes.ELEMENT_FRAME_BYTES.toLong()), "frame.sid")
@@ -391,7 +413,7 @@ internal object IrohaConnectWire {
         val body = kind.readField("body", IrohaConnectLimits.FRAME_BYTES)
         kind.done()
 
-        if (kindTag == FRAME_KIND_CONTROL) return IrohaConnectFrame.Control(direction, sequence, decodeControl(body))
+        if (kindTag == FRAME_KIND_CONTROL) return IrohaConnectFrame.Control(direction, sequence, decodeControl(body, agreement))
         if (kindTag != FRAME_KIND_CIPHERTEXT) invalidFrame("unsupported frame kind $kindTag")
 
         val ciphertext = reader(body, "ciphertext")
@@ -439,59 +461,81 @@ internal object IrohaConnectWire {
     fun relayAuthHash(sidBytes: ByteArray, relayToken: String): ByteArray =
         IrohaConnectCrypto.sha256(concat(RELAY_AUTH_DOMAIN, sidBytes, relayToken.toByteArray(Charsets.UTF_8)))
 
-    /** The tagged structure the wallet signs with the account key; the app verifies it before deriving keys. */
+    private fun requireShare(agreement: IrohaConnectAgreement, walletShare: ByteArray): ByteArray {
+        require(walletShare.size == agreement.walletShareBytes) { "wallet share does not match the key agreement" }
+        return walletShare
+    }
+
+    /** The canonical frame of the account's `PublicKey`, which the approval signs: each byte follows its length, 1. */
+    private fun framePublicKey(accountKey: IrohaConnectAccountKey): ByteArray {
+        val key = accountKey.tagged()
+        val elements = ByteArray(2 * key.size) { index -> if (index % 2 == 0) 1 else key[index / 2] }
+        return frameNorito(concat(u64(key.size.toLong()), elements), publicKeySchemaHash, NORITO_COMPACT_LENGTHS)
+    }
+
+    /**
+     * The tagged structure the wallet signs with the account key; the app verifies it before deriving keys. Data
+     * model 5 also signs the key agreement and the account's key; the address of data model 4 holds that key.
+     */
     fun approvalPreimage(
+        agreement: IrohaConnectAgreement,
         sidBytes: ByteArray,
         networkIdBytes: ByteArray,
         appPublicKey: ByteArray,
-        walletPublicKey: ByteArray,
+        walletShare: ByteArray,
         accountId: String,
+        accountKey: IrohaConnectAccountKey,
         permissionsField: ByteArray,
         relayToken: String
     ): ByteArray {
         require(networkIdBytes.size == FIXED_BYTES) { "networkId must be 32 bytes" }
+        requireShare(agreement, walletShare)
+        val withKem = agreement == IrohaConnectAgreement.ML_KEM_768
         noritoString(accountId, "accountId", IrohaConnectLimits.ACCOUNT_ID_BYTES)
         val permissions = unwrapOption(permissionsField, "permissions")
-        val fields = mutableListOf(
-            taggedApprovalField("domain", APPROVE_DOMAIN),
-            taggedApprovalField("network_id", networkIdBytes),
-            taggedApprovalField("constraints", IrohaConnectCrypto.blake2b256(struct(listOf(networkIdBytes)))),
-            taggedApprovalField("sid", sidBytes),
-            taggedApprovalField("app_pk", appPublicKey),
-            taggedApprovalField("wallet_pk", walletPublicKey),
-            taggedApprovalField("account_id", accountId.toByteArray(Charsets.UTF_8))
-        )
+        val fields = mutableListOf(taggedApprovalField("domain", APPROVE_DOMAIN))
+        if (withKem) fields += taggedApprovalField("kem", KEM_NAME)
+        fields += taggedApprovalField("network_id", networkIdBytes)
+        fields += taggedApprovalField("constraints", IrohaConnectCrypto.blake2b256(struct(listOf(networkIdBytes))))
+        fields += taggedApprovalField("sid", sidBytes)
+        fields += taggedApprovalField("app_pk", appPublicKey)
+        fields += taggedApprovalField(if (withKem) "wallet_ct" else "wallet_pk", walletShare)
+        fields += taggedApprovalField("account_id", accountId.toByteArray(Charsets.UTF_8))
+        if (withKem) fields += taggedApprovalField("account_public_key", framePublicKey(accountKey))
         if (permissions != null) fields += taggedApprovalField("permissions", IrohaConnectCrypto.blake2b256(permissions))
         fields += taggedApprovalField("relay_auth", relayAuthHash(sidBytes, relayToken))
         return concat(fields)
     }
 
     fun encodeApproveFrame(
+        agreement: IrohaConnectAgreement,
         sidBytes: ByteArray,
         sequence: Long,
-        walletPublicKey: ByteArray,
+        walletShare: ByteArray,
         accountId: String,
+        accountKey: IrohaConnectAccountKey,
         permissionsField: ByteArray,
-        signature: ByteArray
+        signature: IrohaConnectWalletSignature
     ): ByteArray {
-        require(signature.size == IrohaConnectCrypto.SIGNATURE_BYTES) { "approval signature must be 64 bytes" }
+        require(signature.algorithm == accountKey.algorithm) { "the account key must sign the approval" }
         unwrapOption(permissionsField, "permissions")
-        // Torii decodes and re-encodes plain frames: `[u8; 32]` element-framed, and the wallet signature as a u32
-        // algorithm plus a counted, element-framed byte sequence.
-        val walletSignature = struct(
-            listOf(u32(ALGORITHM_ED25519.toLong()), concat(u64(signature.size.toLong()), elementFramed(signature)))
-        )
-        val body = struct(
-            listOf(
-                fixed32(walletPublicKey, "walletPublicKey"),
-                noritoString(accountId, "accountId", IrohaConnectLimits.ACCOUNT_ID_BYTES),
-                permissionsField,
-                byteOf(0),
-                walletSignature
-            )
-        )
+        requireShare(agreement, walletShare)
+        val account = noritoString(accountId, "accountId", IrohaConnectLimits.ACCOUNT_ID_BYTES)
+        // Torii decodes and re-encodes plain frames: `[u8; 32]` and a `PublicKey` element-framed, an ML-KEM ciphertext
+        // as one string.
+        val identity = if (agreement == IrohaConnectAgreement.X25519) {
+            requireEd25519(signature)
+            listOf(fixed32(walletShare, "walletShare"), account)
+        } else {
+            val key = accountKey.tagged()
+            listOf(walletShare, account, concat(u64(key.size.toLong()), elementFramed(key)))
+        }
+        val body = struct(identity + listOf(permissionsField, byteOf(0), signature.relayed()))
         return controlFrame(sidBytes, sequence, CONTROL_APPROVE, body)
     }
+
+    private fun requireEd25519(signature: IrohaConnectWalletSignature) =
+        require(signature.algorithm == IrohaKeyAlgorithm.ED25519) { "this network signs only with Ed25519" }
 
     fun encodeRejectFrame(
         sidBytes: ByteArray,
@@ -528,26 +572,7 @@ internal object IrohaConnectWire {
     ): ByteArray = controlFrame(sidBytes, sequence, CONTROL_PONG, struct(listOf(u64(nonce))))
 
     // -----------------------------------------------------------------------------------------------------------
-    // Session keys and encrypted envelopes
-
-    fun deriveDirectionKeys(
-        walletPrivateKey: ByteArray,
-        appPublicKey: ByteArray,
-        sidBytes: ByteArray
-    ): IrohaConnectDirectionKeys {
-        val shared = IrohaConnectCrypto.x25519SharedSecret(walletPrivateKey, appPublicKey)
-        val sessionKey = IrohaConnectCrypto.hkdfSha256(shared, X25519_HKDF_SALT, X25519_HKDF_INFO, 32)
-        try {
-            val salt = IrohaConnectCrypto.blake2b256(concat(SALT_PREFIX, sidBytes))
-            return IrohaConnectDirectionKeys(
-                appKey = IrohaConnectCrypto.hkdfSha256(sessionKey, salt, K_APP, 32),
-                walletKey = IrohaConnectCrypto.hkdfSha256(sessionKey, salt, K_WALLET, 32)
-            )
-        } finally {
-            shared.fill(0)
-            sessionKey.fill(0)
-        }
-    }
+    // Encrypted envelopes
 
     internal fun frameNorito(
         payload: ByteArray,
@@ -667,11 +692,17 @@ internal object IrohaConnectWire {
         }
     }
 
-    private fun encodeWalletPayload(payload: IrohaConnectWalletPayload): ByteArray = when (payload) {
-        is IrohaConnectWalletPayload.SignResultOk -> {
-            require(payload.signature.size == IrohaConnectCrypto.SIGNATURE_BYTES) { "signature must be 64 bytes" }
-            concat(u32(PAYLOAD_SIGN_RESULT_OK), field(struct(listOf(byteOf(ALGORITHM_ED25519), field(payload.signature)))))
-        }
+    private fun encodeSignature(agreement: IrohaConnectAgreement, signature: IrohaConnectWalletSignature): ByteArray {
+        val relayed = signature.relayed()
+        if (agreement == IrohaConnectAgreement.ML_KEM_768) return relayed
+        requireEd25519(signature)
+        // Before data model 5 the envelope kept the signature packed: a one-byte algorithm and one string.
+        return struct(listOf(byteOf(signature.algorithm.wireTag), field(signature.bytes)))
+    }
+
+    private fun encodeWalletPayload(agreement: IrohaConnectAgreement, payload: IrohaConnectWalletPayload): ByteArray = when (payload) {
+        is IrohaConnectWalletPayload.SignResultOk ->
+            concat(u32(PAYLOAD_SIGN_RESULT_OK), field(encodeSignature(agreement, payload.signature)))
         is IrohaConnectWalletPayload.SignResultErr -> concat(
             u32(PAYLOAD_SIGN_RESULT_ERR),
             field(noritoString(payload.code, "code", IrohaConnectLimits.CODE_BYTES)),
@@ -692,12 +723,13 @@ internal object IrohaConnectWire {
     }
 
     fun sealEnvelope(
+        agreement: IrohaConnectAgreement,
         walletKey: ByteArray,
         sidBytes: ByteArray,
         sequence: Long,
         payload: IrohaConnectWalletPayload
     ): ByteArray {
-        val plaintext = frameNorito(struct(listOf(u64(sequence), encodeWalletPayload(payload))))
+        val plaintext = frameNorito(struct(listOf(u64(sequence), encodeWalletPayload(agreement, payload))))
         try {
             val aead = IrohaConnectCrypto.chaCha20Poly1305Seal(
                 walletKey,

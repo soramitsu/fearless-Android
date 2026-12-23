@@ -8,6 +8,7 @@ import jp.co.soramitsu.common.data.network.iroha.IrohaAccountHistoryPage
 import jp.co.soramitsu.common.data.network.iroha.IrohaAccountListItem
 import jp.co.soramitsu.common.data.network.iroha.IrohaAccountListResponse
 import jp.co.soramitsu.common.data.network.iroha.IrohaAssetDefinitionListResponse
+import jp.co.soramitsu.common.data.network.iroha.IrohaNodeCapabilities
 import jp.co.soramitsu.common.data.network.iroha.IrohaPipelineTransactionStatus
 import jp.co.soramitsu.common.data.network.iroha.IrohaPipelineTransactionStatusResponse
 import jp.co.soramitsu.common.data.network.iroha.IrohaToriiApi
@@ -17,7 +18,9 @@ import jp.co.soramitsu.common.data.network.iroha.IrohaTransactionSubmissionPaylo
 import jp.co.soramitsu.common.data.network.iroha.IrohaTransactionSubmissionReceipt
 import jp.co.soramitsu.common.data.network.iroha.RetrofitIrohaToriiClient
 import jp.co.soramitsu.common.model.UniversalWalletRegistry
+import jp.co.soramitsu.common.utils.IrohaAddressCodec
 import jp.co.soramitsu.common.utils.IrohaAddressCodec.IrohaAddressException
+import jp.co.soramitsu.common.utils.IrohaDataModel
 import kotlinx.coroutines.runBlocking
 import okhttp3.Headers
 import okhttp3.Protocol
@@ -26,6 +29,7 @@ import okhttp3.RequestBody
 import retrofit2.Response
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
@@ -164,6 +168,47 @@ class IrohaToriiClientTest {
     }
 
     @Test
+    fun `a data model the wallet does not expect fails before transmitting a wallet address`() {
+        val api = FakeIrohaToriiApi()
+        val client = RetrofitIrohaToriiClient(api)
+        for (network in UniversalWalletRegistry.irohaNetworks) {
+            val account = if (network == UniversalWalletRegistry.taira) ACCOUNT else NEXUS_ACCOUNT
+            val origin = requireNotNull(network.toriiBaseUrl)
+            for (reported in listOf(null, 0, 3, 9 - network.dataModel.version, 6)) {
+                api.dataModel = { reported }
+                assertThrows(IllegalStateException::class.java) {
+                    runBlocking { client.accountAssets(account, network = network) }
+                }
+                assertEquals("$origin/v1/node/capabilities", api.lastUrl)
+            }
+        }
+    }
+
+    @Test
+    fun `an address of the network's other data model is refused before fetch`() {
+        val api = FakeIrohaToriiApi()
+        val client = RetrofitIrohaToriiClient(api)
+        val key = "8dea60946dd00558e61254c7aadeccabd1e39d5b9a12a45b678e22209f19426f"
+        for ((network, other) in listOf(
+            UniversalWalletRegistry.taira to IrohaDataModel.KEYED,
+            UniversalWalletRegistry.nexus to IrohaDataModel.COMMITTED
+        )) {
+            val address = IrohaAddressCodec.encode(key, network.chainDiscriminant, other)
+            assertThrows(IrohaAddressException::class.java) {
+                runBlocking { client.accountAssets(address, network = network) }
+            }
+        }
+        assertNull(api.lastUrl)
+    }
+
+    @Test
+    fun `node capabilities are read from the field the node reports`() {
+        val gson = com.google.gson.Gson()
+        assertEquals(5, gson.fromJson("""{"data_model_version":5,"abi_version":1}""", IrohaNodeCapabilities::class.java).dataModelVersion)
+        assertNull(gson.fromJson("""{"dataModelVersion":5}""", IrohaNodeCapabilities::class.java).dataModelVersion)
+    }
+
+    @Test
     fun `paged endpoints require complete routing and JSON before accepting a response`() = runBlocking {
         val api = FakeIrohaToriiApi()
         val client = RetrofitIrohaToriiClient(api)
@@ -288,6 +333,15 @@ class IrohaToriiClientTest {
             return capabilities ?: IrohaAccountCapabilities(network.networkId, network.chainDiscriminant)
         }
 
+        var dataModel: (String) -> Int? = { url ->
+            (if (url.startsWith("https://taira.sora.org/")) UniversalWalletRegistry.taira else UniversalWalletRegistry.nexus).dataModel.version
+        }
+
+        override suspend fun nodeCapabilities(url: String): IrohaNodeCapabilities {
+            lastUrl = url
+            return IrohaNodeCapabilities(dataModel(url))
+        }
+
         var lastUrl: String? = null
             private set
         var lastRequestBody: RequestBody? = null
@@ -364,8 +418,9 @@ class IrohaToriiClientTest {
     }
 
     private companion object {
-        const val ACCOUNT = "testuﾛ1Pcﾅ2ﾗtﾉaﾘLﾕｽ2MヱﾐﾎｳﾓヱｷﾆｲMﾒSﾏｱヱｷJヱFmJﾇMs6YN687Y"
-        const val ENCODED_ACCOUNT = "testu%EF%BE%9B1Pc%EF%BE%852%EF%BE%97t%EF%BE%89a%EF%BE%98L%EF%BE%95%EF%BD%BD2M%E3%83%B1%EF%BE%90%EF%BE%8E%EF%BD%B3%EF%BE%93%E3%83%B1%EF%BD%B7%EF%BE%86%EF%BD%B2M%EF%BE%92S%EF%BE%8F%EF%BD%B1%E3%83%B1%EF%BD%B7J%E3%83%B1FmJ%EF%BE%87Ms6YN687Y"
+        const val ACCOUNT = "testQﾌｹﾛ3ﾁwMﾘJPTﾉyk5ﾗDﾅｴxｳW9RﾐdEDjZyﾇ3ｼﾘﾂLfbﾘijｺcxyヱr8Sc8ﾖnjujf4KGWM1"
+        const val ENCODED_ACCOUNT =
+            "testQ%EF%BE%8C%EF%BD%B9%EF%BE%9B3%EF%BE%81wM%EF%BE%98JPT%EF%BE%89yk5%EF%BE%97D%EF%BE%85%EF%BD%B4x%EF%BD%B3W9R%EF%BE%90dEDjZy%EF%BE%873%EF%BD%BC%EF%BE%98%EF%BE%82Lfb%EF%BE%98ij%EF%BD%BAcxy%E3%83%B1r8Sc8%EF%BE%96njujf4KGWM1"
         const val NEXUS_ACCOUNT = "sorauﾛ1Pcﾅ2ﾗtﾉaﾘLﾕｽ2MヱﾐﾎｳﾓヱｷﾆｲMﾒSﾏｱヱｷJヱFmJﾇMs6YN687Y"
         const val ENCODED_NEXUS_ACCOUNT = "sorau%EF%BE%9B1Pc%EF%BE%852%EF%BE%97t%EF%BE%89a%EF%BE%98L%EF%BE%95%EF%BD%BD2M%E3%83%B1%EF%BE%90%EF%BE%8E%EF%BD%B3%EF%BE%93%E3%83%B1%EF%BD%B7%EF%BE%86%EF%BD%B2M%EF%BE%92S%EF%BE%8F%EF%BD%B1%E3%83%B1%EF%BD%B7J%E3%83%B1FmJ%EF%BE%87Ms6YN687Y"
         val HASH = "a".repeat(64)

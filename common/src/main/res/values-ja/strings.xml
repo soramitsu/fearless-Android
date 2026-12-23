@@ -463,6 +463,8 @@
   <string name="ed25519_selection_subtitle">ed25519（代替）</string>
   <string name="ed25519_selection_title">Edwards</string>
   <string name="error_invalid_address">選択したチェーンのアドレスが無効です</string>
+  <string name="iroha_recipient_retired">これはネットワーク更新前のアドレスです。受取人に新しいアドレスを確認してください。</string>
+  <string name="iroha_recipient_newer">このアドレスには新しいバージョンの Fearless が必要です。アプリを更新してからもう一度お試しください。</string>
   <string name="error_message_enter_the_name">名前を入力してください…</string>
   <string name="error_message_enter_the_url_address">URLアドレスを入力してください…</string>
   <string name="eth_import_title">ETHアカウント</string>

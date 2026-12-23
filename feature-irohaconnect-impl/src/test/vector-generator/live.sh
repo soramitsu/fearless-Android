@@ -10,15 +10,9 @@ here="$(cd "$(dirname "$0")" && pwd)"
 web="${WEB:?set WEB to a fearless-wallet-web checkout}"
 evidence="$(cd "$(dirname "${1:?evidence path}")" && pwd)/$(basename "$1")"
 serial="${2:?adb serial}"
-commit="${3:-6f1fc6b5658d2d371f9ade08a28eeaeaf0cda22c}"
+commit="${3:-0d0db39e8653f4c4cc8f7b26056ac3ba25c09308}"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-svc=src/extension/background/extension-base/src/services/iroha-connect-service
-mkdir -p "$work/ext/svc" "$work/src/util"
-for file in wire.ts transactionReview.ts index.ts types.ts; do git -C "$web" show "${commit}:${svc}/${file}" > "$work/ext/svc/$file"; done
-for file in iroha.ts irohaKeyring.ts slip10Ed25519.ts irohaSdkBrowserBinding.ts; do git -C "$web" show "${commit}:src/util/${file}" > "$work/src/util/$file"; done
-cp -R "$here/stubs/ext" "$work/ext/stubs"
-cp -R "$here/stubs/src/." "$work/src/"
-cp "$here/live-taira-dapp.ts" "$here/hooks.mjs" "$here/register.mjs" "$work/"
-ln -s "$web/node_modules" "$work/node_modules"
+source "$here/harness.sh"
+cp "$here/live-taira-dapp.ts" "$work/"
 (cd "$work" && ADB="${ADB:-adb}" node --no-warnings --no-experimental-strip-types --conditions=browser --import ./register.mjs live-taira-dapp.ts "$evidence" "$serial")

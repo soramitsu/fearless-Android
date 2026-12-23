@@ -467,6 +467,8 @@
   <string name="ed25519_selection_subtitle">ed25519 (alternatif)</string>
   <string name="ed25519_selection_title">Edwards</string>
   <string name="error_invalid_address">Seçilen zincir için geçersiz adres</string>
+  <string name="iroha_recipient_retired">Bu adres ağ güncellemesinden öncesine ait. Alıcıdan yeni adresini isteyin.</string>
+  <string name="iroha_recipient_newer">Bu adres için Fearless\'ın daha yeni bir sürümü gerekiyor. Uygulamayı güncelleyip tekrar deneyin.</string>
   <string name="error_message_enter_the_name">İsmi girin…</string>
   <string name="error_message_enter_the_url_address">URL bağlantısını girin...</string>
   <string name="eth_import_title">ETH hesapları</string>

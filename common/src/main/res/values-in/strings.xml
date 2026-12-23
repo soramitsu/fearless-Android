@@ -455,6 +455,8 @@
   <string name="ed25519_selection_subtitle">ed25519 (alternatif)</string>
   <string name="ed25519_selection_title">Edwards</string>
   <string name="error_invalid_address">Alamat tidak valid untuk jaringan yang dipilih</string>
+  <string name="iroha_recipient_retired">Alamat ini berasal dari sebelum pembaruan jaringan. Minta alamat baru kepada penerima.</string>
+  <string name="iroha_recipient_newer">Alamat ini memerlukan versi Fearless yang lebih baru. Perbarui aplikasi, lalu coba lagi.</string>
   <string name="error_message_enter_the_name">Masukan nama...</string>
   <string name="error_message_enter_the_url_address">Masukan alamat URL...</string>
   <string name="eth_import_title">Akun ETH</string>

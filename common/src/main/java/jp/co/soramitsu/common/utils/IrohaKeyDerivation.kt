@@ -22,8 +22,7 @@ object IrohaKeyDerivation {
             privateKey = ed25519.privateKey,
             chainCode = ed25519.chainCode,
             publicKey = ed25519.publicKey,
-            publicKeyHex = publicKeyHex,
-            canonicalHex = IrohaAddressCodec.canonicalHex(publicKeyHex)
+            publicKeyHex = publicKeyHex
         )
     }
 
@@ -51,9 +50,11 @@ object IrohaKeyDerivation {
         val privateKey: ByteArray,
         val chainCode: ByteArray,
         val publicKey: ByteArray,
-        val publicKeyHex: String,
-        val canonicalHex: String
-    )
+        val publicKeyHex: String
+    ) {
+        /** The account ID that ledgers of [dataModel] give this key. */
+        fun canonicalHex(dataModel: IrohaDataModel): String = IrohaAddressCodec.canonicalHex(publicKeyHex, dataModel)
+    }
 
     data class IrohaAddress(
         val account: IrohaAccount,

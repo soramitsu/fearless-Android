@@ -38,6 +38,7 @@ import jp.co.soramitsu.common.utils.applyFiatRate
 import jp.co.soramitsu.common.utils.formatCrypto
 import jp.co.soramitsu.common.utils.formatCryptoDetail
 import jp.co.soramitsu.common.utils.formatFiat
+import jp.co.soramitsu.common.utils.irohaAddressFormatMessage
 import jp.co.soramitsu.common.utils.formatting.shortenAddress
 import jp.co.soramitsu.common.utils.greaterThen
 import jp.co.soramitsu.common.utils.isNotZero
@@ -742,7 +743,7 @@ class SendSetupViewModel @Inject constructor(
                     showAllChains = false
                 )
 
-                else -> showInvalidAddressError(onConfirm = router::back)
+                else -> showInvalidAddressError(address, onConfirm = router::back)
             }
         }
     }
@@ -762,10 +763,10 @@ class SendSetupViewModel @Inject constructor(
         )
     }
 
-    private fun showInvalidAddressError(onConfirm: () -> Unit = emptyClick) {
+    private fun showInvalidAddressError(address: String? = null, onConfirm: () -> Unit = emptyClick) {
         showError(
             title = resourceManager.getString(R.string.common_warning),
-            message = resourceManager.getString(R.string.error_invalid_address),
+            message = resourceManager.getString(address?.let(::irohaAddressFormatMessage) ?: R.string.error_invalid_address),
             negativeButtonText = resourceManager.getString(R.string.common_close),
             negativeClick = onConfirm
         )
@@ -1002,7 +1003,7 @@ class SendSetupViewModel @Inject constructor(
                 if (addressChains.isNotEmpty()) {
                     fillQrContentToAddressField(content)
                 } else {
-                    showInvalidAddressError()
+                    showInvalidAddressError(content)
                 }
             }
         }

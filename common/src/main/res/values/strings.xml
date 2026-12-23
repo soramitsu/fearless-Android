@@ -523,6 +523,8 @@
   <string name="ed25519_selection_subtitle">ed25519 (alternative)</string>
   <string name="ed25519_selection_title">Edwards</string>
   <string name="error_invalid_address">Invalid address for selected chain</string>
+  <string name="iroha_recipient_retired">This address is from before the network update. Ask the recipient for their new address.</string>
+  <string name="iroha_recipient_newer">This address needs a newer version of Fearless. Update the app and try again.</string>
   <string name="error_message_enter_the_name">Enter the name…</string>
   <string name="error_message_enter_the_url_address">Enter the URL address…</string>
   <string name="eth_import_title">ETH accounts</string>

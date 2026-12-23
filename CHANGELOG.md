@@ -15,6 +15,8 @@ All notable changes to this project will be documented in this file.
 - Solana sends Token-2022 tokens without extensions and checks the mint and token accounts before quoting and signing.
   Solana history reads finalized transactions.
 - SORA Taira Testnet and SORA Minamoto Mainnet show balances, Receive and history. Native SORA sends stay paused.
+- SORA Taira Testnet works again after its restart on 22 December 2026. Your Taira address is new; your words and other
+  addresses are the same. An address from before the restart is refused as a recipient.
 - Ethereum, WalletConnect and Polkaswap transactions that were interrupted can be checked after a restart without
   sending them again.
 - Pendulum transactions are signed with the network's metadata hash.
