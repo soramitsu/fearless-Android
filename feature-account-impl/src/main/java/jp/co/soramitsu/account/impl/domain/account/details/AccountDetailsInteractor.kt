@@ -171,7 +171,9 @@ class AccountDetailsInteractor(
             address == null || accountId == null -> null
             else -> AccountInChain.Projection(address, accountId)
         }
-        val hasAccount = if (chain.isUniversalWalletBitcoin() || chain.isUniversalWalletSolana() || chain.isUniversalWalletIroha()) {
+        // Stored per network, but derived from the wallet's own phrase, which restores them.
+        val isDerived = chain.isUniversalWalletBitcoin() || chain.isUniversalWalletSolana() || chain.isUniversalWalletIroha()
+        val hasAccount = if (isDerived) {
             metaAccount.hasChainAccount(chain.id) && projection != null
         } else {
             !chain.isEthereumBased || metaAccount.ethereumPublicKey != null || metaAccount.hasChainAccount(chain.id)
@@ -180,7 +182,7 @@ class AccountDetailsInteractor(
             chain = chain,
             projection = projection,
             from = when {
-                metaAccount.hasChainAccount(chain.id) -> From.CHAIN_ACCOUNT
+                metaAccount.hasChainAccount(chain.id) -> if (isDerived) From.META_ACCOUNT else From.CHAIN_ACCOUNT
                 !hasAccount && !markedNotNeed -> From.ACCOUNT_WO_ADDRESS
                 else -> From.META_ACCOUNT
             },

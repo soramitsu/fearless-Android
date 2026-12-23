@@ -56,8 +56,10 @@ class OfflineNexusAccountTest {
         `when`(registry.getChains()).thenReturn(listOf(tairaChain, nexusChain, nexusChain.copy(id = UniversalWalletRegistry.nexus.chainId.uppercase())))
         val interactor = AccountDetailsInteractor(repository, registry, mock(AssetNotNeedAccountUseCase::class.java))
 
-        val rows = interactor.getChainProjectionsFlow(wallet.id, WalletEcosystem.Iroha).first().values.flatten()
+        val groups = interactor.getChainProjectionsFlow(wallet.id, WalletEcosystem.Iroha).first()
+        val rows = groups.values.flatten()
 
+        assertEquals("no account here has a secret of its own", setOf(AccountInChain.From.META_ACCOUNT), groups.filterValues { it.isNotEmpty() }.keys)
         assertEquals(2, rows.size)
         assertEquals(1, rows.count { it.isOffline })
         assertFalse(rows.single { it.chain.id == UniversalWalletRegistry.taira.id }.isOffline)
@@ -83,6 +85,7 @@ class OfflineNexusAccountTest {
         val interactor = AccountDetailsInteractor(repository, registry, mock(AssetNotNeedAccountUseCase::class.java))
         val row = interactor.getChainProjectionsFlow(wallet.id, WalletEcosystem.Iroha).first().values.flatten().single()
         assertFalse(row.isOffline)
+        assertEquals("the wallet's phrase restores it", AccountInChain.From.META_ACCOUNT, row.from)
         assertEquals("SORA Minamoto Mainnet", row.chain.name)
         assertTrue(row.projection!!.address.startsWith("sora"))
         assertEquals(listOf(WalletEcosystem.Iroha to 1), interactor.getChainAccountsSummaryFlow(wallet.id).first())
@@ -108,7 +111,7 @@ class OfflineNexusAccountTest {
         )
         val row = offlineNexusAccount(wallet)!!
         assertTrue(row.projection!!.accountId.contentEquals(dedicated.publicKey))
-        assertEquals(AccountInChain.From.CHAIN_ACCOUNT, row.from)
+        assertEquals(AccountInChain.From.META_ACCOUNT, row.from)
     }
 
     @Test
@@ -119,7 +122,7 @@ class OfflineNexusAccountTest {
             val accounts = mapOf(tairaAlias to account(), nexusAlias to dedicated)
             val row = offlineNexusAccount(wallet(accounts))!!
             assertTrue(row.projection!!.accountId.contentEquals(dedicated.publicKey))
-            assertEquals(AccountInChain.From.CHAIN_ACCOUNT, row.from)
+            assertEquals(AccountInChain.From.META_ACCOUNT, row.from)
             assertNull(offlineNexusAccount(wallet(accounts + (nexusAlias to account(ByteArray(31))))))
             assertNull(offlineNexusAccount(wallet(accounts + (UniversalWalletRegistry.nexus.id to account()))))
         }

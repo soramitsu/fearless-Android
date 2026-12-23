@@ -56,7 +56,7 @@ internal fun offlineNexusAccount(wallet: MetaAccount): AccountInChain? {
     return AccountInChain(
         chain = chain,
         projection = AccountInChain.Projection(address, source.publicKey.copyOf()),
-        from = if (nexusAccounts.isEmpty()) AccountInChain.From.META_ACCOUNT else AccountInChain.From.CHAIN_ACCOUNT,
+        from = AccountInChain.From.META_ACCOUNT,
         name = null,
         hasAccount = true,
         markedAsNotNeed = false,
