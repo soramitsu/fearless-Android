@@ -3,6 +3,7 @@ package jp.co.soramitsu.irohaconnect.impl.domain
 import jp.co.soramitsu.common.utils.IrohaKeyAlgorithm
 import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectAccountKey
 import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectAppPayload
+import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectApproval
 import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectControl
 import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectCrypto
 import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectDirection
@@ -81,8 +82,7 @@ class IrohaConnectService(
     private class ApprovalDraft(
         val session: Session,
         val account: IrohaConnectAccount,
-        val accountKey: IrohaConnectAccountKey,
-        val permissionsField: ByteArray,
+        val approval: IrohaConnectApproval,
         val share: IrohaConnectSessionShare,
         val preimage: ByteArray
     )
@@ -169,18 +169,10 @@ class IrohaConnectService(
             val accountKey = IrohaConnectAccountKey(IrohaKeyAlgorithm.ED25519, IrohaConnectEncoding.unhex(account.publicKeyHex))
             val share = link.agreement.agree(link.appPublicKey, link.sidBytes, agreementEntropy())
             // The approval stays with the account's controller key; its preimage is wallet-built, never dApp bytes.
-            val preimage = IrohaConnectWire.approvalPreimage(
-                agreement = link.agreement,
-                sidBytes = link.sidBytes,
-                networkIdBytes = link.networkIdBytes,
-                appPublicKey = link.appPublicKey,
-                walletShare = share.walletShare,
-                accountId = account.address,
-                accountKey = accountKey,
-                permissionsField = permissionsField,
-                relayToken = link.relayToken
-            )
-            ApprovalDraft(current, account, accountKey, permissionsField, share, preimage)
+            val approval =
+                IrohaConnectApproval(link.agreement, link.sidBytes, share.walletShare, account.address, accountKey, permissionsField)
+            val preimage = IrohaConnectWire.approvalPreimage(approval, link.networkIdBytes, link.appPublicKey, link.relayToken)
+            ApprovalDraft(current, account, approval, share, preimage)
         }
         try {
             val signed = accountProvider.sign(draft.account, draft.session.link.profile.networkPrefix, draft.preimage)
@@ -199,13 +191,8 @@ class IrohaConnectService(
         }
         send(
             IrohaConnectWire.encodeApproveFrame(
-                agreement = current.link.agreement,
-                sidBytes = current.link.sidBytes,
+                approval = draft.approval,
                 sequence = current.walletSequence,
-                walletShare = draft.share.walletShare,
-                accountId = draft.account.address,
-                accountKey = draft.accountKey,
-                permissionsField = draft.permissionsField,
                 signature = IrohaConnectWalletSignature(IrohaKeyAlgorithm.ED25519, signature)
             )
         )

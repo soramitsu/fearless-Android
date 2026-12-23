@@ -114,11 +114,9 @@ internal object IrohaNativeTransferCodec {
         return Signed(bytes, IrohaConnectEncoding.hex(intentHash))
     }
 
-    /**
-     * An address of data model 5 does not contain its key, so the transaction states it: outside the signed bytes, and
-     * inside the bytes a per-byte fee is charged for. `AuthorityWitness::Single` is the enum tag, the key's suite and
-     * the key's bytes. Null on data model 4, whose transactions have no such field.
-     */
+    // An address of data model 5 does not contain its key, so the transaction states it: outside the signed bytes, and
+    // inside the bytes a per-byte fee is charged for. `AuthorityWitness::Single` is the enum tag, the key's suite and
+    // the key's bytes. Null on data model 4, whose transactions have no such field.
     private fun authorityWitness(profile: IrohaConnectProfile, publicKey: ByteArray): ByteArray? =
         if (profile.dataModel == IrohaDataModel.KEYED) {
             null

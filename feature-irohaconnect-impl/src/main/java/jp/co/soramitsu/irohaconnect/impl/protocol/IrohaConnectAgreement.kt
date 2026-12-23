@@ -25,11 +25,14 @@ internal enum class IrohaConnectAgreement(
         networkIdBytes: ByteArray,
         appPublicKey: ByteArray,
         nonce: ByteArray
-    ): ByteArray = IrohaConnectCrypto.blake2b256(NoritoBytes.concat(sidPrefixBytes, networkIdBytes, appPublicKey, nonce))
+    ): ByteArray =
+        IrohaConnectCrypto.blake2b256(NoritoBytes.concat(sidPrefixBytes, networkIdBytes, appPublicKey, nonce))
 
     /** Whether the app's key can be used at all: an ML-KEM key must be the canonical encoding of its coefficients. */
-    fun isUsableAppKey(publicKey: ByteArray): Boolean = publicKey.size == appKeyBytes && publicKey.any { it.toInt() != 0 } &&
-        (this == X25519 || IrohaConnectCrypto.isMlKem768PublicKey(publicKey))
+    fun isUsableAppKey(publicKey: ByteArray): Boolean {
+        val filled = publicKey.size == appKeyBytes && publicKey.any { it.toInt() != 0 }
+        return filled && (this == X25519 || IrohaConnectCrypto.isMlKem768PublicKey(publicKey))
+    }
 
     /**
      * Agrees the session's keys with the app's public key. [entropy] is for the protocol vectors only: the X25519
@@ -43,19 +46,13 @@ internal enum class IrohaConnectAgreement(
         val coins = entropy?.copyOf() ?: IrohaConnectCrypto.randomBytes(IrohaConnectCrypto.KEY_BYTES)
         var secret: ByteArray? = null
         try {
-            val share: ByteArray
-            if (this == ML_KEM_768) {
+            val share = if (this == ML_KEM_768) {
                 val encapsulated = IrohaConnectCrypto.mlKem768Encapsulate(appPublicKey, coins)
-                share = encapsulated.first
                 secret = encapsulated.second
+                encapsulated.first
             } else {
-                share = IrohaConnectCrypto.x25519PublicKey(coins)
-                val shared = IrohaConnectCrypto.x25519SharedSecret(coins, appPublicKey)
-                try {
-                    secret = IrohaConnectCrypto.hkdfSha256(shared, X25519_HKDF_SALT, X25519_HKDF_INFO, 32)
-                } finally {
-                    shared.fill(0)
-                }
+                secret = x25519Secret(coins, appPublicKey)
+                IrohaConnectCrypto.x25519PublicKey(coins)
             }
             val salt = IrohaConnectCrypto.blake2b256(NoritoBytes.concat(saltPrefixBytes, sidBytes))
             return IrohaConnectSessionShare(
@@ -68,6 +65,15 @@ internal enum class IrohaConnectAgreement(
         } finally {
             coins.fill(0)
             secret?.fill(0)
+        }
+    }
+
+    private fun x25519Secret(privateKey: ByteArray, publicKey: ByteArray): ByteArray {
+        val shared = IrohaConnectCrypto.x25519SharedSecret(privateKey, publicKey)
+        try {
+            return IrohaConnectCrypto.hkdfSha256(shared, X25519_HKDF_SALT, X25519_HKDF_INFO, 32)
+        } finally {
+            shared.fill(0)
         }
     }
 

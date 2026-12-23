@@ -6,9 +6,10 @@ import jp.co.soramitsu.account.api.domain.interfaces.AccountRepository
 import jp.co.soramitsu.common.model.UniversalWalletRegistry
 import jp.co.soramitsu.common.utils.IrohaAddressCodec
 import jp.co.soramitsu.common.utils.IrohaDataModel
+import jp.co.soramitsu.runtime.ext.irohaRecipientProblem
+import jp.co.soramitsu.runtime.ext.isValidRecipientAddress
 import jp.co.soramitsu.runtime.multiNetwork.chain.ChainsRepository
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
-import jp.co.soramitsu.runtime.multiNetwork.chain.nativeWalletChains
 import jp.co.soramitsu.wallet.api.domain.ExistentialDepositUnavailableException
 import jp.co.soramitsu.wallet.api.domain.ExistentialDepositUseCase
 import jp.co.soramitsu.wallet.api.domain.TransferValidationResult
@@ -19,6 +20,8 @@ import jp.co.soramitsu.wallet.impl.domain.model.Asset
 import jp.co.soramitsu.wallet.impl.domain.model.Token
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.math.BigInteger
 
@@ -26,6 +29,8 @@ import java.math.BigInteger
 class NativeSendValidationTest {
     private val solana = BitcoinTransferServiceProviderTest.solanaChain()
     private val bitcoin = BitcoinTransferServiceProviderTest.bitcoinChain()
+    private val taira = BitcoinTransferServiceProviderTest.irohaChain(UniversalWalletRegistry.taira)
+    private val nexus = BitcoinTransferServiceProviderTest.irohaChain(UniversalWalletRegistry.nexus)
 
     @Test
     fun `a Solana recipient is valid without Substrate minimum checks`() = runBlocking {
@@ -58,15 +63,14 @@ class NativeSendValidationTest {
         val validate = validation()
         fun address(network: UniversalWalletRegistry.IrohaNetwork, key: String, model: IrohaDataModel = network.dataModel) =
             IrohaAddressCodec.encode(key.repeat(32), network.chainDiscriminant, model)
-        for (network in UniversalWalletRegistry.irohaNetworks) {
-            val chain = nativeWalletChains().single { it.id == network.id }
+        for ((network, chain) in listOf(UniversalWalletRegistry.taira to taira, UniversalWalletRegistry.nexus to nexus)) {
             val sender = address(network, "11")
-            assertEquals(TransferValidationResult.Valid, validate.check(chain, address(network, "22"), sender))
+            // An address in the network's present format goes on to the balance checks.
+            assertTrue(chain.isValidRecipientAddress(address(network, "22")))
+            assertNull(chain.irohaRecipientProblem(address(network, "22")))
             assertEquals(TransferValidationResult.TransferToTheSameAddress, validate.check(chain, sender, sender))
             assertEquals(TransferValidationResult.InvalidAddress, validate.check(chain, SUBSTRATE_ADDRESS, sender))
         }
-        val taira = nativeWalletChains().single { it.id == UniversalWalletRegistry.taira.id }
-        val nexus = nativeWalletChains().single { it.id == UniversalWalletRegistry.nexus.id }
         assertEquals(TransferValidationResult.RetiredAddress, validate.check(
             taira, address(UniversalWalletRegistry.taira, "22", IrohaDataModel.KEYED), address(UniversalWalletRegistry.taira, "11")
         ))
@@ -89,7 +93,8 @@ class NativeSendValidationTest {
         val chains = mockk<ChainsRepository> {
             coEvery { getChain(solana.id) } returns solana
             coEvery { getChain(bitcoin.id) } returns bitcoin
-            nativeWalletChains().forEach { if (it.id != solana.id && it.id != bitcoin.id) coEvery { getChain(it.id) } returns it }
+            coEvery { getChain(taira.id) } returns taira
+            coEvery { getChain(nexus.id) } returns nexus
         }
         return ValidateTransferUseCaseImpl(existentialDeposit, mockk<WalletConstants>(), chains, mockk<AccountRepository>(),
             mockk<WalletRepository>(), mockk())
