@@ -120,9 +120,13 @@ Signing keys: Ethereum private keys stay in byte arrays on the send screen, Wall
 
 Passkey backup (compiled off): a head must follow its parent at the same key epoch or one above, with a different bundle digest, matching iOS. An account name with an unpaired UTF-16 surrogate is refused. The FPBKGEN1 file still stores the account name, wallet ID and storage key in plain text.
 
+## Android 4.3.11 (245) — 24 December 2026
+
+Build 245 is 4.3.11 (244) plus the account list heading fix of `5701e58ee` and the first-payment fee in the staged Taira codec of `1cb8ef10f`. See [the release note](releases/4.3.11.md#build-245) and the [changelog](../CHANGELOG.md). The full local gate passed at `5701e58ee`. It is a signed local candidate until the owner publishes it.
+
 ## Android 4.3.11 (244) — 23 December 2026
 
-Build 244 is 4.3.11 (243) plus the payment and key-storage fixes merged up to `a9be05347` and the support for Iroha data model 5 of `90814b13f`. See [the release note](releases/4.3.11.md#build-244) and the [changelog](../CHANGELOG.md). The full local gate passed at `ef49b0386`. It is a signed local candidate until the owner publishes it.
+Build 244 is 4.3.11 (243) plus the payment and key-storage fixes merged up to `a9be05347` and the support for Iroha data model 5 of `90814b13f`. See [the release note](releases/4.3.11.md#build-244) and the [changelog](../CHANGELOG.md). The full local gate passed at `ef49b0386`. It is on Open testing since 23 December 2026.
 
 ## Android 4.3.11 (243) integration — 19 December 2026
 

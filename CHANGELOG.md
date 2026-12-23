@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## 4.3.11 (245)
+
+- Wallet details list Bitcoin, Solana and SORA Nexus accounts with the wallet's other accounts. They were shown under
+  "Accounts with a changed secret", although the wallet's own recovery phrase restores them.
+
 ## 4.3.11 (244)
 
 - When the result of a payment is unknown, the wallet checks with the network before it signs another one from the same

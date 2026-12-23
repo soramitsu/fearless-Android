@@ -269,8 +269,8 @@ verify_static_contract() {
     awk -F= '$1 == "versionCode" { print $2 }' "$version_properties"
   )"
   if [[ ! "$version_code" =~ ^[1-9][0-9]*$ ]] ||
-    (( version_code < 244 )); then
-    static_fail "source-controlled versionCode must be an unused value at least 244"
+    (( version_code < 245 )); then
+    static_fail "source-controlled versionCode must be an unused value at least 245"
   fi
   forbid_text \
     "$root/build.gradle" \
@@ -1937,10 +1937,10 @@ expect_static_failure() {
 positive_count=$((positive_count + 1))
 
 fixture="$(make_fixture version-code-downgrade)"
-replace_once "$fixture/versioning/version.properties" "versionCode=244" "versionCode=243"
+replace_once "$fixture/versioning/version.properties" "versionCode=245" "versionCode=244"
 expect_static_failure \
   "downgraded Play version code" \
-  "versionCode must be an unused value at least 244" \
+  "versionCode must be an unused value at least 245" \
   "$fixture"
 
 fixture="$(make_fixture unexpected-workflow-job)"
