@@ -122,7 +122,7 @@ Passkey backup (compiled off): a head must follow its parent at the same key epo
 
 ## Android 4.3.11 (244) — 23 December 2026
 
-Build 244 is 4.3.11 (243) plus the payment and key-storage fixes merged up to `a9be05347` and the support for Iroha data model 5 of `90814b13f`. See [the release note](releases/4.3.11.md#build-244) and the [changelog](../CHANGELOG.md). The full local gate passed at `90814b13f`. It is a signed local candidate until the owner publishes it.
+Build 244 is 4.3.11 (243) plus the payment and key-storage fixes merged up to `a9be05347` and the support for Iroha data model 5 of `90814b13f`. See [the release note](releases/4.3.11.md#build-244) and the [changelog](../CHANGELOG.md). The full local gate passed at `ef49b0386`. It is a signed local candidate until the owner publishes it.
 
 ## Android 4.3.11 (243) integration — 19 December 2026
 
