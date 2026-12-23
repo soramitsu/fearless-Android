@@ -110,6 +110,10 @@ Signing keys: Ethereum private keys stay in byte arrays on the send screen, Wall
 
 Passkey backup (compiled off): a head must follow its parent at the same key epoch or one above, with a different bundle digest, matching iOS. An account name with an unpaired UTF-16 surrogate is refused. The FPBKGEN1 file still stores the account name, wallet ID and storage key in plain text.
 
+## Android 4.3.11 (244) — 23 December 2026
+
+Build 244 is 4.3.11 (243) plus the payment and key-storage fixes merged up to `a9be05347`. See [the release note](releases/4.3.11.md#build-244) and the [changelog](../CHANGELOG.md). The full local gate passed at `a9be05347`. It is a signed local candidate until the owner publishes it.
+
 ## Android 4.3.11 (243) integration — 19 December 2026
 
 `release/android-4.3.11` combines the TON Mainnet and Testnet candidate with the 6-14 December payment work (Bitcoin recipients of every script type, BIP21 requests, BIP49 recovery, Solana Token-2022, SORA Taira and Minamoto reads, Nexus v2 fee receipts, Minamoto pairing checks and restart-safe EVM, WalletConnect and Polkaswap recovery), Pendulum metadata-hash signing (#1282), the verified catalog tests of #1288 and the wallet file backup code of #1290, compiled off. Native SORA sends, production XCM and bridge transfers stay off. Room schema 84 and version 4.3.11 (243) are unchanged. See [the release notes](releases/4.3.11.md).

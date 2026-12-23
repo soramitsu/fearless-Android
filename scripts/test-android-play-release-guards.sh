@@ -269,8 +269,8 @@ verify_static_contract() {
     awk -F= '$1 == "versionCode" { print $2 }' "$version_properties"
   )"
   if [[ ! "$version_code" =~ ^[1-9][0-9]*$ ]] ||
-    (( version_code < 242 )); then
-    static_fail "source-controlled versionCode must be an unused value at least 242"
+    (( version_code < 244 )); then
+    static_fail "source-controlled versionCode must be an unused value at least 244"
   fi
   forbid_text \
     "$root/build.gradle" \
@@ -1684,7 +1684,7 @@ verify_static_contract() {
     "runtime integrity test must exercise owned-source adversarial cases"
   require_text \
     "$identity_test" \
-    "expected 134 negative cases" \
+    "expected 139 negative cases" \
     "signed AAB identity test must fix its adversarial count"
   require_exact_line_count \
     "$identity_test" \
@@ -1937,10 +1937,10 @@ expect_static_failure() {
 positive_count=$((positive_count + 1))
 
 fixture="$(make_fixture version-code-downgrade)"
-replace_once "$fixture/versioning/version.properties" "versionCode=242" "versionCode=241"
+replace_once "$fixture/versioning/version.properties" "versionCode=244" "versionCode=243"
 expect_static_failure \
   "downgraded Play version code" \
-  "versionCode must be an unused value at least 242" \
+  "versionCode must be an unused value at least 244" \
   "$fixture"
 
 fixture="$(make_fixture unexpected-workflow-job)"
@@ -2845,8 +2845,8 @@ expect_static_failure \
 
 fixture="$(make_fixture identity-count-weakened)"
 replace_once "$fixture/scripts/test-android-aab-identity.sh" \
-  "expected 134 negative cases" \
-  "expected 133 negative cases"
+  "expected 139 negative cases" \
+  "expected 138 negative cases"
 expect_static_failure \
   "AAB identity adversarial count weakened" \
   "identity test must fix its adversarial count" \

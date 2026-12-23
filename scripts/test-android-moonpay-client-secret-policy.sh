@@ -15,6 +15,7 @@ make_fixture() {
     "$TMP/fixture/feature-wallet-impl/src/main/java/jp/co/soramitsu/wallet/impl/data/buyToken" \
     "$TMP/fixture/common/src/main/java/jp/co/soramitsu/common/utils" \
     "$TMP/fixture/core-backup/src/main/java/jp/co/soramitsu/backup/passkey" \
+    "$TMP/fixture/core-backup/src/main/java/jp/co/soramitsu/backup/file" \
     "$TMP/fixture/.github/workflows" \
     "$TMP/fixture/app" \
     "$TMP/fixture/docs" \
@@ -38,6 +39,7 @@ make_fixture() {
     > "$TMP/fixture/common/src/main/java/jp/co/soramitsu/common/utils/CryptoUtils.kt"
   cp "$ROOT/core-backup/src/main/java/jp/co/soramitsu/backup/passkey/PasskeyBackupCredentialKeyWrapper.kt" \
     "$TMP/fixture/core-backup/src/main/java/jp/co/soramitsu/backup/passkey/PasskeyBackupCredentialKeyWrapper.kt"
+  cp "$ROOT/core-backup/src/main/java/jp/co/soramitsu/backup/file/WalletBackupFile.kt" "$TMP/fixture/core-backup/src/main/java/jp/co/soramitsu/backup/file/WalletBackupFile.kt"
   printf '%s\n' 'jobs: {}' > "$TMP/fixture/.github/workflows/android-ci.yml"
   printf '%s\n' 'jobs: {}' > "$TMP/fixture/.github/workflows/android-release.yml"
   printf '%s\n' '#!/usr/bin/env bash' 'exit 0' \
@@ -109,6 +111,11 @@ make_fixture
 printf '%s\n' '// changed after exact-source review' \
   >> "$TMP/fixture/core-backup/src/main/java/jp/co/soramitsu/backup/passkey/PasskeyBackupCredentialKeyWrapper.kt"
 expect_rejected "passkey HMAC wrapper changed after exact-source pin"
+
+make_fixture
+printf '%s\n' '// changed after exact-source review' \
+  >> "$TMP/fixture/core-backup/src/main/java/jp/co/soramitsu/backup/file/WalletBackupFile.kt"
+expect_rejected "wallet backup file changed after exact-source pin"
 
 make_fixture
 printf '%s\n' 'MoonPayProvider(privateKey = "embedded")' \
@@ -191,9 +198,9 @@ expect_rejected "imported HMAC utility changed after exact-source review"
     echo "[moonpay-client-policy-test][error] expected 1 positive case; got $positive_count" >&2
     exit 1
   }
-[[ "$negative_count" == "18" ]] ||
+[[ "$negative_count" == "19" ]] ||
   {
-    echo "[moonpay-client-policy-test][error] expected 18 negative cases; got $negative_count" >&2
+    echo "[moonpay-client-policy-test][error] expected 19 negative cases; got $negative_count" >&2
     exit 1
   }
 
