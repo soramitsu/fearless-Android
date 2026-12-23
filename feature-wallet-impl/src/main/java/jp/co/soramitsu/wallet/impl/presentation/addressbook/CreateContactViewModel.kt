@@ -95,7 +95,7 @@ class CreateContactViewModel @Inject constructor(
                 router.back()
             } else {
                 showError(
-                    irohaAddressFormatMessage(address)?.let {
+                    irohaAddressFormatMessage(address, selectedChainId)?.let {
                         ValidationException(resourceManager.getString(R.string.common_warning), resourceManager.getString(it))
                     } ?: AddressNotValidException(resourceManager)
                 )

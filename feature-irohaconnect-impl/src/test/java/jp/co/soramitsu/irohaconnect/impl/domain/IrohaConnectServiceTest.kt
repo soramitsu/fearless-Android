@@ -14,7 +14,9 @@ import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectWire
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -53,6 +55,7 @@ class IrohaConnectServiceTest {
         private val derived = IrohaKeyDerivation.deriveAccount(WebVectors.taira.mnemonic)
         val account = IrohaConnectAccount(1, WebVectors.taira.accountAddress, "Sakura", derived.publicKeyHex)
         var signatures = 0
+        var onSigned: () -> Unit = {}
         override suspend fun accounts(networkPrefix: Int) = listOf(account)
         override suspend fun sign(
             account: IrohaConnectAccount,
@@ -63,6 +66,7 @@ class IrohaConnectServiceTest {
             signingError?.let { throw it }
             if (signingDelayMs > 0) delay(signingDelayMs)
             signatures += 1
+            onSigned()
             return IrohaConnectSignature(derived.publicKeyHex, IrohaConnectCrypto.ed25519Sign(derived.privateKey, message))
         }
     }
@@ -278,6 +282,54 @@ class IrohaConnectServiceTest {
         // The approval took the next sequence number after the pings sent meanwhile.
         val approve = IrohaConnectWire.decodeFrame(harness.socket.sent.last(), sid, ledger.profile.agreement)
         assertEquals(harness.socket.sent.size.toLong(), approve.sequence)
+    }
+
+    /** The approval is on its way when the screen closes: the session goes live and must keep its keys. */
+    @Test
+    fun shouldKeepTheSessionKeys_whenTheCallerLeavesWhileTheApprovalIsQueued() = runTest {
+        val harness = Harness(this, Accounts(signingDelayMs = 10))
+        act { harness.service.connect(uri) }
+        harness.listener!!.onBinary(appFrames[0])
+        runCurrent()
+        // An unconfined caller handles its cancellation at once, before the event loop reaches the queued approval.
+        val approval = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            harness.service.approveSession(ledger.accountAddress)
+        }
+        runCurrent()
+        var sentWhenLeaving = -1
+        harness.accounts.onSigned = {
+            backgroundScope.launch {
+                approval.cancel()
+                sentWhenLeaving = harness.socket.sent.size
+            }
+        }
+        advanceTimeBy(10)
+        runCurrent()
+        assertTrue(approval.isCancelled)
+        assertEquals("the caller left before the approval was sent", 0, sentWhenLeaving)
+        assertEquals(IrohaConnectPhase.CONNECTED, harness.service.snapshot.value.phase)
+        // The dApp's first encrypted frame opens with the agreed key.
+        harness.listener!!.onBinary(appFrames[1])
+        runCurrent()
+        assertEquals(IrohaConnectPhase.REQUEST_APPROVAL, harness.service.snapshot.value.phase)
+    }
+
+    @Test
+    fun shouldSendNothing_whenTheCallerLeavesBeforeTheApprovalIsSigned() = runTest {
+        val harness = Harness(this, Accounts(signingDelayMs = 10))
+        act { harness.service.connect(uri) }
+        harness.listener!!.onBinary(appFrames[0])
+        runCurrent()
+        val approval = backgroundScope.launch { harness.service.approveSession(ledger.accountAddress) }
+        runCurrent()
+        approval.cancel()
+        advanceTimeBy(20)
+        runCurrent()
+        assertEquals(0, harness.accounts.signatures)
+        assertTrue(harness.socket.sent.isEmpty())
+        assertEquals(IrohaConnectPhase.SESSION_APPROVAL, harness.service.snapshot.value.phase)
+        act { harness.service.approveSession(ledger.accountAddress) }
+        assertEquals(IrohaConnectPhase.CONNECTED, harness.service.snapshot.value.phase)
     }
 
     @Test

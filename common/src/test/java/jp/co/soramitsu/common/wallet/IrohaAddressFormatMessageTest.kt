@@ -26,4 +26,14 @@ class IrohaAddressFormatMessageTest {
             assertNull(text, irohaAddressFormatMessage(text))
         }
     }
+
+    @Test
+    fun `an address of another network than the selected one has no message`() {
+        val taira = UniversalWalletRegistry.taira
+        val nexus = UniversalWalletRegistry.nexus
+        val retired = address(taira, IrohaDataModel.KEYED)
+
+        for (chainId in taira.chainIds) assertEquals(chainId, R.string.iroha_recipient_retired, irohaAddressFormatMessage(retired, chainId))
+        for (chainId in nexus.chainIds + "bitcoin:mainnet" + "polkadot") assertNull(chainId, irohaAddressFormatMessage(retired, chainId))
+    }
 }

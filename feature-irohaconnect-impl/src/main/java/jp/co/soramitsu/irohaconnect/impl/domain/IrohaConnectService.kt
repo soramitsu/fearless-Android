@@ -83,8 +83,7 @@ class IrohaConnectService(
         val session: Session,
         val account: IrohaConnectAccount,
         val approval: IrohaConnectApproval,
-        val share: IrohaConnectSessionShare,
-        val preimage: ByteArray
+        val share: IrohaConnectSessionShare
     )
 
     private class Session(val link: IrohaConnectLink, var pingNonce: Long) {
@@ -160,31 +159,45 @@ class IrohaConnectService(
      * before the approval is sent.
      */
     suspend fun approveSession(accountId: String) {
-        val draft = action {
+        val request = action {
             val current = requireSession(IrohaConnectPhase.SESSION_APPROVAL)
             val account = state.value.accounts.firstOrNull { it.address == accountId }
                 ?: throw IrohaConnectActionException(IrohaConnectActionError.ACCOUNT_UNAVAILABLE)
             val permissionsField = current.permissionsField ?: throw IrohaConnectActionException(IrohaConnectActionError.NOT_AVAILABLE)
-            val link = current.link
+            Triple(current, account, permissionsField)
+        }
+        val (current, account, permissionsField) = request
+        val link = current.link
+        // The keys are made here and not in the event loop, so a caller that goes away while it waits leaves none behind.
+        val share = link.agreement.agree(link.appPublicKey, link.sidBytes, agreementEntropy())
+        var handedOver = false
+        try {
             val accountKey = IrohaConnectAccountKey(IrohaKeyAlgorithm.ED25519, IrohaConnectEncoding.unhex(account.publicKeyHex))
-            val share = link.agreement.agree(link.appPublicKey, link.sidBytes, agreementEntropy())
             // The approval stays with the account's controller key; its preimage is wallet-built, never dApp bytes.
             val approval =
                 IrohaConnectApproval(link.agreement, link.sidBytes, share.walletShare, account.address, accountKey, permissionsField)
             val preimage = IrohaConnectWire.approvalPreimage(approval, link.networkIdBytes, link.appPublicKey, link.relayToken)
-            ApprovalDraft(current, account, approval, share, preimage)
-        }
-        try {
-            val signed = accountProvider.sign(draft.account, draft.session.link.profile.networkPrefix, draft.preimage)
-            if (signed.publicKeyHex != draft.account.publicKeyHex) throw IrohaConnectActionException(IrohaConnectActionError.KEY_MISMATCH)
-            action { sendApproval(draft, signed.signature) }
+            val signed = accountProvider.sign(account, link.profile.networkPrefix, preimage)
+            if (signed.publicKeyHex != account.publicKeyHex) throw IrohaConnectActionException(IrohaConnectActionError.KEY_MISMATCH)
+            // From here the event loop alone owns the keys. The caller can go away (a closed screen) while the approval is
+            // still queued, and must not wipe the keys of the session that then goes live.
+            handedOver = true
+            action { sendApproval(ApprovalDraft(current, account, approval, share), signed.signature) }
         } finally {
-            // Once the approval is sent, the session owns the keys and wipes them when it ends.
+            if (!handedOver) share.keys.wipe()
+        }
+    }
+
+    // Runs in the event loop. The session takes the keys and wipes them when it ends; without a session they end here.
+    private fun sendApproval(draft: ApprovalDraft, signature: ByteArray) {
+        try {
+            deliverApproval(draft, signature)
+        } finally {
             if (draft.session.keys !== draft.share.keys) draft.share.keys.wipe()
         }
     }
 
-    private fun sendApproval(draft: ApprovalDraft, signature: ByteArray) {
+    private fun deliverApproval(draft: ApprovalDraft, signature: ByteArray) {
         val current = draft.session
         if (session !== current || state.value.phase != IrohaConnectPhase.SESSION_APPROVAL) {
             throw IrohaConnectActionException(IrohaConnectActionError.NOT_AVAILABLE)
