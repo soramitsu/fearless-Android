@@ -6,6 +6,27 @@ claim. SORA Nexus remains `enabledByDefault = false`, and
 a caller explicitly supplies a test signer. The staged bridge is not an app or
 production runtime dependency.
 
+The two ledgers have different data models. SORA Taira started again on
+22 December 2026 with data model 5: an account ID commits to its key instead of
+containing it, and a signed transaction names the key in a field of its own
+(`authority_witness`). SORA Nexus (Minamoto) is on data model 4 until its
+planned migration. `UniversalWalletRegistry.IrohaNetwork.dataModel` pins the
+format of each ledger together with its genesis. The app reads an address,
+quotes or signs only while the node reports both.
+
+After a ledger restarts or migrates:
+
+1. Read `/v1/accounts/capabilities` (genesis, prefix) and
+   `/v1/node/capabilities` (`data_model_version`) from the pinned Torii root.
+2. Change `networkId` and `dataModel` in the registry together. Set
+   `balancesOrigin` to the earlier genesis when the ledger kept its balances,
+   so that a payment left open before the change still holds the next one.
+3. Regenerate the IrohaConnect vectors and the signed transfer
+   (`feature-irohaconnect-impl/src/test/vector-generator`), and update the
+   hashes in `scripts/check-iroha-android-wire.py` and its two Java probes.
+4. Copy `fixtures/account/{id_commitment,rekey}_vectors.json` of the ledger's
+   Iroha revision into `common/src/test/resources/iroha/`.
+
 ## Pinned upstream evidence
 
 The pinned integration target is the official Hyperledger Iroha release
@@ -48,6 +69,9 @@ content before Java compilation. A separate Kotlin 2.1 smoke module proves the
 SDK's Kotlin 2.3 metadata does not enter a Kotlin compile classpath. App debug
 and release runtime graphs are resolved and checked to exclude both staged
 modules and `org.hyperledger.iroha.sdk`.
+
+The pinned SDK writes data model 4, so nothing it signs is valid on the present
+Taira ledger. The bridge stays as evidence about that SDK only.
 
 The bridge is deliberately Taira-only. It requires canonical Taira I105 input,
 binds the authority controller to the derived Ed25519 key, creates a wire-framed
@@ -135,17 +159,22 @@ the same fixture is consumed by the Java golden test.
 ## Check a current SDK build separately
 
 The corrected reference vector for SDK 3 uses compact framing around the
-older bare signed envelope. The current data model v4
-uses the external tag and compact **payload** as the transaction identity.
+older bare signed envelope. Data models 4 and 5
+use the external tag and compact **payload** as the transaction identity.
 The Ed25519 signature covers the marked payload digest. Changing the signature
 alone must invalidate authorization while preserving that identity.
+
+On data model 5 the envelope ends with the authority's key. It is outside the
+signature and the identity, and inside the size that a per-byte fee is charged for.
 
 The app test `IrohaNativeTransferCodecTest` reproduces two public test fixtures.
 The independent JDK 21 consumer `scripts/IrohaSdkWireParity.java` asks a candidate
 SDK to build each transfer from the public keys, ledger identity, clock, amount
 and fee. It compares payload bytes, versioned envelopes and both SDK entrypoint
 hash methods, checks the signature with SunEC, and rejects malformed envelopes.
-It operates entirely offline.
+It operates entirely offline. An SDK writes one data model, so run it with
+`taira` and an SDK of data model 5, or with `nexus` and one of data model 4.
+The Taira run has not been done yet with a data model 5 SDK.
 
 From the Android repository root, use a separately built and reviewed candidate
 SDK runtime classpath in `SDK_CP` and the absolute directory containing its
@@ -155,7 +184,7 @@ source. Keep the host library and SDK outside the app and staged bridge.
 
 ```bash
 ./gradlew :feature-irohaconnect-impl:testDebugUnitTest --tests '*IrohaNativeTransferCodecTest'
-java -Djava.library.path="${IROHA_NATIVE_LIBRARY_PATH:?}" -cp "${SDK_CP:?}" scripts/IrohaSdkWireParity.java
+java -Djava.library.path="${IROHA_NATIVE_LIBRARY_PATH:?}" -cp "${SDK_CP:?}" scripts/IrohaSdkWireParity.java "${LEDGER:?taira or nexus}"
 ```
 
 The SDK 3 release blocker stays in effect until a fixed publication and its
@@ -178,12 +207,12 @@ python3 -B scripts/check-iroha-android-wire.py \
   --serial "${EMULATOR_SERIAL:?}" --avd "${EMULATOR_AVD:?}" --output "${RECEIPT:?}"
 ```
 
-The probe recomputes both v4 intent hashes from the compact payload fields and
+The probe recomputes both intent hashes from the compact payload fields and
 compares each public envelope byte for byte on the JVM, in the debug APK and
 in an isolated R8 build of the codec. Both ART runs use the debug APK for
 library dependencies. Each run checks the quoted fee, the frame size and
 rejection of an altered proof, future creation time, expired approval, changed
-fee and wrong ledger. The probe uses public signatures, checks copied hashes
+fee, wrong ledger and wrong data model. The probe uses public signatures, checks copied hashes
 and removes the scratch directory. It installs no packages and sends no
 transactions.
 

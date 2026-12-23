@@ -10,6 +10,8 @@ All notable changes to this project will be documented in this file.
 - A Bitcoin payment that never reached the network, or can never confirm, no longer blocks later Bitcoin payments.
 - Every TON transfer expires, including a wallet's first one, so an old signed transfer cannot be sent again later.
 - Changing the PIN or the fingerprint unlock survives an interruption, and a PIN attempt counts before it is checked.
+- SORA Taira Testnet works again after its restart on 22 December 2026. Your Taira address is new; your words and other
+  addresses are the same. An address from before the restart is refused as a recipient.
 - A backup holds only the wallet's own accounts, and is refused when the wallet's Ethereum key is missing.
 - Amount fields accept only the decimals an asset can send, and the confirmation shows the exact amount.
 

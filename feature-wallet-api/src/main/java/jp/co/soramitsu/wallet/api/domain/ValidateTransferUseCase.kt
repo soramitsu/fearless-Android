@@ -82,6 +82,10 @@ sealed class TransferValidationResult : Parcelable {
     object CrossChainDestinationUnavailable : TransferValidationResult()
     data class DeadRecipient(val resultAmount: String, val edAmount: String, val extraAmount: String) : TransferValidationResult()
     object InvalidAddress : TransferValidationResult()
+    // The network changed its address format: this address is from before the change, or from after one that this
+    // version of the wallet does not know.
+    object RetiredAddress : TransferValidationResult()
+    object NewerAddress : TransferValidationResult()
     object TransferToTheSameAddress : TransferValidationResult()
     object WaitForFee : TransferValidationResult()
 
@@ -109,6 +113,14 @@ fun ValidationException.Companion.fromValidationResult(result: TransferValidatio
         TransferValidationResult.CrossChainDestinationUnavailable -> CrossChainDestinationUnavailableException(resourceManager)
         is TransferValidationResult.DeadRecipient -> DeadRecipientException(resourceManager, result.resultAmount, result.edAmount, result.extraAmount)
         TransferValidationResult.InvalidAddress -> TransferAddressNotValidException(resourceManager)
+        TransferValidationResult.RetiredAddress -> ValidationException(
+            resourceManager.getString(R.string.common_warning),
+            resourceManager.getString(R.string.iroha_recipient_retired)
+        )
+        TransferValidationResult.NewerAddress -> ValidationException(
+            resourceManager.getString(R.string.common_warning),
+            resourceManager.getString(R.string.iroha_recipient_newer)
+        )
         TransferValidationResult.WaitForFee -> WaitForFeeCalculationException(resourceManager)
         TransferValidationResult.TransferToTheSameAddress -> TransferToTheSameAddressException(resourceManager)
     }

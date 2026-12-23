@@ -2,6 +2,7 @@ package jp.co.soramitsu.wallet.impl.domain.validation
 
 import jp.co.soramitsu.account.api.domain.interfaces.AccountRepository
 import jp.co.soramitsu.account.api.domain.model.accountId
+import jp.co.soramitsu.common.utils.IrohaAddressCodec
 import jp.co.soramitsu.common.utils.formatCryptoDetail
 import jp.co.soramitsu.common.utils.orZero
 import jp.co.soramitsu.common.utils.positiveOrNull
@@ -17,6 +18,7 @@ import jp.co.soramitsu.fearless_utils.ss58.SS58Encoder.addressByteOrNull
 import jp.co.soramitsu.polkaswap.api.domain.PolkaswapInteractor
 import jp.co.soramitsu.runtime.ext.isAppOwnedPaymentNetwork
 import jp.co.soramitsu.runtime.ext.isSameRecipientAddress
+import jp.co.soramitsu.runtime.ext.irohaRecipientProblem
 import jp.co.soramitsu.runtime.ext.isValidRecipientAddress
 import jp.co.soramitsu.runtime.multiNetwork.chain.ChainsRepository
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
@@ -66,7 +68,10 @@ class ValidateTransferUseCaseImpl(
 
         val validateAddressResult = kotlin.runCatching { chain.isValidRecipientAddress(destinationAddress) }
 
+        val irohaProblem = chain.irohaRecipientProblem(destinationAddress)
         val initialChecks = mapOf(
+            TransferValidationResult.RetiredAddress to (irohaProblem == IrohaAddressCodec.RecipientProblem.RETIRED),
+            TransferValidationResult.NewerAddress to (irohaProblem == IrohaAddressCodec.RecipientProblem.NEWER),
             TransferValidationResult.InvalidAddress to (validateAddressResult.getOrNull() in listOf(
                 null,
                 false

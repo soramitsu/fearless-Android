@@ -3,6 +3,7 @@ package jp.co.soramitsu.wallet.impl.data.repository.tranfser
 import jp.co.soramitsu.account.api.domain.interfaces.AccountRepository
 import jp.co.soramitsu.account.api.domain.universalWalletRoot
 import jp.co.soramitsu.account.api.domain.model.MetaAccount
+import jp.co.soramitsu.account.api.domain.model.accountId
 import jp.co.soramitsu.account.api.domain.model.address
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinIndexerClient
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinIndexerRoutes
@@ -24,6 +25,7 @@ import jp.co.soramitsu.common.model.UniversalWalletDerivationPaths
 import jp.co.soramitsu.common.model.UniversalWalletRegistry
 import jp.co.soramitsu.common.utils.BitcoinKeyDerivation
 import jp.co.soramitsu.common.utils.IrohaAddressCodec
+import jp.co.soramitsu.common.utils.IrohaAddressCodec.RecipientProblem
 import jp.co.soramitsu.common.utils.IrohaKeyDerivation
 import jp.co.soramitsu.common.utils.SolanaKeyDerivation
 import jp.co.soramitsu.common.utils.requireValue
@@ -34,10 +36,12 @@ import jp.co.soramitsu.core.utils.toLongExact
 import jp.co.soramitsu.core.utils.utilityAsset
 import jp.co.soramitsu.coredb.dao.AssetDao
 import jp.co.soramitsu.fearless_utils.extensions.fromHex
+import jp.co.soramitsu.fearless_utils.extensions.toHexString
 import jp.co.soramitsu.fearless_utils.runtime.extrinsic.ExtrinsicBuilder
 import jp.co.soramitsu.runtime.ext.accountIdOf
 import jp.co.soramitsu.runtime.ext.hasNonCanonicalUniversalWalletIrohaIdentity
 import jp.co.soramitsu.runtime.ext.isUniversalWalletBitcoin
+import jp.co.soramitsu.runtime.ext.irohaRecipientProblem
 import jp.co.soramitsu.runtime.ext.isUniversalWalletIroha
 import jp.co.soramitsu.runtime.ext.isUniversalWalletSolana
 import jp.co.soramitsu.runtime.ext.normalizedBitcoinAddress
@@ -282,8 +286,11 @@ class IrohaTransferService(
         }
         val origin = requireNotNull(request.network.toriiBaseUrl)
         val settlement = IrohaTransactionSettlement(toriiClient)
+        // Names the ledger's balances and the account, not their formats: a payment left open before the network changes
+        // its addresses still holds the next one.
+        val account = requireNotNull(IrohaAddressCodec.committedAddress(request.authority))
         return signer.journal.execute(
-            scope = "iroha:${request.network.networkId}:${request.authority}",
+            scope = "iroha:${request.network.balancesOrigin}:$account",
             id = id,
             fingerprint = binding.fingerprint,
             current = { guard.requireCurrent(binding) },
@@ -390,7 +397,10 @@ class IrohaTransferService(
         val metaAccount = accountRepository.getSelectedMetaAccount()
         val sourceAddress = metaAccount.address(chain)?.let(chain::normalizedIrohaAddress)
             ?: throw unsupported("Selected wallet has no Iroha account for ${chain.name}")
-        val sourceDetails = IrohaAddressCodec.parse(sourceAddress, network.chainDiscriminant)
+        // An address of data model 5 does not contain its key, so the key comes from the wallet and must make the address.
+        val sourcePublicKeyHex = metaAccount.accountId(chain)?.toHexString(withPrefix = false)
+            ?.takeIf { IrohaAddressCodec.accountHasKey(sourceAddress, it, network.chainDiscriminant) }
+            ?: throw unsupported("Selected wallet has no Iroha key for ${chain.name}")
         val senderAddress = chain.normalizedIrohaAddress(transfer.sender)
             ?: throw unsupported("Iroha sender address is invalid for ${chain.name}")
 
@@ -398,8 +408,11 @@ class IrohaTransferService(
             throw unsupported("Iroha sender does not match selected wallet for ${chain.name}")
         }
 
-        val destinationAddress = chain.normalizedIrohaAddress(transfer.recipient)
-            ?: throw unsupported("Iroha recipient address is invalid for ${chain.name}")
+        // An address of the network's other format is refused, never converted: only its owner can say which account
+        // they use now.
+        val problem = chain.irohaRecipientProblem(transfer.recipient)
+        val destinationAddress = chain.normalizedIrohaAddress(transfer.recipient)?.takeIf { problem == null }
+            ?: throw unsupported("Iroha recipient address is ${(problem ?: RecipientProblem.INVALID).name.lowercase()} for ${chain.name}")
         val amount = transfer.amount.stripTrailingZeros().toPlainString().normalizeIrohaTransferAmount()
         val asset = transfer.chainAsset
         if (toriiBaseUrl != network.toriiBaseUrl || asset.id != network.nativeAsset.id ||
@@ -407,7 +420,7 @@ class IrohaTransferService(
             transfer.amount.stripTrailingZeros().scale() > asset.precision || sourceAddress == destinationAddress) {
             throw unsupported("Iroha asset definition id is invalid for ${chain.name}")
         }
-        return metaAccount.id to IrohaTransferFeeRequest(network, sourceAddress, sourceDetails.publicKeyHex, destinationAddress, amount)
+        return metaAccount.id to IrohaTransferFeeRequest(network, sourceAddress, sourcePublicKeyHex, destinationAddress, amount)
     }
 
     private suspend fun resolveContext(transfer: Transfer): IrohaTransferContext {

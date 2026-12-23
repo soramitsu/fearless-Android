@@ -5,8 +5,10 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import jp.co.soramitsu.common.base.BaseViewModel
+import jp.co.soramitsu.common.base.errors.ValidationException
 import jp.co.soramitsu.common.compose.component.SelectorState
 import jp.co.soramitsu.common.resources.ResourceManager
+import jp.co.soramitsu.common.utils.irohaAddressFormatMessage
 import jp.co.soramitsu.common.validation.AddressNotValidException
 import jp.co.soramitsu.feature_wallet_impl.R
 import jp.co.soramitsu.wallet.impl.domain.interfaces.WalletInteractor
@@ -92,7 +94,11 @@ class CreateContactViewModel @Inject constructor(
                 walletInteractor.saveAddress(name, address, selectedChainId)
                 router.back()
             } else {
-                showError(AddressNotValidException(resourceManager))
+                showError(
+                    irohaAddressFormatMessage(address)?.let {
+                        ValidationException(resourceManager.getString(R.string.common_warning), resourceManager.getString(it))
+                    } ?: AddressNotValidException(resourceManager)
+                )
             }
         }
     }

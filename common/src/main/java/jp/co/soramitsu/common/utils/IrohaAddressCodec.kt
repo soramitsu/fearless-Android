@@ -13,6 +13,9 @@ object IrohaAddressCodec {
     private const val I105_SENTINEL_DEV = "dev"
     private const val I105_SENTINEL_FALLBACK_PREFIX = "n"
     private const val I105_CHECKSUM_LEN = 6
+
+    /** The bound of the reference decoder. Longer text is refused before any work is done on it. */
+    private const val I105_MAX_PAYLOAD_SYMBOLS = 16_384
     private const val I105_BASE = 105
     private const val BECH32M_CONST = 0x2bc830a3
     private const val I105_HRP = "snx"
@@ -98,28 +101,76 @@ object IrohaAddressCodec {
         ERR_UNEXPECTED_EXTENSION_FLAG,
         ERR_UNKNOWN_CONTROLLER_TAG,
         ERR_UNKNOWN_CURVE,
-        ERR_UNEXPECTED_TRAILING_BYTES
+        ERR_UNEXPECTED_TRAILING_BYTES,
+        ERR_INVALID_CURVE_BYTE,
+        ERR_DECODE_RESOURCE_LIMIT,
+
+        /** The network is not pinned by this wallet, so its address format is not known. */
+        ERR_UNKNOWN_DATA_MODEL
+    }
+
+    /** How a well-formed address of a network relates to the network's present data model. */
+    enum class Format {
+        CURRENT,
+
+        /** Written before the ledger moved to a newer data model. The same key has another address now. */
+        RETIRED,
+
+        /** Written for a data model that the ledger has not moved to yet. */
+        NEWER
+    }
+
+    /**
+     * Why a payment to an address is refused. An address of the network's other data model is never converted: only its
+     * owner can say which account they use now.
+     */
+    enum class RecipientProblem {
+        INVALID,
+        RETIRED,
+        NEWER,
+
+        /** A shared account, or a key suite this wallet cannot pay. */
+        UNSUPPORTED
     }
 
     data class Details(
         val chainDiscriminant: Int,
         val network: NetworkKind,
         val canonicalHex: String,
-        val publicKeyHex: String,
-        val i105: String
+        /** Null on data model 5: an ID is a digest, so its key can only be checked with [accountHasKey]. */
+        val publicKeyHex: String?,
+        val i105: String,
+        val dataModel: IrohaDataModel,
+        val accountClass: IrohaAccountId.AccountClass,
+        /** The suite named by the account ID. Null for a shared account and for a suite this wallet cannot use. */
+        val algorithm: IrohaKeyAlgorithm?
     )
 
     class IrohaAddressException(val code: ErrorCode, val detail: Any? = null) : IllegalArgumentException(code.name)
 
-    fun canonicalHex(publicKeyHex: String): String = publicKeyToCanonicalBytes(publicKeyHex).toHex()
+    /** The data model of a network this wallet pins. Any other network has none, and its caller must name one. */
+    fun dataModel(chainDiscriminant: Int): IrohaDataModel? =
+        UniversalWalletRegistry.irohaNetworks.firstOrNull { it.chainDiscriminant == chainDiscriminant }?.dataModel
 
-    fun encode(publicKeyHex: String, chainDiscriminant: Int): String =
-        encodeCanonicalHex(canonicalHex(publicKeyHex), chainDiscriminant)
+    fun canonicalHex(publicKeyHex: String, dataModel: IrohaDataModel): String {
+        val keyed = publicKeyToCanonicalBytes(publicKeyHex)
+        return if (dataModel == IrohaDataModel.KEYED) keyed.toHex() else IrohaAccountId.fromKeyed(keyed).toHex()
+    }
+
+    /** [dataModel] is needed only for a network this wallet does not pin. */
+    fun encode(publicKeyHex: String, chainDiscriminant: Int, dataModel: IrohaDataModel? = null): String {
+        val discriminant = resolveDiscriminant(chainDiscriminant)
+        return encodeCanonicalHex(canonicalHex(publicKeyHex, requireDataModel(discriminant, dataModel)), discriminant)
+    }
 
     fun encodeCanonicalHex(canonicalHex: String, chainDiscriminant: Int): String =
         encodeI105Literal(resolveDiscriminant(chainDiscriminant), normalizeHexBytes(canonicalHex))
 
-    fun parse(address: String, expectedDiscriminant: Int? = null): Details {
+    /**
+     * Reads an address in the present format of its network. The network's other format is refused with
+     * `ERR_INVALID_NORM_VERSION`; see [format].
+     */
+    fun parse(address: String, expectedDiscriminant: Int? = null, dataModel: IrohaDataModel? = null): Details {
         if (address.isEmpty() || address != address.trim()) throw IrohaAddressException(ErrorCode.ERR_UNSUPPORTED_ADDRESS_FORMAT)
         if (address.startsWith("0x") || address.startsWith("0X")) throw IrohaAddressException(ErrorCode.ERR_UNSUPPORTED_ADDRESS_FORMAT)
 
@@ -133,7 +184,13 @@ object IrohaAddressCodec {
             )
         }
 
-        val publicKeyHex = decodeCanonicalSingleEd25519(decoded.canonicalBytes)
+        val model = requireDataModel(decoded.chainDiscriminant, dataModel)
+        val publicKeyHex = if (model == IrohaDataModel.KEYED) decodeCanonicalSingleEd25519(decoded.canonicalBytes) else null
+        val account = if (model == IrohaDataModel.COMMITTED) {
+            IrohaAccountId.parse(decoded.canonicalBytes)
+        } else {
+            IrohaAccountId.Info(IrohaAccountId.AccountClass.SINGLE, IrohaKeyAlgorithm.ED25519)
+        }
         val i105 = encodeI105Literal(decoded.chainDiscriminant, decoded.canonicalBytes)
 
         if (i105 != address) throw IrohaAddressException(ErrorCode.ERR_UNSUPPORTED_ADDRESS_FORMAT)
@@ -143,8 +200,56 @@ object IrohaAddressCodec {
             network = networkFromDiscriminant(decoded.chainDiscriminant),
             canonicalHex = decoded.canonicalBytes.toHex(),
             publicKeyHex = publicKeyHex,
-            i105 = i105
+            i105 = i105,
+            dataModel = model,
+            accountClass = account.accountClass,
+            algorithm = account.algorithm
         )
+    }
+
+    /** Whether this key controls the account. The address is computed again from the key and compared. */
+    fun accountHasKey(address: String, publicKeyHex: String, chainDiscriminant: Int): Boolean = runCatching {
+        parse(address, chainDiscriminant).i105 == encode(publicKeyHex, chainDiscriminant)
+    }.getOrDefault(false)
+
+    /** Null for text that is no address of this network in either format, and for a network this wallet does not pin. */
+    fun format(address: String, chainDiscriminant: Int): Format? {
+        val present = dataModel(chainDiscriminant) ?: return null
+        if (isValid(address, chainDiscriminant)) return Format.CURRENT
+        val other = if (present == IrohaDataModel.COMMITTED) IrohaDataModel.KEYED else IrohaDataModel.COMMITTED
+        val wellFormed = runCatching { parse(address, chainDiscriminant, other) }.isSuccess
+        return when {
+            !wellFormed -> null
+            present == IrohaDataModel.COMMITTED -> Format.RETIRED
+            else -> Format.NEWER
+        }
+    }
+
+    /** Null when this wallet can pay the address. */
+    fun recipientProblem(address: String, chainDiscriminant: Int): RecipientProblem? {
+        val account = runCatching { parse(address, chainDiscriminant) }.getOrNull()
+        return when {
+            account != null ->
+                RecipientProblem.UNSUPPORTED.takeUnless {
+                    account.accountClass == IrohaAccountId.AccountClass.SINGLE && account.algorithm == IrohaKeyAlgorithm.ED25519
+                }
+            else -> when (format(address, chainDiscriminant)) {
+                Format.RETIRED -> RecipientProblem.RETIRED
+                Format.NEWER -> RecipientProblem.NEWER
+                Format.CURRENT, null -> RecipientProblem.INVALID
+            }
+        }
+    }
+
+    /**
+     * The address that names the same account on data model 5, whichever format this one has. Two addresses of one
+     * network with the same value belong to one key. Null for text that is no address.
+     */
+    fun committedAddress(address: String): String? {
+        runCatching { parse(address, dataModel = IrohaDataModel.COMMITTED) }.getOrNull()?.let { return it.i105 }
+        val keyed = runCatching { parse(address, dataModel = IrohaDataModel.KEYED) }.getOrNull() ?: return null
+        val id = IrohaAccountId.fromKeyed(normalizeHexBytes(keyed.canonicalHex))
+        return encodeI105Literal(keyed.chainDiscriminant, id)
     }
 
     fun isValid(address: String, expectedDiscriminant: Int? = null): Boolean = runCatching {
@@ -154,6 +259,10 @@ object IrohaAddressCodec {
     fun networkKind(address: String): NetworkKind? = runCatching { parse(address).network }.getOrNull()
 
     private data class DecodedLiteral(val chainDiscriminant: Int, val canonicalBytes: ByteArray)
+
+    private fun requireDataModel(chainDiscriminant: Int, dataModel: IrohaDataModel?): IrohaDataModel =
+        dataModel ?: dataModel(chainDiscriminant)
+            ?: throw IrohaAddressException(ErrorCode.ERR_UNKNOWN_DATA_MODEL, chainDiscriminant)
 
     private fun resolveDiscriminant(chainDiscriminant: Int): Int {
         if (chainDiscriminant !in 0..I105_DISCRIMINANT_MAX) {
@@ -216,6 +325,7 @@ object IrohaAddressCodec {
     }
 
     private fun decodeI105Payload(payload: String): ByteArray {
+        if (payload.length > I105_MAX_PAYLOAD_SYMBOLS) throw IrohaAddressException(ErrorCode.ERR_DECODE_RESOURCE_LIMIT, payload.length)
         val digits = payload.map { I105_DIGIT_TABLE[it] ?: throw IrohaAddressException(ErrorCode.ERR_INVALID_I105_CHAR, it) }
 
         if (digits.size <= I105_CHECKSUM_LEN) throw IrohaAddressException(ErrorCode.ERR_I105_TOO_SHORT)

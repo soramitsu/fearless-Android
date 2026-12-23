@@ -1,5 +1,7 @@
 package jp.co.soramitsu.common.model
 
+import jp.co.soramitsu.common.utils.IrohaDataModel
+
 object UniversalWalletRegistry {
     const val BITCOIN_MAINNET_INDEXER_BASE_URL = "https://blockstream.info/api"
     const val BITCOIN_TESTNET_INDEXER_BASE_URL = "https://blockstream.info/testnet/api"
@@ -85,7 +87,9 @@ object UniversalWalletRegistry {
         id = "taira-testnet",
         chainId = "fc56984b-2be7-431d-840e-21514d1883f0",
         legacyIds = setOf(LEGACY_TAIRA_CHAIN_ID),
-        networkId = "hash:4978D0BD15FC32B834672B27BBD8A03653B1DF060A1EEE7E9374D29AF3886D91#6774",
+        // The ledger that started on 22 December 2026.
+        networkId = "hash:2536F59628AD89451C8B54A43AD37D59C7A002381D38041A682624624FFAEE5B#21F5",
+        dataModel = IrohaDataModel.COMMITTED,
         nativeAsset = UniversalWalletRegistryAsset(TAIRA_XOR_ASSET_DEFINITION_ID, "XOR", 9, "XOR"),
         chainDiscriminant = 369,
         toriiBaseUrl = "https://taira.sora.org",
@@ -97,6 +101,8 @@ object UniversalWalletRegistry {
         id = "sora-nexus-mainnet",
         chainId = "sora:nexus:global",
         networkId = "hash:92BA5E1F9D6327C0CF8591C9F879D9F2F2A87C2B43EFEC86B3717138B6719BD3#FE85",
+        // Its migration to COMMITTED is planned (hyperledger-iroha specs/account_id_commitment.md, 9.3).
+        dataModel = IrohaDataModel.KEYED,
         nativeAsset = UniversalWalletRegistryAsset(MINAMOTO_XOR_ASSET_DEFINITION_ID, "XOR", 9, "XOR"),
         chainDiscriminant = 753,
         toriiBaseUrl = "https://minamoto.sora.org",
@@ -104,6 +110,8 @@ object UniversalWalletRegistry {
         enabledByDefault = false,
         features = emptyList()
     )
+
+    val irohaNetworks = listOf(taira, nexus)
 
     val bitcoinMainnetRegistryEntry = bitcoinMainnet.toRegistryEntry()
     val bitcoinTestnetRegistryEntry = bitcoinTestnet.toRegistryEntry()
@@ -174,9 +182,17 @@ object UniversalWalletRegistry {
         val toriiBaseUrl: String?,
         val enabledByDefault: Boolean,
         val features: List<String>,
+        /** The genesis. A payment is signed only for it, and only while the node reports [dataModel]. Change both together. */
         val networkId: String,
+        val dataModel: IrohaDataModel,
         val nativeAsset: UniversalWalletRegistryAsset,
-        val legacyIds: Set<String> = emptySet()
+        val legacyIds: Set<String> = emptySet(),
+        /**
+         * Names the balances this ledger holds: the genesis they started from. A migration that carries the balances into
+         * a new genesis keeps this name, so that a payment left open before it still holds a second one. A ledger that
+         * starts with new balances, as Taira does after a reset, takes its own genesis.
+         */
+        val balancesOrigin: String = networkId
     ) {
         /** Catalog aliases share a ledger. The genesis hash remains independent of the storage key. */
         val chainIds = setOf(id, chainId) + legacyIds

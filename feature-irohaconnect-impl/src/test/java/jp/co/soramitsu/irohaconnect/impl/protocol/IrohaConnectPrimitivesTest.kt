@@ -102,8 +102,12 @@ class IrohaConnectPrimitivesTest {
         assertThrows(IllegalArgumentException::class.java) {
             IrohaConnectCrypto.x25519SharedSecret(ByteArray(32) { 1 }, ByteArray(32))
         }
-        val (privateKey, publicKey) = IrohaConnectCrypto.x25519KeyPair()
-        assertArrayEquals(publicKey, IrohaConnectCrypto.x25519PublicKey(privateKey))
+        val alice = ByteArray(32) { 5 }
+        val bob = ByteArray(32) { 6 }
+        assertArrayEquals(
+            IrohaConnectCrypto.x25519SharedSecret(alice, IrohaConnectCrypto.x25519PublicKey(bob)),
+            IrohaConnectCrypto.x25519SharedSecret(bob, IrohaConnectCrypto.x25519PublicKey(alice))
+        )
         val key = ByteArray(32) { 3 }
         val nonce = ByteArray(12)
         val sealed = IrohaConnectCrypto.chaCha20Poly1305Seal(key, nonce, byteArrayOf(1), byteArrayOf(4, 5))

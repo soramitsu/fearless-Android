@@ -14,6 +14,11 @@ data class IrohaAccountCapabilities(
     @SerializedName("network_prefix") val networkPrefix: Int
 )
 
+data class IrohaNodeCapabilities(
+    /** Null when the node does not report it, which no network accepts. */
+    @SerializedName("data_model_version") val dataModelVersion: Int? = null
+)
+
 data class IrohaAccountListResponse(
     @SerializedName("items")
     val items: List<IrohaAccountListItem>,

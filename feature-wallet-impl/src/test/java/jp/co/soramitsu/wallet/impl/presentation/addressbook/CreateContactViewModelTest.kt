@@ -8,7 +8,11 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import jp.co.soramitsu.androidfoundation.testing.MainCoroutineRule
+import jp.co.soramitsu.common.model.UniversalWalletRegistry
 import jp.co.soramitsu.common.resources.ResourceManager
+import jp.co.soramitsu.common.utils.IrohaAddressCodec
+import jp.co.soramitsu.common.utils.IrohaDataModel
+import jp.co.soramitsu.feature_wallet_impl.R
 import jp.co.soramitsu.wallet.impl.WalletTestModels
 import jp.co.soramitsu.wallet.impl.awaitFirst
 import jp.co.soramitsu.wallet.impl.domain.interfaces.WalletInteractor
@@ -77,6 +81,23 @@ class CreateContactViewModelTest {
         coVerify(exactly = 0) { interactor.saveAddress(any(), any(), any()) }
         coVerify { interactor.validateSendAddress("kusama", "bad") }
         verify(exactly = 1) { router.back() }
+    }
+
+    @Test
+    fun anAddressFromBeforeTheNetworkUpdateIsNotSavedAndSaysWhy() {
+        val taira = UniversalWalletRegistry.taira
+        val retired = IrohaAddressCodec.encode("11".repeat(32), taira.chainDiscriminant, IrohaDataModel.KEYED)
+        coEvery { interactor.getChain(taira.id) } returns WalletTestModels.chain(id = taira.id, name = "Taira")
+        coEvery { interactor.validateSendAddress(taira.id, retired) } returns false
+        every { resources.getString(R.string.iroha_recipient_retired) } returns "from before the network update"
+        val viewModel = viewModel(address = retired, chainId = taira.id)
+        viewModel.onNameInput("Alice")
+        viewModel.state.awaitFirst { it.isCreateEnabled }
+
+        viewModel.onCreateContactClick()
+
+        assertEquals("from before the network update", viewModel.errorWithTitleLiveData.value?.peekContent()?.second)
+        coVerify(exactly = 0) { interactor.saveAddress(any(), any(), any()) }
     }
 
     private fun viewModel(address: String?, chainId: String?) = CreateContactViewModel(

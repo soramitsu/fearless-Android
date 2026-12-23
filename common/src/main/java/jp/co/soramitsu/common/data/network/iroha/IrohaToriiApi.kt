@@ -16,6 +16,9 @@ interface IrohaToriiApi {
     suspend fun accountCapabilities(@Url url: String): IrohaAccountCapabilities
 
     @GET
+    suspend fun nodeCapabilities(@Url url: String): IrohaNodeCapabilities
+
+    @GET
     @Headers("Accept: application/json")
     suspend fun accounts(@Url url: String): Response<IrohaAccountListResponse>
 

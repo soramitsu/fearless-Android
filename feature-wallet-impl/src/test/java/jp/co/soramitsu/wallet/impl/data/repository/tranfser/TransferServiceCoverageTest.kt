@@ -10,6 +10,8 @@ import jp.co.soramitsu.account.api.domain.interfaces.AccountRepository
 import jp.co.soramitsu.account.api.domain.model.MetaAccount
 import jp.co.soramitsu.common.data.network.iroha.IrohaToriiClient
 import jp.co.soramitsu.common.model.UniversalWalletRegistry
+import jp.co.soramitsu.common.utils.IrohaAddressCodec
+import jp.co.soramitsu.common.utils.IrohaDataModel
 import jp.co.soramitsu.common.utils.IrohaKeyDerivation
 import jp.co.soramitsu.core.models.Asset
 import jp.co.soramitsu.core.models.CryptoType
@@ -125,6 +127,37 @@ class TransferServiceCoverageTest {
     }
 
     @Test
+    fun `iroha transfers never pay or convert an address from before the network update`(): Unit = runBlocking {
+        val chain = tairaChain(withHistory = true)
+        stubIrohaAccount(chain)
+        val taira = UniversalWalletRegistry.taira.chainDiscriminant
+        val retired = IrohaAddressCodec.encode(IrohaKeyDerivation.deriveAccount(OTHER_MNEMONIC).publicKeyHex, taira, IrohaDataModel.KEYED)
+        val shared = IrohaAddressCodec.encodeCanonicalHex("0x0c00" + "ab".repeat(48), taira)
+        val service = irohaService(chain)
+
+        assertEquals(
+            "Iroha recipient address is retired for Taira",
+            failure { service.getTransferFee(irohaTransfer(chain, recipient = retired)) }
+        )
+        assertEquals(
+            "Iroha recipient address is unsupported for Taira",
+            failure { service.getTransferFee(irohaTransfer(chain, recipient = shared)) }
+        )
+    }
+
+    @Test
+    fun `iroha transfers need the key that makes the wallet's address`(): Unit = runBlocking {
+        val chain = tairaChain(withHistory = true)
+        // The address comes from the public key; the account ID that a signature is asked for must be that key.
+        stubIrohaAccount(chain, accountId = IrohaKeyDerivation.deriveAccount(OTHER_MNEMONIC).publicKey)
+
+        assertEquals(
+            "Selected wallet has no Iroha key for Taira",
+            failure { irohaService(chain).getTransferFee(irohaTransfer(chain)) }
+        )
+    }
+
+    @Test
     fun `iroha transfers refuse non positive amounts and malformed asset ids`(): Unit = runBlocking {
         val chain = tairaChain(withHistory = true)
         stubIrohaAccount(chain)
@@ -164,7 +197,7 @@ class TransferServiceCoverageTest {
 
     private fun irohaService(chain: Chain) = IrohaTransferService(chain, accountRepository, mockk<IrohaToriiClient>(), mockk())
 
-    private fun stubIrohaAccount(chain: Chain) {
+    private fun stubIrohaAccount(chain: Chain, accountId: ByteArray? = null) {
         val account = IrohaKeyDerivation.deriveAccount(MNEMONIC)
         coEvery { accountRepository.getSelectedMetaAccount() } returns metaAccount(
             chainAccounts = mapOf(
@@ -172,7 +205,7 @@ class TransferServiceCoverageTest {
                     metaId = 1,
                     chain = chain,
                     publicKey = account.publicKey,
-                    accountId = account.publicKey,
+                    accountId = accountId ?: account.publicKey,
                     cryptoType = CryptoType.ED25519,
                     accountName = "Iroha"
                 )

@@ -3,6 +3,11 @@ package jp.co.soramitsu.wallet.impl.domain.validation
 import io.mockk.coEvery
 import io.mockk.mockk
 import jp.co.soramitsu.account.api.domain.interfaces.AccountRepository
+import jp.co.soramitsu.common.model.UniversalWalletRegistry
+import jp.co.soramitsu.common.utils.IrohaAddressCodec
+import jp.co.soramitsu.common.utils.IrohaDataModel
+import jp.co.soramitsu.runtime.ext.irohaRecipientProblem
+import jp.co.soramitsu.runtime.ext.isValidRecipientAddress
 import jp.co.soramitsu.runtime.multiNetwork.chain.ChainsRepository
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
 import jp.co.soramitsu.wallet.api.domain.ExistentialDepositUnavailableException
@@ -15,6 +20,8 @@ import jp.co.soramitsu.wallet.impl.domain.model.Asset
 import jp.co.soramitsu.wallet.impl.domain.model.Token
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.math.BigInteger
 
@@ -22,6 +29,8 @@ import java.math.BigInteger
 class NativeSendValidationTest {
     private val solana = BitcoinTransferServiceProviderTest.solanaChain()
     private val bitcoin = BitcoinTransferServiceProviderTest.bitcoinChain()
+    private val taira = BitcoinTransferServiceProviderTest.irohaChain(UniversalWalletRegistry.taira)
+    private val nexus = BitcoinTransferServiceProviderTest.irohaChain(UniversalWalletRegistry.nexus)
 
     @Test
     fun `a Solana recipient is valid without Substrate minimum checks`() = runBlocking {
@@ -49,6 +58,27 @@ class NativeSendValidationTest {
         assertEquals(TransferValidationResult.InvalidAddress, validate.check(solana, SOLANA_SENDER.lowercase(), SOLANA_SENDER))
     }
 
+    @Test
+    fun `an Iroha recipient in the network's other address format is refused with its own message`() = runBlocking {
+        val validate = validation()
+        fun address(network: UniversalWalletRegistry.IrohaNetwork, key: String, model: IrohaDataModel = network.dataModel) =
+            IrohaAddressCodec.encode(key.repeat(32), network.chainDiscriminant, model)
+        for ((network, chain) in listOf(UniversalWalletRegistry.taira to taira, UniversalWalletRegistry.nexus to nexus)) {
+            val sender = address(network, "11")
+            // An address in the network's present format goes on to the balance checks.
+            assertTrue(chain.isValidRecipientAddress(address(network, "22")))
+            assertNull(chain.irohaRecipientProblem(address(network, "22")))
+            assertEquals(TransferValidationResult.TransferToTheSameAddress, validate.check(chain, sender, sender))
+            assertEquals(TransferValidationResult.InvalidAddress, validate.check(chain, SUBSTRATE_ADDRESS, sender))
+        }
+        assertEquals(TransferValidationResult.RetiredAddress, validate.check(
+            taira, address(UniversalWalletRegistry.taira, "22", IrohaDataModel.KEYED), address(UniversalWalletRegistry.taira, "11")
+        ))
+        assertEquals(TransferValidationResult.NewerAddress, validate.check(
+            nexus, address(UniversalWalletRegistry.nexus, "22", IrohaDataModel.COMMITTED), address(UniversalWalletRegistry.nexus, "11")
+        ))
+    }
+
     private suspend fun ValidateTransferUseCaseImpl.check(chain: Chain, recipient: String, sender: String) = validateTransfer(
         amountInPlanks = BigInteger.ONE, asset = asset(chain), destinationAddress = recipient, senderAddress = sender,
         fee = BigInteger.TEN, confirmedValidations = emptyList(), transferMyselfAvailable = false, skipEdValidation = false
@@ -63,6 +93,8 @@ class NativeSendValidationTest {
         val chains = mockk<ChainsRepository> {
             coEvery { getChain(solana.id) } returns solana
             coEvery { getChain(bitcoin.id) } returns bitcoin
+            coEvery { getChain(taira.id) } returns taira
+            coEvery { getChain(nexus.id) } returns nexus
         }
         return ValidateTransferUseCaseImpl(existentialDeposit, mockk<WalletConstants>(), chains, mockk<AccountRepository>(),
             mockk<WalletRepository>(), mockk())

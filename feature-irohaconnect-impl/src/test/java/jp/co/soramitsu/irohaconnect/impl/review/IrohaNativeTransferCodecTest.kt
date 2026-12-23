@@ -50,9 +50,9 @@ class IrohaNativeTransferCodecTest {
             profile.networkId.literal, sender["chainDiscriminant"].asInt, sender["i105"].asString, sender["publicKeyHex"].asString
         )
         val request = Request(expected, address(1)["i105"].asString, "0.5", clock)
-        // Public /v1/parameters root_fees_v1 on both ledgers, checked on 12 December 2026.
+        // Public /v1/parameters root_fees_v1 on both ledgers, checked on 23 December 2026.
         val terms = Terms(
-            profile.networkId.literal, profile.networkPrefix, 4, "7ab5ff9c572efb316deac478f19209c5",
+            profile.networkId.literal, profile.networkPrefix, profile.dataModel.version, "7ab5ff9c572efb316deac478f19209c5",
             profile.nativeAssetDefinition, 9, profile.nativeAssetDefinition, "0", "0", "0.001", "0.00005"
         )
         return request to terms
@@ -123,6 +123,11 @@ class IrohaNativeTransferCodecTest {
                 assertArrayEquals(signature, decodedSignature)
                 val payload = wire.field()
                 assertArrayEquals(byteArrayOf(0), wire.field())
+                if (name == "taira") {
+                    // Data model 5: the authority's key follows, outside the payload and so outside both hashes.
+                    val witness = listOf("00000000", "04", "00000000", "28", "2000000000000000", signer.publicKeyHex).joinToString("")
+                    assertEquals(witness, IrohaConnectEncoding.hex(wire.field()))
+                }
                 assertFalse(wire.hasRemaining())
                 assertArrayEquals(digest, markedHash(payload))
 
@@ -152,8 +157,8 @@ class IrohaNativeTransferCodecTest {
     fun shouldMatchBothBrowserAndAppleNativeTransferHashes() {
         val expected = mapOf(
             "taira" to (
-                "dc851263d6f0b45626b82aa40475ca01a2e30beb455c72e78bd8410c3bf7ae38" to
-                "0d13b33099738791e497d16c64d90115d3ddab50abffff887821ffd3c6d4ccd5"
+                "82553f5cc11e454fe7157cb4e62369c0445a687b40370dd5be09511964d0405b" to
+                "b30ef0d29b10d8e0090e882a498f1fd07b808ce3edd19a4022c4289b74652efb"
             ),
             "nexus" to (
                 "5162f631cd46186c28a235dab5323c380647e64cc5753a27779eecb1d09b384c" to
@@ -169,14 +174,15 @@ class IrohaNativeTransferCodecTest {
                 assertEquals("0.5", quote.review.transfer?.quantity)
                 assertEquals(request.destination, quote.review.transfer?.destination)
                 assertEquals(request.expected.signingPublicKeyHex, signer.publicKeyHex)
-                assertEquals(quote.review.payloadBytes + 40, quote.frameBytes)
+                // The frame header, the payload and, on Taira, the key beside the signature.
+                assertEquals(quote.review.payloadBytes + 40 + (if (name == "taira") 50 else 0), quote.frameBytes)
                 val digest = IrohaConnectEncoding.unhex(quote.review.payloadHashHex)
                 val signature = IrohaConnectCrypto.ed25519Sign(signer.privateKey, digest)
                 val signed = IrohaNativeTransferCodec.finalize(quote, terms, signature, clock + 1)
                 assertEquals(name, hashes.first, IrohaConnectEncoding.hex(IrohaConnectCrypto.sha256(signed.bytes)))
                 assertEquals(name, hashes.second, signed.transactionHashHex)
                 // The isolated candidate SDK check consumes these exact public test bytes.
-                val file = requireNotNull(javaClass.getResource("/irohaconnect/iroha-v4-$name.b64"))
+                val file = requireNotNull(javaClass.getResource("/irohaconnect/iroha-v${terms.dataModelVersion}-$name.b64"))
                 assertEquals(Base64.getEncoder().encodeToString(signed.bytes) + "\n", file.readText())
                 assertThrows(IllegalArgumentException::class.java) {
                     IrohaNativeTransferCodec.finalize(quote, terms.copy(perInstructionFee = "0.002"), signature, clock)
@@ -199,12 +205,16 @@ class IrohaNativeTransferCodecTest {
     fun shouldBindFeesToExactFrameSizeAndRejectWrongLedgerOwnerPrecisionAndSchema() {
         val (request, terms) = fixture("taira")
         val (other, otherTerms) = fixture("nexus")
-        val quote = IrohaNativeTransferCodec.quote(request, terms.copy(perByteFee = "0.000000001"))
-        assertEquals(0, BigDecimal("0.01").add(BigDecimal.valueOf(quote.frameBytes.toLong(), 9)).compareTo(BigDecimal(quote.fee)))
+        val quote = IrohaNativeTransferCodec.quote(request, terms.copy(perByteFee = "0.000001"))
+        assertEquals(0, BigDecimal("0.01").add(BigDecimal.valueOf(quote.frameBytes.toLong(), 6)).compareTo(BigDecimal(quote.fee)))
+        // The fee is part of the bytes it is charged for. Here 549 bytes cost a fee that takes 550, and the other way round.
+        assertThrows(IllegalArgumentException::class.java) {
+            IrohaNativeTransferCodec.quote(request, terms.copy(perByteFee = "0.000000001"))
+        }
         for (bad in listOf(
             otherTerms, terms.copy(feeAssetDefinition = otherTerms.feeAssetDefinition),
             terms.copy(assetDefinition = otherTerms.assetDefinition), terms.copy(scale = 18), terms.copy(signedTransactionSchema = "old"),
-            terms.copy(dataModelVersion = 3), terms.copy(prefix = otherTerms.prefix), terms.copy(perGasUnitFee = "-1")
+            terms.copy(dataModelVersion = 3), terms.copy(dataModelVersion = otherTerms.dataModelVersion), terms.copy(prefix = otherTerms.prefix), terms.copy(perGasUnitFee = "-1")
         )) {
             assertThrows(IllegalArgumentException::class.java) { IrohaNativeTransferCodec.quote(request, bad) }
         }
@@ -236,7 +246,7 @@ class IrohaNativeTransferCodecTest {
                     origins += url
                     val raw = when (url.removePrefix(origin)) {
                         "/v1/accounts/capabilities" -> """{"network_id":"${active.networkId}","network_prefix":${active.prefix}}"""
-                        "/v1/node/capabilities" -> """{"data_model_version":4,"signed_transaction_schema_hash_hex":"${active.signedTransactionSchema}"}"""
+                        "/v1/node/capabilities" -> """{"data_model_version":${active.dataModelVersion},"signed_transaction_schema_hash_hex":"${active.signedTransactionSchema}"}"""
                         "/v1/assets/definitions/xor%23universal" ->
                             """{"alias":"xor#universal","id":"${active.assetDefinition}","spec":{"scale":${active.scale}}}"""
                         "/v1/parameters" ->
@@ -253,7 +263,7 @@ class IrohaNativeTransferCodecTest {
                 }
                 assertEquals(
                     if (name == "taira") {
-                        "0d13b33099738791e497d16c64d90115d3ddab50abffff887821ffd3c6d4ccd5"
+                        "b30ef0d29b10d8e0090e882a498f1fd07b808ce3edd19a4022c4289b74652efb"
                     } else {
                         "da852fde6ccab6a8b39c4afade04d37d71df4e6038bb8d43964aa0bf3a1dbf93"
                     },
@@ -271,8 +281,11 @@ class IrohaNativeTransferCodecTest {
                         }
                     }
                 }
-                active = terms.copy(prefix = 0)
-                assertThrows(IllegalArgumentException::class.java) { runBlocking { adapter.quote(payment) } }
+                // The pinned genesis with the other data model, or a foreign prefix, is no ledger the wallet signs for.
+                for (changed in listOf(terms.copy(prefix = 0), terms.copy(dataModelVersion = if (name == "taira") 4 else 5))) {
+                    active = changed
+                    assertThrows(IllegalArgumentException::class.java) { runBlocking { adapter.quote(payment) } }
+                }
             }
         } finally {
             signer.privateKey.fill(0)

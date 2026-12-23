@@ -33,7 +33,8 @@ fun Chain.accountIdOf(address: String): ByteArray {
     if (isUniversalWalletSolana()) return SolanaPublicKeyCodec.decode(address)
     if (isUniversalWalletIroha()) {
         val network = requireNotNull(universalWalletIrohaNetwork())
-        return IrohaAddressCodec.parse(address, network.chainDiscriminant).publicKeyHex.fromHex()
+        val publicKeyHex = IrohaAddressCodec.parse(address, network.chainDiscriminant).publicKeyHex
+        return requireNotNull(publicKeyHex) { "An address of this network does not contain its public key" }.fromHex()
     }
 
     return when (ecosystem) {

@@ -23,23 +23,30 @@ import org.hyperledger.iroha.sdk.tx.norito.NoritoException;
 import org.hyperledger.iroha.sdk.tx.norito.NoritoJavaCodecAdapter;
 import org.hyperledger.iroha.sdk.tx.norito.SignedTransactionEncoder;
 
-/** Offline JDK 21 test for a separately built candidate SDK. Never linked into the app or the pinned bridge. */
+/**
+ * Offline JDK 21 test for a separately built candidate SDK. Never linked into the app or the pinned bridge.
+ * An SDK writes one data model, so name the ledger that has it: `taira` (5) or `nexus` (4).
+ */
 class IrohaSdkWireParity {
     public static void main(String[] args) throws Exception {
-        verify("taira", 369, "6TEAJqbb8oEPmLncoNiMRbLEK6tw",
-                "hash:4978D0BD15FC32B834672B27BBD8A03653B1DF060A1EEE7E9374D29AF3886D91#6774",
-                "dc851263d6f0b45626b82aa40475ca01a2e30beb455c72e78bd8410c3bf7ae38",
-                "0d13b33099738791e497d16c64d90115d3ddab50abffff887821ffd3c6d4ccd5");
-        verify("nexus", 753, "6QkzMtaz7jvBUWnMcuqmR59X4JU2",
-                "hash:92BA5E1F9D6327C0CF8591C9F879D9F2F2A87C2B43EFEC86B3717138B6719BD3#FE85",
-                "5162f631cd46186c28a235dab5323c380647e64cc5753a27779eecb1d09b384c",
-                "da852fde6ccab6a8b39c4afade04d37d71df4e6038bb8d43964aa0bf3a1dbf93");
+        if (args.length != 1) throw new IllegalArgumentException("Name the ledger: taira or nexus");
+        switch (args[0]) {
+            case "taira" -> verify("taira", 5, 369, "6TEAJqbb8oEPmLncoNiMRbLEK6tw",
+                    "hash:2536F59628AD89451C8B54A43AD37D59C7A002381D38041A682624624FFAEE5B#21F5",
+                    "82553f5cc11e454fe7157cb4e62369c0445a687b40370dd5be09511964d0405b",
+                    "b30ef0d29b10d8e0090e882a498f1fd07b808ce3edd19a4022c4289b74652efb");
+            case "nexus" -> verify("nexus", 4, 753, "6QkzMtaz7jvBUWnMcuqmR59X4JU2",
+                    "hash:92BA5E1F9D6327C0CF8591C9F879D9F2F2A87C2B43EFEC86B3717138B6719BD3#FE85",
+                    "5162f631cd46186c28a235dab5323c380647e64cc5753a27779eecb1d09b384c",
+                    "da852fde6ccab6a8b39c4afade04d37d71df4e6038bb8d43964aa0bf3a1dbf93");
+            default -> throw new IllegalArgumentException("Name the ledger: taira or nexus");
+        }
     }
 
-    private static void verify(String name, int prefix, String xor, String network, String sha256, String intent)
+    private static void verify(String name, int model, int prefix, String xor, String network, String sha256, String intent)
             throws Exception {
         var directory = Path.of("feature-irohaconnect-impl/src/test/resources/irohaconnect");
-        var vector = Files.readString(directory.resolve("iroha-v4-" + name + ".b64"));
+        var vector = Files.readString(directory.resolve("iroha-v" + model + "-" + name + ".b64"));
         var bytes = Base64.getDecoder().decode(vector.strip());
         var hex = HexFormat.of();
         if (!(Base64.getEncoder().encodeToString(bytes) + "\n").equals(vector)

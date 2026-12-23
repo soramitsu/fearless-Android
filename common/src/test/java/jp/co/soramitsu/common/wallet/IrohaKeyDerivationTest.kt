@@ -4,6 +4,7 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import jp.co.soramitsu.common.model.UniversalWalletDerivationPaths
 import jp.co.soramitsu.common.model.UniversalWalletRegistry
+import jp.co.soramitsu.common.utils.IrohaDataModel
 import jp.co.soramitsu.common.utils.IrohaKeyDerivation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -33,11 +34,11 @@ class IrohaKeyDerivationTest {
             assertEquals(UniversalWalletDerivationPaths.IROHA_DEFAULT, account.derivationPath)
             assertEquals(iroha["derivationPath"].asString, account.derivationPath)
             assertEquals(taira["publicKeyHex"].asString, account.publicKeyHex)
-            assertEquals(taira["canonicalHex"].asString, account.canonicalHex)
+            assertEquals(taira["canonicalHex"].asString, account.canonicalHex(IrohaDataModel.COMMITTED))
+            assertEquals(nexus["canonicalHex"].asString, account.canonicalHex(IrohaDataModel.KEYED))
             assertEquals(taira["i105"].asString, tairaAddress.i105)
             assertEquals(nexus["i105"].asString, nexusAddress.i105)
             assertEquals(taira["publicKeyHex"].asString, nexus["publicKeyHex"].asString)
-            assertEquals(taira["canonicalHex"].asString, nexus["canonicalHex"].asString)
         }
     }
 
@@ -57,9 +58,9 @@ class IrohaKeyDerivationTest {
         )
 
         assertNotEquals(taira["publicKeyHex"].asString, wrongPath.publicKeyHex)
-        assertNotEquals(taira["canonicalHex"].asString, wrongPath.canonicalHex)
+        assertNotEquals(taira["canonicalHex"].asString, wrongPath.canonicalHex(IrohaDataModel.COMMITTED))
         assertNotEquals(taira["publicKeyHex"].asString, withPassphrase.publicKeyHex)
-        assertNotEquals(taira["canonicalHex"].asString, withPassphrase.canonicalHex)
+        assertNotEquals(taira["canonicalHex"].asString, withPassphrase.canonicalHex(IrohaDataModel.COMMITTED))
     }
 
     @Test

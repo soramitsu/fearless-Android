@@ -69,7 +69,10 @@ class UniversalWalletV2VectorsTest {
 
             val taira = iroha.getAsJsonObject("taira")
             val nexus = iroha.getAsJsonObject("nexus")
-            assertEquals(taira["canonicalHex"].asString, nexus["canonicalHex"].asString)
+            // One key, and one account ID per data model: Taira's commits to the key, SORA Nexus's holds it.
+            assertEquals(taira["publicKeyHex"].asString, nexus["publicKeyHex"].asString)
+            assertEquals("0x02000120" + nexus["publicKeyHex"].asString, nexus["canonicalHex"].asString)
+            assertEquals(nexus["canonicalHex"].asString, taira.getAsJsonObject("retired")["canonicalHex"].asString)
             assertEquals(369, taira["chainDiscriminant"].asInt)
             assertEquals(753, nexus["chainDiscriminant"].asInt)
             assertTrue(taira["i105"].asString.startsWith("test"))
@@ -207,7 +210,7 @@ class UniversalWalletV2VectorsTest {
         listOf("taira", "nexus").forEach { network ->
             val address = iroha.getAsJsonObject(network)
             assertHex(address["publicKeyHex"].asString, 32)
-            assertTrue(address["canonicalHex"].asString.startsWith("0x02000120"))
+            assertTrue(address["canonicalHex"].asString.startsWith(if (network == "taira") "0x0401" else "0x02000120"))
             assertTrue(address["i105"].asString.isNotBlank())
         }
     }

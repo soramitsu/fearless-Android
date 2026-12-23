@@ -1,22 +1,21 @@
-// Generates the Android IrohaConnect cross-check vectors from the browser wallet's implementation
-// (fearless-wallet-web feature/iroha-connect-current) and the upstream iroha-js 0.0.3 app SDK and codec.
+// Generates the Android IrohaConnect cross-check vectors of one ledger from the browser wallet's implementation
+// (fearless-wallet-web feature/iroha-data-model-5) and the upstream iroha-js 0.0.3 app SDK and codec of that ledger's
+// data model: 5 on Taira (ML-KEM-768), 4 on SORA Nexus (X25519).
 // Run through generate.sh, which extracts the web sources at the pinned commit next to this script.
 import { writeFileSync } from 'node:fs';
 
-import { NetworkId } from '@iroha/iroha-js/browser';
-import { createConnectAppSession, createConnectSessionPreview } from '@iroha/iroha-js/connect-browser';
-import { buildBrowserExecutableBatchPayload, buildBrowserTransferPayload } from '@iroha/iroha-js/transaction-codec';
 import { blake3 } from '@noble/hashes/blake3';
 import { ed25519, x25519 } from '@noble/curves/ed25519';
+import { ml_kem768 } from '@noble/post-quantum/ml-kem.js';
 
 import {
   IROHA_CONNECT_PROFILES,
+  agreeIrohaConnectKeys,
   IrohaConnectError,
   buildIrohaConnectApprovalPreimage,
   buildIrohaConnectWebSocket,
   crc64Xz,
   decodeIrohaConnectFrame,
-  deriveIrohaConnectDirectionKeys,
   deriveIrohaConnectSessionId,
   encodeIrohaConnectApproveFrame,
   encodeIrohaConnectPingFrame,
@@ -30,19 +29,28 @@ import {
 import { IrohaConnectTransactionError, reviewIrohaConnectTransaction } from '@extension-base/services/iroha-connect-service/transactionReview';
 import { IrohaConnectService } from '@extension-base/services/iroha-connect-service';
 import { UNIVERSAL_WALLET_IROHA_NETWORKS } from '@/consts/universalWallet';
-import { encodeIrohaI105Address } from '@/util/iroha';
+import { encodeIrohaI105Address, parseIrohaI105Address } from '@/util/iroha';
 import { deriveIrohaSigningKey } from '@/util/irohaKeyring';
 
 const hex = (bytes: Uint8Array): string => Buffer.from(bytes).toString('hex');
 const unhex = (value: string): Uint8Array => Uint8Array.from(Buffer.from(value, 'hex'));
 const fill = (length: number, value: number) => new Uint8Array(length).fill(value);
-const TAIRA = IROHA_CONNECT_PROFILES.taira;
-const NETWORK = NetworkId.parse(TAIRA.networkId!);
-const XOR = UNIVERSAL_WALLET_IROHA_NETWORKS.taira.nativeAsset.id;
+const [outputPath, ledger, webCommit] = process.argv.slice(2) as [string, 'taira' | 'nexus', string];
+const DATA_MODEL = ledger === 'taira' ? 5 : 4;
+const KEM = DATA_MODEL === 5 ? ('ml-kem-768' as const) : ('x25519' as const);
+// The release of data model 4 that still speaks the X25519 protocol is the one the web repository keeps as `-legacy`.
+const sdk = DATA_MODEL === 5 ? '@iroha/iroha-js-dm5' : '@iroha/iroha-js-legacy';
+const { NetworkId } = (await import(`${sdk}/browser`)) as typeof import('@iroha/iroha-js/browser');
+const { createConnectAppSession, createConnectSessionPreview } = (await import(`${sdk}/connect-browser`)) as typeof import('@iroha/iroha-js/connect-browser');
+const { buildBrowserExecutableBatchPayload, buildBrowserTransferPayload } = (await import(`${sdk}/transaction-codec`)) as typeof import('@iroha/iroha-js/transaction-codec');
+const PROFILE = IROHA_CONNECT_PROFILES[ledger];
+const FOREIGN = IROHA_CONNECT_PROFILES[ledger === 'taira' ? 'nexus' : 'taira'];
+const NETWORK = NetworkId.parse(PROFILE.networkId!);
+const XOR = UNIVERSAL_WALLET_IROHA_NETWORKS[ledger].nativeAsset.id;
 const MNEMONIC = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 const derived = deriveIrohaSigningKey({ mnemonic: MNEMONIC });
-const ACCOUNT = encodeIrohaI105Address(derived.publicKeyHex, 'taira');
-const keyAccount = (seedByte: number) => encodeIrohaI105Address(hex(ed25519.getPublicKey(fill(32, seedByte))), 'taira');
+const ACCOUNT = encodeIrohaI105Address(derived.publicKeyHex, ledger);
+const keyAccount = (seedByte: number) => encodeIrohaI105Address(hex(ed25519.getPublicKey(fill(32, seedByte))), ledger);
 const OTHER = keyAccount(0x0b);
 const SPONSOR = keyAccount(0x0c);
 const CONTRACT = 'irohac1qyqqqqqqqqqqqq95fes93ygegsv5enq9mqsz6x4lv4vp9gg4yxgjw';
@@ -52,15 +60,17 @@ const TOKEN_RELAY = toBase64Url(fill(32, 0x53));
 
 const out: Record<string, unknown> = {
   description:
-    'Iroha Connect v1 vectors produced by the browser wallet implementation (fearless-wallet-web PR #1122, ' +
-    'feature/iroha-connect-current) and the upstream iroha-js 0.0.3 app SDK and transaction codec.',
-  webCommit: '6f1fc6b5658d2d371f9ade08a28eeaeaf0cda22c',
+    'Iroha Connect v1 vectors produced by the browser wallet implementation (fearless-wallet-web ' +
+    `feature/iroha-data-model-5) and the upstream iroha-js 0.0.3 app SDK and transaction codec of data model ${DATA_MODEL}.`,
+  webCommit,
   irohaJs: '0.0.3',
+  ledger,
+  dataModel: DATA_MODEL,
   mnemonic: MNEMONIC,
   account: { address: ACCOUNT, publicKeyHex: derived.publicKeyHex },
   otherAccount: OTHER,
   sponsorAccount: SPONSOR,
-  taira: { networkId: TAIRA.networkId, networkIdHex: hex(NETWORK.toBytes()), toriiBaseUrl: TAIRA.toriiBaseUrl, networkPrefix: TAIRA.networkPrefix },
+  network: { networkId: PROFILE.networkId, networkIdHex: hex(NETWORK.toBytes()), toriiBaseUrl: PROFILE.toriiBaseUrl, networkPrefix: PROFILE.networkPrefix },
 };
 
 const errorCode = (action: () => unknown): string | null => {
@@ -80,24 +90,35 @@ const errorCode = (action: () => unknown): string | null => {
 out.crc64 = ['', '123456789', 'NRT0', 'iroha-connect'].map((text) => ({ inputHex: hex(new TextEncoder().encode(text)), crcHex: crc64Xz(new TextEncoder().encode(text)).toString(16).padStart(16, '0') }));
 const otherNetwork = NetworkId.fromBytes(Uint8Array.from({ length: 32 }, (_, index) => (index === 31 ? 1 : 7)));
 out.networkIds = [
-  { literal: TAIRA.networkId, bytesHex: hex(NETWORK.toBytes()) },
+  { literal: PROFILE.networkId, bytesHex: hex(NETWORK.toBytes()) },
   { literal: otherNetwork.literal, bytesHex: hex(otherNetwork.toBytes()) },
 ];
 
 // ---------------------------------------------------------------------------------------------------------------
 // Links
 
-const APP_PRIVATE = fill(32, 0x21);
-const APP_PUBLIC = x25519.getPublicKey(APP_PRIVATE);
+const X25519_PRIVATE = fill(32, 0x21);
+const X25519_PUBLIC = x25519.getPublicKey(X25519_PRIVATE);
+const kemPair = ml_kem768.keygen(fill(64, 0x21));
+const APP_PRIVATE = DATA_MODEL === 5 ? kemPair.secretKey : X25519_PRIVATE;
+const APP_PUBLIC = DATA_MODEL === 5 ? kemPair.publicKey : X25519_PUBLIC;
 const NONCE = fill(16, 0x31);
-const SID = deriveIrohaConnectSessionId(NETWORK.toBytes(), APP_PUBLIC, NONCE);
+const SID = deriveIrohaConnectSessionId(KEM, NETWORK.toBytes(), APP_PUBLIC, NONCE);
+/** Link fields of another app key, with a sid that is bound to it. */
+const bound = (key: Uint8Array, networkId = NETWORK.toBytes(), kem: 'ml-kem-768' | 'x25519' = KEM) => ({
+  app_pk: toBase64Url(key),
+  sid: toBase64Url(deriveIrohaConnectSessionId(kem, networkId, key, NONCE)),
+});
+const nonCanonicalKem = kemPair.publicKey.slice();
+nonCanonicalKem.set([0xff, 0xff, 0xff]);
+const EARLIER_TAIRA = 'hash:4978D0BD15FC32B834672B27BBD8A03653B1DF060A1EEE7E9374D29AF3886D91#6774';
 const linkFields = (overrides: Record<string, string | null> = {}) => {
   const fields: Record<string, string | null> = {
     sid: toBase64Url(SID),
-    network_id: TAIRA.networkId,
+    network_id: PROFILE.networkId,
     app_pk: toBase64Url(APP_PUBLIC),
     nonce: toBase64Url(NONCE),
-    node: TAIRA.toriiBaseUrl,
+    node: PROFILE.toriiBaseUrl,
     v: '1',
     role: 'wallet',
     token: TOKEN_WALLET,
@@ -113,10 +134,10 @@ const linkInputs: string[] = [
   link(),
   link({}, 'irohaconnect'),
   // A link whose query is not percent-encoded beyond what the NetworkId needs.
-  `iroha://connect?sid=${toBase64Url(SID)}&network_id=${encodeURIComponent(TAIRA.networkId!)}&app_pk=${toBase64Url(APP_PUBLIC)}&nonce=${toBase64Url(NONCE)}&node=https://taira.sora.org&v=1&role=wallet&token=${TOKEN_WALLET}&relay=${TOKEN_RELAY}`,
-  `iroha://connect?sid=${toBase64Url(fill(32, 1))}&chain_id=x&node=${TAIRA.toriiBaseUrl}&v=1&role=wallet&token=${TOKEN_WALLET}`,
+  `iroha://connect?sid=${toBase64Url(SID)}&network_id=${encodeURIComponent(PROFILE.networkId!)}&app_pk=${toBase64Url(APP_PUBLIC)}&nonce=${toBase64Url(NONCE)}&node=${PROFILE.toriiBaseUrl}&v=1&role=wallet&token=${TOKEN_WALLET}&relay=${TOKEN_RELAY}`,
+  `iroha://connect?sid=${toBase64Url(fill(32, 1))}&chain_id=x&node=${PROFILE.toriiBaseUrl}&v=1&role=wallet&token=${TOKEN_WALLET}`,
   link({ node: 'https://evil.example' }),
-  link({ node: 'https://taira.sora.org/' }),
+  link({ node: `${PROFILE.toriiBaseUrl}/` }),
   link({ network_id: otherNetwork.literal }),
   link({ network_id: otherNetwork.literal, node: 'https://minamoto.sora.org' }),
   link({ network_id: otherNetwork.literal, node: 'https://minamoto.sora.org/' }),
@@ -127,8 +148,8 @@ const linkInputs: string[] = [
   link({ token: `${TOKEN_WALLET}=` }),
   link({ token: toBase64Url(fill(31, 0x52)) }),
   link({ token: toBase64Url(fill(32, 0)) }),
-  link({ network_id: TAIRA.networkId!.toLowerCase() }),
-  link({ network_id: TAIRA.networkId!.replace('#6774', '#6775') }),
+  link({ network_id: PROFILE.networkId!.toLowerCase() }),
+  link({ network_id: PROFILE.networkId!.replace(/#.*/u, '#0000') }),
   link({ sid: toBase64Url(fill(32, 9)) }),
   link({ app_pk: toBase64Url(fill(32, 0x22)) }),
   link({ nonce: toBase64Url(fill(16, 0x32)) }),
@@ -140,6 +161,21 @@ const linkInputs: string[] = [
   link({ v: '' }),
   'iroha://connect?',
   'iroha://connect',
+  // The other ledger's node, with a sid bound to this one, and the other ledger's id on this ledger's node.
+  link({ node: FOREIGN.toriiBaseUrl }),
+  link({ network_id: FOREIGN.networkId }),
+  // The other ledger's kind of app key, bound to this ledger.
+  link(bound(DATA_MODEL === 5 ? X25519_PUBLIC : kemPair.publicKey)),
+  // A sid bound with the other ledger's key agreement.
+  link({ sid: bound(APP_PUBLIC, NETWORK.toBytes(), DATA_MODEL === 5 ? 'x25519' : 'ml-kem-768').sid }),
+  link(bound(new Uint8Array(APP_PUBLIC.length))),
+  ...(DATA_MODEL === 5
+    ? [
+        link(bound(nonCanonicalKem)),
+        link(bound(kemPair.publicKey.subarray(0, 1183))),
+        link({ network_id: EARLIER_TAIRA, ...bound(APP_PUBLIC, NetworkId.parse(EARLIER_TAIRA).toBytes()) }),
+      ]
+    : []),
 ];
 out.links = linkInputs.map((uri) => {
   try {
@@ -165,28 +201,30 @@ out.links = linkInputs.map((uri) => {
 // ---------------------------------------------------------------------------------------------------------------
 // Plain frames, approval preimages, keys and envelopes
 
-const WALLET_PRIVATE = fill(32, 0x41);
-const WALLET_PUBLIC = x25519.getPublicKey(WALLET_PRIVATE);
+// X25519: the wallet's private key. ML-KEM-768: the encapsulation coins. hooks.mjs hands them to the service too.
+const WALLET_ENTROPY = fill(32, 0x41);
+(globalThis as Record<string, unknown>).irohaConnectEntropy = WALLET_ENTROPY;
+const { walletShare: WALLET_SHARE, keys } = agreeIrohaConnectKeys({ kem: KEM, appPublicKey: APP_PUBLIC, sidBytes: SID }, WALLET_ENTROPY.slice());
+const ACCOUNT_KEY = { algorithm: 'ed25519' as const, publicKey: unhex(derived.publicKeyHex) };
 const permissionsNone = Uint8Array.of(0);
 const signature = ed25519.sign(fill(8, 1), unhex(hex(fill(32, 7))));
 out.frames = {
   sidHex: hex(SID),
-  walletPublicKeyHex: hex(WALLET_PUBLIC),
+  walletShareHex: hex(WALLET_SHARE),
   relayAuthHex: hex(irohaConnectRelayAuthHash(SID, TOKEN_RELAY)),
   relayToken: TOKEN_RELAY,
   preimageNoPermissionsHex: hex(
-    buildIrohaConnectApprovalPreimage({ sidBytes: SID, networkIdBytes: NETWORK.toBytes(), appPublicKey: APP_PUBLIC, walletPublicKey: WALLET_PUBLIC, accountId: ACCOUNT, permissionsField: permissionsNone, relayToken: TOKEN_RELAY })
+    buildIrohaConnectApprovalPreimage({ kem: KEM, sidBytes: SID, networkIdBytes: NETWORK.toBytes(), appPublicKey: APP_PUBLIC, walletShare: WALLET_SHARE, accountId: ACCOUNT, accountKey: ACCOUNT_KEY, permissionsField: permissionsNone, relayToken: TOKEN_RELAY })
   ),
   approveNoPermissionsHex: hex(
-    encodeIrohaConnectApproveFrame({ sidBytes: SID, sequence: 1, walletPublicKey: WALLET_PUBLIC, accountId: ACCOUNT, permissionsField: permissionsNone, signature })
+    encodeIrohaConnectApproveFrame({ kem: KEM, sidBytes: SID, sequence: 1, walletShare: WALLET_SHARE, accountId: ACCOUNT, accountKey: ACCOUNT_KEY, permissionsField: permissionsNone, signature: { algorithm: 'ed25519', bytes: signature } })
   ),
   signatureHex: hex(signature),
   rejectHex: hex(encodeIrohaConnectRejectFrame({ sidBytes: SID, sequence: 2, code: 4001, codeId: 'user_rejected', reason: 'The wallet user rejected the connection.' })),
   pingHex: hex(encodeIrohaConnectPingFrame({ sidBytes: SID, sequence: 3, nonce: 0xffff_ffff_ffff_fffen })),
   pongHex: hex(encodeIrohaConnectPongFrame({ sidBytes: SID, sequence: 4, nonce: 5n })),
 };
-const keys = deriveIrohaConnectDirectionKeys(WALLET_PRIVATE.slice(), APP_PUBLIC, SID);
-out.keys = { walletPrivateHex: hex(WALLET_PRIVATE), appPublicHex: hex(APP_PUBLIC), sidHex: hex(SID), appKeyHex: hex(keys.appKey), walletKeyHex: hex(keys.walletKey) };
+out.keys = { walletEntropyHex: hex(WALLET_ENTROPY), appPublicHex: hex(APP_PUBLIC), sidHex: hex(SID), appKeyHex: hex(keys.appKey), walletKeyHex: hex(keys.walletKey) };
 out.envelopes = [
   { sequence: 2, payload: { type: 'sign_result_ok', signatureHex: hex(signature) } },
   { sequence: 3, payload: { type: 'sign_result_err', code: 'USER_REJECTED', message: 'The wallet user rejected the transaction.' } },
@@ -194,11 +232,11 @@ out.envelopes = [
 ].map(({ sequence, payload }) => {
   const walletPayload =
     payload.type === 'sign_result_ok'
-      ? { type: 'sign_result_ok' as const, signature: unhex(payload.signatureHex!) }
+      ? { type: 'sign_result_ok' as const, signature: { algorithm: 'ed25519' as const, bytes: unhex(payload.signatureHex!) } }
       : payload.type === 'sign_result_err'
         ? { type: 'sign_result_err' as const, code: payload.code!, message: payload.message! }
         : { type: 'control_close' as const, code: payload.code!, reason: payload.reason! };
-  return { sequence, payload, frameHex: hex(sealIrohaConnectEnvelope({ walletKey: keys.walletKey, sidBytes: SID, sequence, payload: walletPayload })) };
+  return { sequence, payload, frameHex: hex(sealIrohaConnectEnvelope({ kem: KEM, walletKey: keys.walletKey, sidBytes: SID, sequence, payload: walletPayload })) };
 });
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -224,7 +262,16 @@ const enc = {
   str: (value: string) => enc.field(new TextEncoder().encode(value)),
   option: (value: Uint8Array | null) => (value === null ? Uint8Array.of(0) : enc.cat(Uint8Array.of(1), enc.field(value))),
   vector: (values: Uint8Array[]) => enc.cat(enc.u64(values.length), ...values.map(enc.field)),
+  // Data model 5: the counted bytes of the account ID.
+  accountId: (id: Uint8Array, count = id.length) => enc.cat(enc.u64(count), id),
   account: (literal: string, controllerTag = 0, algorithm = 0) => {
+    if (DATA_MODEL === 5) {
+      const id = unhex(parseIrohaI105Address(literal, ledger).canonicalHex.slice(2));
+      // A shared account (class 1, no curve) and an ID of another suite (secp256k1, curve 4).
+      if (controllerTag === 1) id.set([0x0c, 0]);
+      if (algorithm === 1) id.set([4], 1);
+      return enc.accountId(id);
+    }
     const pk = literal === ACCOUNT ? unhex(derived.publicKeyHex) : literal === OTHER ? ed25519.getPublicKey(fill(32, 0x0b)) : ed25519.getPublicKey(fill(32, 0x0c));
     const controller = Uint8Array.from([algorithm, ...pk]);
     return enc.cat(enc.u32(controllerTag), enc.field(enc.cat(enc.u64(controller.length), ...Array.from(controller, (byte) => enc.field(Uint8Array.of(byte))))));
@@ -295,12 +342,12 @@ const sdkFee = (gasLimit: string | null = null, extra: Record<string, unknown> =
 });
 const sdkTransfer = (overrides: Record<string, unknown> = {}) =>
   new Uint8Array(buildBrowserTransferPayload({
-    networkId: NETWORK, networkPrefix: TAIRA.networkPrefix, authority: ACCOUNT, sourceAssetHoldingId: `${XOR}#${ACCOUNT}`, quantity: '1.5',
+    networkId: NETWORK, networkPrefix: PROFILE.networkPrefix, authority: ACCOUNT, sourceAssetHoldingId: `${XOR}#${ACCOUNT}`, quantity: '1.5',
     destinationAccountId: OTHER, feePayment: sdkFee(), metadata: { memo: 'hanami' }, creationTimeMs: 1_795_000_000_000, ttlMs: 100_000, ...overrides,
   } as never));
 const sdkBatch = (entries: unknown[], overrides: Record<string, unknown> = {}) =>
   new Uint8Array(buildBrowserExecutableBatchPayload({
-    networkId: NETWORK, networkPrefix: TAIRA.networkPrefix, authority: ACCOUNT, entries, feePayment: sdkFee('50000'), creationTimeMs: 1_795_000_000_000, ttlMs: 100_000, ...overrides,
+    networkId: NETWORK, networkPrefix: PROFILE.networkPrefix, authority: ACCOUNT, entries, feePayment: sdkFee('50000'), creationTimeMs: 1_795_000_000_000, ttlMs: 100_000, ...overrides,
   } as never));
 const contractCall = (overrides: Record<string, unknown> = {}) => ({ kind: 'contractCall', contractAddress: CONTRACT, expectedCodeHash: `${'ab'.repeat(31)}a1`, entrypoint: 'place_order', arguments: Uint8Array.of(1, 2, 3, 4), ...overrides });
 
@@ -322,7 +369,7 @@ const cases: Array<[string, Uint8Array, string?]> = [
   ['truncated', basic.subarray(0, basic.length - 3)],
   ['empty', new Uint8Array(0)],
   ['wrong network', sdkTransfer({ networkId: otherNetwork })],
-  ['wrong authority', (() => { const p = new Uint8Array(buildBrowserTransferPayload({ networkId: NETWORK, networkPrefix: TAIRA.networkPrefix, authority: OTHER, sourceAssetHoldingId: `${XOR}#${OTHER}`, quantity: '1', destinationAccountId: ACCOUNT, feePayment: sdkFee(), creationTimeMs: 1, ttlMs: 100_000 } as never)); return p; })()],
+  ['wrong authority', (() => { const p = new Uint8Array(buildBrowserTransferPayload({ networkId: NETWORK, networkPrefix: PROFILE.networkPrefix, authority: OTHER, sourceAssetHoldingId: `${XOR}#${OTHER}`, quantity: '1', destinationAccountId: ACCOUNT, feePayment: sdkFee(), creationTimeMs: 1, ttlMs: 100_000 } as never)); return p; })()],
   ['attachments present', handTransfer({ attachments: Uint8Array.of(1) })],
   ['domain variant 1', handTransfer({ domainVariant: 1 })],
   ['ttl missing', handTransfer({ ttl: Uint8Array.of(0) })],
@@ -360,6 +407,18 @@ const cases: Array<[string, Uint8Array, string?]> = [
   ['flags zero', handTransfer({ flags: 0 })],
   ['controller tag 1', handTransfer({ authority: enc.account(ACCOUNT, 1) })],
   ['algorithm tag 1', handTransfer({ authority: enc.account(ACCOUNT, 0, 1) })],
+  ...((DATA_MODEL === 5
+    ? [
+        ['authority of the earlier layout', handTransfer({ authority: enc.accountId(unhex(`02000120${derived.publicKeyHex}`)) })],
+        ['authority as a data model 4 key', handTransfer({ authority: enc.cat(enc.u32(0), enc.field(enc.cat(enc.u64(33), ...[0, ...unhex(derived.publicKeyHex)].map((byte) => enc.field(Uint8Array.of(byte))))))  })],
+        ['authority one byte short', handTransfer({ authority: enc.accountId(unhex(parseIrohaI105Address(ACCOUNT, ledger).canonicalHex.slice(2)).subarray(0, 49)) })],
+        ['authority with a wrong count', handTransfer({ authority: enc.accountId(unhex(parseIrohaI105Address(ACCOUNT, ledger).canonicalHex.slice(2)), 49) })],
+        ['authority of an unknown suite', handTransfer({ authority: enc.accountId(Uint8Array.from([4, 0x7f, ...new Uint8Array(48).fill(3)])) })],
+        ['authority without a curve', handTransfer({ authority: enc.accountId(Uint8Array.from([4, 0, ...new Uint8Array(48).fill(3)])) })],
+      ]
+    : [
+        ['authority as a data model 5 account ID', handTransfer({ authority: enc.accountId(unhex(parseIrohaI105Address(encodeIrohaI105Address(derived.publicKeyHex, 'taira'), 'taira').canonicalHex.slice(2))) })],
+      ]) as Array<[string, Uint8Array]>),
   ['fee payer 2', handTransfer({ fee: enc.cat(enc.u32(2), enc.field(enc.struct([enc.vector([]), Uint8Array.of(0)]))) })],
   ['fee charge kind 2', handTransfer({ fee: defaultFee(null, enc.vector([enc.struct([enc.u32(2), enc.definition(XOR), enc.numeric(mantissa(25n), 2)])])) })],
   ['fee limits out of order', handTransfer({ fee: defaultFee(null, enc.vector([enc.struct([enc.u32(1), enc.definition(XOR), enc.numeric(mantissa(1n), 0)]), enc.struct([enc.u32(0), enc.definition(XOR), enc.numeric(mantissa(1n), 0)])])) })],
@@ -380,7 +439,7 @@ const cases: Array<[string, Uint8Array, string?]> = [
   ['batch empty', handBatch([])],
 ];
 out.reviews = cases.map(([name, payload]) => {
-  const expectation = { networkId: TAIRA.networkId!, networkPrefix: TAIRA.networkPrefix, authority: ACCOUNT, signingPublicKeyHex: derived.publicKeyHex };
+  const expectation = { networkId: PROFILE.networkId!, networkPrefix: PROFILE.networkPrefix, authority: ACCOUNT, signingPublicKeyHex: derived.publicKeyHex };
   try {
     const reviewed = reviewIrohaConnectTransaction(payload.slice(), expectation);
     return { name, payloadHex: hex(payload), review: reviewed.review, payloadHashHex: hex(reviewed.payloadHash) };
@@ -449,7 +508,6 @@ const runTranscript = async (name: string, permissions: unknown, script: (h: Har
       return walletSocket;
     },
     makeRequestId: () => `request-${(requestCounter += 1)}`,
-    makeWalletKeyPair: () => ({ privateKey: WALLET_PRIVATE.slice(), publicKey: WALLET_PUBLIC.slice() }),
     now: () => clock,
     setTimer: (callback: () => void, delay: number) => { const timer = { id: timers.length + 1, delay, callback, cleared: false }; timers.push(timer); return timer.id as never; },
     clearTimer: (id: unknown) => { const timer = timers.find((t) => t.id === id); if (timer) timer.cleared = true; },
@@ -458,10 +516,12 @@ const runTranscript = async (name: string, permissions: unknown, script: (h: Har
     const s = service.snapshot;
     log.push({ type: 'snapshot', phase: s.phase, notice: s.notice?.code ?? null, error: s.error ?? null, selectedAccountId: s.selectedAccountId ?? null, session: s.session ? { appName: s.session.appName, appUrl: s.session.appUrl ?? null, permissions: s.session.permissions } : null, accounts: s.accounts.map((a) => a.address), review: s.request?.review ?? null, requestId: s.request?.requestId ?? null });
   };
-  const preview = createConnectSessionPreview({ networkId: NETWORK, node: TAIRA.toriiBaseUrl, appKeyPair: { privateKey: APP_PRIVATE, publicKey: APP_PUBLIC }, nonce: NONCE });
+  const preview = createConnectSessionPreview({ networkId: NETWORK, node: PROFILE.toriiBaseUrl, appKeyPair: { privateKey: APP_PRIVATE, publicKey: APP_PUBLIC }, nonce: NONCE });
   const app = createConnectAppSession({
-    baseUrl: TAIRA.toriiBaseUrl, preview, session: { sid: preview.sidBase64Url, token_app: TOKEN_APP, token_relay: TOKEN_RELAY },
+    baseUrl: PROFILE.toriiBaseUrl, preview, session: { sid: preview.sidBase64Url, token_app: TOKEN_APP, token_relay: TOKEN_RELAY },
     webSocketImpl: AppSocket as never, appMeta: { name: 'Hanami Market', url: 'https://hanami.example/market' }, permissions,
+    // The SDK of data model 5 sends a raw request only for an account with a registered signing key.
+    resolveAccountSigningKey: async () => ({ publicKey: fill(32, 7), generation: 1 }),
   } as never);
   const approval = app.waitForApproval();
   approval.catch(() => undefined);
@@ -486,7 +546,7 @@ const runTranscript = async (name: string, permissions: unknown, script: (h: Har
   };
   await settle();
   await script(h as never);
-  return { name, permissions, sidHex: hex(SID), walletPrivateHex: hex(WALLET_PRIVATE), uri: h.uri, events: log };
+  return { name, permissions, sidHex: hex(SID), walletEntropyHex: hex(WALLET_ENTROPY), uri: h.uri, events: log };
 };
 type Harness = Awaited<ReturnType<typeof runTranscript>> extends never ? never : any;
 
@@ -519,7 +579,7 @@ const fullScript = async (h: any) => {
   h.snapshot();
   h.log.push({ type: 'appRejected', code: await raw.then(() => null, (error: any) => error?.code ?? String(error)) });
 
-  const foreign = h.app.signTransaction(new Uint8Array(buildBrowserTransferPayload({ networkId: NETWORK, networkPrefix: TAIRA.networkPrefix, authority: OTHER, sourceAssetHoldingId: `${XOR}#${OTHER}`, quantity: '1', destinationAccountId: ACCOUNT, feePayment: sdkFee(), creationTimeMs: 1, ttlMs: 100_000 } as never)));
+  const foreign = h.app.signTransaction(new Uint8Array(buildBrowserTransferPayload({ networkId: NETWORK, networkPrefix: PROFILE.networkPrefix, authority: OTHER, sourceAssetHoldingId: `${XOR}#${OTHER}`, quantity: '1', destinationAccountId: ACCOUNT, feePayment: sdkFee(), creationTimeMs: 1, ttlMs: 100_000 } as never)));
   foreign.catch(() => undefined);
   await h.settle();
   h.snapshot();
@@ -562,5 +622,5 @@ const transcripts = [
 ];
 out.transcripts = transcripts;
 
-writeFileSync(process.argv[2], `${JSON.stringify(out, (_, value) => (typeof value === 'bigint' ? value.toString() : value), 2)}\n`);
-console.log('wrote', process.argv[2], 'links', (out.links as unknown[]).length, 'reviews', (out.reviews as unknown[]).length, 'transcripts', transcripts.map((t) => `${t.name}:${t.events.length}`).join(', '));
+writeFileSync(outputPath, `${JSON.stringify(out, (_, value) => (typeof value === 'bigint' ? value.toString() : value), 2)}\n`);
+console.log('wrote', outputPath, 'links', (out.links as unknown[]).length, 'reviews', (out.reviews as unknown[]).length, 'transcripts', transcripts.map((t) => `${t.name}:${t.events.length}`).join(', '));

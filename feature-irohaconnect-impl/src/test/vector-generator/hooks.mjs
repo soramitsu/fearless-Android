@@ -19,8 +19,15 @@ const withTs = (file) => {
   return null;
 };
 export async function resolve(specifier, context, next) {
-  if ((specifier === './native.js' || specifier === '../native.js') && context.parentURL?.includes('/@iroha/iroha-js/dist/')) {
-    return { url: pathToFileURL(path.join(root, 'src/util/irohaSdkBrowserBinding.ts')).href, shortCircuit: true };
+  // Each SDK gets the binding of its own data model, as in the web build.
+  const sdk = /\/@iroha\/(iroha-js|iroha-js-legacy|iroha-js-dm5)\/dist\//u.exec(context.parentURL ?? '')?.[1];
+  if ((specifier === './native.js' || specifier === '../native.js') && sdk) {
+    const binding = sdk === 'iroha-js-dm5' ? 'irohaSdkBrowserBindingV5.ts' : 'irohaSdkBrowserBinding.ts';
+    return { url: pathToFileURL(path.join(root, 'src/util', binding)).href, shortCircuit: true };
+  }
+  // The service agrees its session keys with fresh randomness; a recording fixes it.
+  if (specifier === './wire' && context.parentURL?.endsWith('/ext/svc/index.ts')) {
+    return { url: pathToFileURL(path.join(root, 'ext/stubs/recordedWire.ts')).href, shortCircuit: true };
   }
   const mapped = map(specifier);
   if (mapped) {

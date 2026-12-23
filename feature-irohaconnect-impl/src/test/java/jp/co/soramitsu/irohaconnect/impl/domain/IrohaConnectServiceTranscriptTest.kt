@@ -45,9 +45,9 @@ class IrohaConnectServiceTranscriptTest {
     }
 
     /** Signs with the key the same mnemonic derives in the browser wallet, through the common Iroha derivation. */
-    private class MnemonicAccounts : IrohaConnectAccountProvider {
-        private val derived = IrohaKeyDerivation.deriveAccount(WebVectors.mnemonic)
-        val account = IrohaConnectAccount(1, WebVectors.accountAddress, "Sakura", derived.publicKeyHex)
+    private class MnemonicAccounts(ledger: WebVectors.Ledger) : IrohaConnectAccountProvider {
+        private val derived = IrohaKeyDerivation.deriveAccount(ledger.mnemonic)
+        val account = IrohaConnectAccount(1, ledger.accountAddress, "Sakura", derived.publicKeyHex)
 
         override suspend fun accounts(networkPrefix: Int) = listOf(account)
 
@@ -59,24 +59,28 @@ class IrohaConnectServiceTranscriptTest {
     }
 
     @Test
-    fun shouldDeriveTheBrowserWalletsIrohaKey_whenGivenTheVectorMnemonic() {
-        assertEquals(WebVectors.accountPublicKeyHex, IrohaKeyDerivation.deriveAccount(WebVectors.mnemonic).publicKeyHex)
+    fun shouldDeriveTheBrowserWalletsIrohaKey_whenGivenTheVectorMnemonic() = WebVectors.ledgers.forEach { ledger ->
+        assertEquals(ledger.accountPublicKeyHex, IrohaKeyDerivation.deriveAccount(ledger.mnemonic).publicKeyHex)
     }
 
     @Test
     fun shouldReplayEveryRecordedSessionByteForByte() {
-        WebVectors.root.array("transcripts").objects().forEach(::replay)
+        WebVectors.ledgers.forEach { ledger ->
+            ledger.root.array("transcripts").objects().forEach { replay(ledger, it) }
+        }
     }
 
-    private fun replay(transcript: JsonObject) = runTest {
-        val name = transcript.str("name")
+    private fun replay(ledger: WebVectors.Ledger, transcript: JsonObject) = runTest {
+        val name = "$ledger ${transcript.str("name")}"
+        val agreement = ledger.profile.agreement
         val sid = transcript.bytes("sidHex")
         val events = transcript.array("events").objects()
-        val walletPrivate = transcript.bytes("walletPrivateHex")
+        val walletEntropy = transcript.bytes("walletEntropyHex")
         // The recorded keepalive ping carries the browser wallet's random nonce; start just below it.
         val pingNonce = events.firstOrNull { it.str("type") == "keepAlive" }?.let { marker ->
             val pingHex = events[events.indexOf(marker) + 1].str("hex")
-            ((IrohaConnectWire.decodeFrame(IrohaConnectEncoding.unhex(pingHex), sid) as IrohaConnectFrame.Control).control as IrohaConnectControl.Ping).nonce - 1
+            val frame = IrohaConnectWire.decodeFrame(IrohaConnectEncoding.unhex(pingHex), sid, agreement) as IrohaConnectFrame.Control
+            (frame.control as IrohaConnectControl.Ping).nonce - 1
         } ?: 0L
         var requestCounter = 0
         var clock = 1_795_000_000_000L
@@ -91,11 +95,12 @@ class IrohaConnectServiceTranscriptTest {
                 socketListener.onOpen()
                 socket
             },
-            accountProvider = MnemonicAccounts(),
+            accountProvider = MnemonicAccounts(ledger),
             now = { clock },
             makeRequestId = { "request-${++requestCounter}" },
-            makeWalletKeyPair = { walletPrivate.copyOf() to IrohaConnectCrypto.x25519PublicKey(walletPrivate) },
-            makePingNonce = { pingNonce }
+            agreementEntropy = { walletEntropy.copyOf() },
+            makePingNonce = { pingNonce },
+            verifyMinamoto = { true }
         )
         val settle = { runCurrent() }
         var compared = 0

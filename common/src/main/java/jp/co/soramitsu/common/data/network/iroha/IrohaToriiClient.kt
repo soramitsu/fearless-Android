@@ -231,6 +231,10 @@ class RetrofitIrohaToriiClient(
         check(capabilities.networkId == network.networkId && capabilities.networkPrefix == network.chainDiscriminant) {
             "Torii ledger identity does not match the selected SORA network"
         }
+        // An address of another data model names another account or none, so its balance says nothing about this wallet.
+        check(api.nodeCapabilities("$origin/v1/node/capabilities").dataModelVersion == network.dataModel.version) {
+            "Torii data model does not match the selected SORA network"
+        }
         return origin
     }
 

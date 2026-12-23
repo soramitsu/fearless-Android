@@ -475,6 +475,8 @@
   <string name="ed25519_selection_subtitle">ed25519 (альтернативный)</string>
   <string name="ed25519_selection_title">Edwards</string>
   <string name="error_invalid_address">Неверный адрес для выбранной сети</string>
+  <string name="iroha_recipient_retired">Этот адрес действовал до обновления сети. Запросите у получателя новый адрес.</string>
+  <string name="iroha_recipient_newer">Для этого адреса нужна более новая версия Fearless. Обновите приложение и повторите попытку.</string>
   <string name="error_message_enter_the_name">Введите имя…</string>
   <string name="error_message_enter_the_url_address">Введите URL-адрес…</string>
   <string name="eth_import_title">ETH аккаунты</string>

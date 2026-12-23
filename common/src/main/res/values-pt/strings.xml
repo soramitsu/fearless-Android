@@ -444,6 +444,8 @@
   <string name="ed25519_selection_subtitle">ed25519 (alternativa)</string>
   <string name="ed25519_selection_title">Edwards</string>
   <string name="error_invalid_address">Endereço inválido para a rede selecionada</string>
+  <string name="iroha_recipient_retired">Este endereço é anterior à atualização da rede. Peça o novo endereço ao destinatário.</string>
+  <string name="iroha_recipient_newer">Este endereço requer uma versão mais recente do Fearless. Atualize o aplicativo e tente novamente.</string>
   <string name="error_message_enter_the_name">Introduza o nome...</string>
   <string name="error_message_enter_the_url_address">Digite o endereço URL...</string>
   <string name="eth_import_title">Contas ETH</string>

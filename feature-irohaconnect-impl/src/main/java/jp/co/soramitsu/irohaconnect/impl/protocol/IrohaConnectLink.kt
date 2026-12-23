@@ -40,6 +40,7 @@ internal class IrohaConnectLink(
     val relayToken: String
 ) {
     val node: String get() = profile.toriiBaseUrl
+    val agreement: IrohaConnectAgreement get() = profile.agreement
     val networkIdBytes: ByteArray get() = networkId.toBytes()
 
     override fun toString(): String = "IrohaConnectLink(${profile.network}, sid=$sid)"
@@ -49,15 +50,6 @@ internal class IrohaConnectLink(
         private val SCHEME = Regex("^(iroha|irohaconnect)://connect\\?")
         private val FIELDS = listOf("sid", "network_id", "app_pk", "nonce", "node", "v", "role", "token", "relay")
         private val LEGACY_FIELDS = setOf("chain_id")
-        private val SID_PREFIX = "iroha-connect|sid|".toByteArray(Charsets.US_ASCII)
-
-        /** blake2b-256("iroha-connect|sid|" || NetworkId || app_pk || nonce): the sid binds the network and app key. */
-        fun deriveSessionId(
-            networkIdBytes: ByteArray,
-            appPublicKey: ByteArray,
-            nonce: ByteArray
-        ): ByteArray =
-            IrohaConnectCrypto.blake2b256(NoritoBytes.concat(SID_PREFIX, networkIdBytes, appPublicKey, nonce))
 
         @Suppress("CyclomaticComplexMethod", "ThrowsCount") // Each check mirrors one of wire.ts parseIrohaConnectUri's.
         fun parse(input: String): IrohaConnectLink {
@@ -102,13 +94,15 @@ internal class IrohaConnectLink(
 
             val sid = values.getValue("sid")
             val sidBytes = canonicalBytes(sid, "sid", 32)
-            val appPublicKey = canonicalBytes(values.getValue("app_pk"), "app_pk", 32)
+            val agreement = profile.agreement
+            val appPublicKey = canonicalBytes(values.getValue("app_pk"), "app_pk", agreement.appKeyBytes)
+            if (!agreement.isUsableAppKey(appPublicKey)) invalidLink("app_pk is not a public key of the network")
             val nonce = canonicalBytes(values.getValue("nonce"), "nonce", 16)
             val token = values.getValue("token")
             val relayToken = values.getValue("relay")
             canonicalBytes(token, "token", 32)
             canonicalBytes(relayToken, "relay", 32)
-            if (!NoritoBytes.constantTimeEquals(deriveSessionId(networkId.toBytes(), appPublicKey, nonce), sidBytes)) {
+            if (!NoritoBytes.constantTimeEquals(agreement.sessionId(networkId.toBytes(), appPublicKey, nonce), sidBytes)) {
                 invalidLink("sid is not bound to network_id, app_pk, and nonce")
             }
             return IrohaConnectLink(scheme, profile, networkId, sid, sidBytes, appPublicKey, nonce, token, relayToken)

@@ -61,6 +61,7 @@ import jp.co.soramitsu.common.data.secrets.v3.SubstrateSecrets
 import jp.co.soramitsu.common.model.UniversalWalletRegistry
 import jp.co.soramitsu.common.utils.BitcoinKeyDerivation
 import jp.co.soramitsu.common.utils.IrohaAddressCodec
+import jp.co.soramitsu.common.utils.IrohaDataModel
 import jp.co.soramitsu.common.utils.IrohaKeyDerivation
 import jp.co.soramitsu.common.utils.SolanaKeyDerivation
 import jp.co.soramitsu.common.utils.SolanaSigner
@@ -447,6 +448,38 @@ class BitcoinTransferServiceProviderTest {
     }
 
     @Test
+    fun `an open iroha payment is kept under a name that outlives the address format`() {
+        val network = UniversalWalletRegistry.taira
+        val chain = irohaChain(network)
+        val sender = IrohaKeyDerivation.deriveAddress(MNEMONIC).i105
+        val written = mutableMapOf<String, String>()
+        val protocol = object : IrohaNativePayments {
+            override suspend fun quote(payment: IrohaNativePayments.Payment) = "0.01"
+            override suspend fun prepare(
+                payment: IrohaNativePayments.Payment,
+                approvedFee: String,
+                signReviewedDigest: (ByteArray) -> ByteArray
+            ) = IrohaNativePayments.Signed(SIGNED_TRANSACTION_BYTES, SIGNED_TRANSACTION_HASH)
+        }
+        val service = provider(
+            accountRepository = accountRepository(irohaMetaAccount(chain), MNEMONIC),
+            irohaToriiClient = FakeIrohaToriiClient().apply { spendable = "10" },
+            irohaTransferSigner = TairaPaymentSigner(protocol, testPreferences(written))
+        ).provide(chain)
+        val payment = Transfer(sender, IrohaAddressCodec.encode("11".repeat(32), network.chainDiscriminant), BigDecimal.ONE,
+            chain.assets.single(), estimateFee = BigDecimal("0.01"), quoteId = UUID.randomUUID().toString())
+        runBlocking { service.getTransferFee(payment); service.transfer(payment) }
+
+        // The account's two addresses, before and after a network changes its format, give one name.
+        val keyed = IrohaAddressCodec.encode(IrohaKeyDerivation.deriveAccount(MNEMONIC).publicKeyHex, network.chainDiscriminant, IrohaDataModel.KEYED)
+        assertEquals(sender, IrohaAddressCodec.committedAddress(keyed))
+        val name = "iroha:${network.balancesOrigin}:${IrohaAddressCodec.committedAddress(keyed)}"
+        assertTrue(written.keys.toString(), "wallet.iroha.payment.v1.${WalletSendJournal.scopeHash(name)}" in written)
+        // A ledger that starts with new balances takes a new name, so payments of the ledger before it hold nothing.
+        assertEquals(network.networkId, network.balancesOrigin)
+    }
+
+    @Test
     fun `iroha transfer builds signed transfer request and submits norito to torii`() {
         val chain = irohaChain()
         val signer = FakeIrohaTransferSigner()
@@ -494,7 +527,7 @@ class BitcoinTransferServiceProviderTest {
         assertEquals(recipientAddress, signer.lastRequest?.destinationAccountId)
         assertEquals(MNEMONIC, signer.lastRequest?.mnemonicOrSeed)
         assertEquals("taira", signer.lastRequest?.network)
-        assertEquals(IrohaAddressCodec.parse(sourceAddress, UniversalWalletRegistry.taira.chainDiscriminant).publicKeyHex, signer.lastRequest?.signingPublicKeyHex)
+        assertEquals(IrohaKeyDerivation.deriveAccount(MNEMONIC).publicKeyHex, signer.lastRequest?.signingPublicKeyHex)
         assertEquals(sourceAddress, signer.lastRequest?.sourceAccountId)
         assertEquals(UniversalWalletRegistry.taira.nativeAsset.id + "#$sourceAddress", signer.lastRequest?.sourceAssetId)
         assertTrue(signer.lastRequest?.transactionMetadata?.isEmpty() == true)
@@ -1507,8 +1540,7 @@ class BitcoinTransferServiceProviderTest {
 
     private fun testJournal() = WalletSendJournal(testPreferences())
 
-    private fun testPreferences(): Preferences {
-        val values = mutableMapOf<String, String>()
+    private fun testPreferences(values: MutableMap<String, String> = mutableMapOf()): Preferences {
         val preferences = mock(Preferences::class.java)
         `when`(preferences.getString(anyString())).thenAnswer { values[it.getArgument<String>(0)] }
         `when`(preferences.replaceStringsDurably(anyMap(), anySet())).thenAnswer {

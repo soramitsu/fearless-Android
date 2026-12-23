@@ -1,3 +1,13 @@
+## Android SORA addresses of data model 5 — 23 December 2026
+
+SORA Taira started again on 22 December 2026 with a new genesis and data model 5. The app pinned the old genesis, so it refused every Taira read. It now pins the new genesis with its data model, and SORA Nexus stays on data model 4 with the same addresses and signed bytes as before.
+
+An account ID of data model 5 is a digest of the key (`testQ…`, 69 characters), so nothing in the app reads a key from an address any more. The key comes from the wallet and must make the address. `IrohaAccountId` passes every positive and negative vector of `hyperledger-iroha/iroha` `fixtures/account/id_commitment_vectors.json`, the single-key cases of `rekey_vectors.json`, and reproduces the address of a live Taira account from its recorded key. A signed transaction of data model 5 also names the key (`authority_witness`); the Android codec, the browser wallet and the Mac app write the same 653 bytes for the shared test transfer.
+
+Each network is read and written only in its own format, and only while its node reports the pinned genesis and data model. A recipient in the network's other format is refused with its own message: "This address is from before the network update. Ask the recipient for their new address." It is never converted, because only its owner can say which account they use now. Saved contacts with such an address stay in the list; a new one cannot be saved. Shared accounts and keys of other suites are refused as recipients. An open payment is kept under a name that does not change with the address format.
+
+IrohaConnect on Taira uses ML-KEM-768 and sends the account's key in the approval. On SORA Nexus the session bytes are unchanged. The vectors for both come from the browser wallet at `0d0db39e` and are replayed byte for byte. Native SORA sends stay paused.
+
 ## Android Bitcoin payment that every service dropped — 23 December 2026
 
 A Bitcoin payment that left the phone, that every service dropped for its low fee and whose coins nothing spends no longer blocks the account until fees fall. 24 hours after its bytes were last offered, when every service says itself that it does not have the payment and no block has a transaction that spent one of its coins, the next confirmation or the status check says once that it cannot be verified, with its hash. The record stays until a screen showed that. A service that does not answer is no such answer. When at least one service says that it does not have the payment and another one gives no answer, the wait is 14 days, the time after which a Bitcoin node forgets a transaction that no block took. Without that a service that is gone for good would hold the account for good.
@@ -112,7 +122,7 @@ Passkey backup (compiled off): a head must follow its parent at the same key epo
 
 ## Android 4.3.11 (244) — 23 December 2026
 
-Build 244 is 4.3.11 (243) plus the payment and key-storage fixes merged up to `a9be05347`. See [the release note](releases/4.3.11.md#build-244) and the [changelog](../CHANGELOG.md). The full local gate passed at `a9be05347`. It is a signed local candidate until the owner publishes it.
+Build 244 is 4.3.11 (243) plus the payment and key-storage fixes merged up to `a9be05347` and the support for Iroha data model 5 of `90814b13f`. See [the release note](releases/4.3.11.md#build-244) and the [changelog](../CHANGELOG.md). The full local gate passed at `90814b13f`. It is a signed local candidate until the owner publishes it.
 
 ## Android 4.3.11 (243) integration — 19 December 2026
 

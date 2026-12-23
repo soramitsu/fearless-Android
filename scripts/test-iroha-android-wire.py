@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Host checks for the isolated Android v4 wire probe. No device or network needed."""
+"""Host checks for the isolated Android wire probe. No device or network needed."""
 import base64
 import hashlib
 import importlib.util
@@ -21,30 +21,41 @@ class AndroidWireTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
-        self.source = wire.ROOT / wire.VECTORS / "iroha-v4-taira.b64"
-        self.intent = wire.EXPECTED[0].split()[4].rstrip(",")
+        self.vectors = {
+            line.split()[0]: (wire.ROOT / wire.VECTORS / wire.FILES[line.split()[0]], line.split()[4].rstrip(","))
+            for line in wire.EXPECTED
+        }
 
     def test_independent_intent_uses_compact_payload_only(self):
-        self.assertEqual(self.intent, wire.verify_framing(self.source, self.intent))
-        fixture = self.tmp / "vector"
-        original = base64.b64decode(self.source.read_bytes())
-        changed = bytearray(original)
-        changed[14] ^= 1
-        fixture.write_bytes(base64.b64encode(changed))
-        # Deliberately tests identity only. The app separately verifies the signature.
-        self.assertEqual(self.intent, wire.verify_framing(fixture, self.intent))
-        wrong = bytearray(hashlib.blake2b(bytes(4) + (520).to_bytes(8, "little") + original[143:-2],
-                                         digest_size=32).digest())
-        wrong[-1] |= 1
-        with self.assertRaisesRegex(ValueError, "intent hash"):
-            wire.verify_framing(fixture, wrong.hex())
-        for index in (0, 1, 3, 5, 13, 141, 142, 143, -1):
-            with self.subTest(index=index):
+        for ledger, (source, intent) in self.vectors.items():
+            with self.subTest(ledger=ledger):
+                self.assertEqual(intent, wire.verify_framing(source, intent, ledger))
+                fixture = self.tmp / "vector"
+                original = base64.b64decode(source.read_bytes())
                 changed = bytearray(original)
-                changed[index] ^= 1
+                changed[14] ^= 1
                 fixture.write_bytes(base64.b64encode(changed))
-                with self.assertRaises(ValueError):
-                    wire.verify_framing(fixture, self.intent)
+                # Deliberately tests identity only. The app separately verifies the signature.
+                self.assertEqual(intent, wire.verify_framing(fixture, intent, ledger))
+                payload = original[143:-len(wire.FRAMES[ledger][2])]
+                wrong = bytearray(hashlib.blake2b(bytes(4) + len(payload).to_bytes(8, "little") + payload,
+                                                 digest_size=32).digest())
+                wrong[-1] |= 1
+                with self.assertRaisesRegex(ValueError, "intent hash"):
+                    wire.verify_framing(fixture, wrong.hex(), ledger)
+                for index in (0, 1, 3, 5, 13, 141, 142, 143, -1):
+                    with self.subTest(index=index):
+                        changed = bytearray(original)
+                        changed[index] ^= 1
+                        fixture.write_bytes(base64.b64encode(changed))
+                        with self.assertRaises(ValueError):
+                            wire.verify_framing(fixture, intent, ledger)
+
+    def test_no_ledger_accepts_the_format_of_the_other(self):
+        for ledger, other in (("taira", "nexus"), ("nexus", "taira")):
+            source, intent = self.vectors[ledger]
+            with self.assertRaises(ValueError):
+                wire.verify_framing(source, intent, other)
 
     def test_unpinned_or_changed_libraries_stop_the_build(self):
         jar = self.tmp / "group/name/1.0/hash/name-1.0.jar"

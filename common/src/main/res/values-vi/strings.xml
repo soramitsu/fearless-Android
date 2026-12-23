@@ -499,6 +499,8 @@
   <string name="ed25519_selection_subtitle">ed25519 (thay thế)</string>
   <string name="ed25519_selection_title">Edwards</string>
   <string name="error_invalid_address">Địa chỉ không hợp lệ cho chuỗi đã chọn</string>
+  <string name="iroha_recipient_retired">Địa chỉ này có từ trước khi mạng được cập nhật. Hãy hỏi người nhận địa chỉ mới.</string>
+  <string name="iroha_recipient_newer">Địa chỉ này cần phiên bản Fearless mới hơn. Hãy cập nhật ứng dụng rồi thử lại.</string>
   <string name="error_message_enter_the_name">Nhập tên...</string>
   <string name="error_message_enter_the_url_address">Nhập địa chỉ URL…</string>
   <string name="eth_import_title">Tài khoản ETH</string>

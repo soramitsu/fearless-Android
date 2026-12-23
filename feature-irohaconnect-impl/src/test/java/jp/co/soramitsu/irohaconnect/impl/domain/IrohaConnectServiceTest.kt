@@ -10,8 +10,6 @@ import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectControl
 import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectCrypto
 import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectEncoding
 import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectFrame
-import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectLink
-import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectProfiles
 import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectWire
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -30,7 +28,8 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class IrohaConnectServiceTest {
 
-    private val transcript = WebVectors.root.array("transcripts").objects().first()
+    private val ledger = WebVectors.taira
+    private val transcript = ledger.root.array("transcripts").objects().first()
     private val events = transcript.array("events").objects()
     private val sid = transcript.bytes("sidHex")
     private val uri = transcript.str("uri")
@@ -51,8 +50,8 @@ class IrohaConnectServiceTest {
         private val signingDelayMs: Long = 0,
         var signingError: Exception? = null
     ) : IrohaConnectAccountProvider {
-        private val derived = IrohaKeyDerivation.deriveAccount(WebVectors.mnemonic)
-        val account = IrohaConnectAccount(1, WebVectors.accountAddress, "Sakura", derived.publicKeyHex)
+        private val derived = IrohaKeyDerivation.deriveAccount(WebVectors.taira.mnemonic)
+        val account = IrohaConnectAccount(1, WebVectors.taira.accountAddress, "Sakura", derived.publicKeyHex)
         var signatures = 0
         override suspend fun accounts(networkPrefix: Int) = listOf(account)
         override suspend fun sign(
@@ -75,7 +74,6 @@ class IrohaConnectServiceTest {
     ) {
         val socket = Socket()
         var listener: IrohaConnectSocketListener? = null
-        val walletPrivate: ByteArray = WebVectors.root.getAsJsonObject("keys").bytes("walletPrivateHex")
         val service = IrohaConnectService(
             scope = scope.backgroundScope,
             socketFactory = { _, _, socketListener ->
@@ -86,7 +84,7 @@ class IrohaConnectServiceTest {
             accountProvider = accounts,
             now = { scope.testScheduler.currentTime },
             makeRequestId = { "request" },
-            makeWalletKeyPair = { walletPrivate.copyOf() to IrohaConnectCrypto.x25519PublicKey(walletPrivate) },
+            agreementEntropy = { WebVectors.taira.walletEntropy },
             makePingNonce = { 41 },
             verifyMinamoto = verifyMinamoto
         )
@@ -103,19 +101,13 @@ class IrohaConnectServiceTest {
         act { assertNull(harness.service.connect(uri)) }
         harness.listener!!.onBinary(appFrames[0])
         runCurrent()
-        act { harness.service.approveSession(WebVectors.accountAddress) }
+        act { harness.service.approveSession(ledger.accountAddress) }
         assertEquals(IrohaConnectPhase.CONNECTED, harness.service.snapshot.value.phase)
     }
 
     @Test
     fun minamotoVerifiesItsOwnLedgerBeforeOpeningTheRelay() = runTest {
-        val profile = IrohaConnectProfiles.nexus
-        val taira = IrohaConnectLink.parse(uri)
-        val sessionId = IrohaConnectEncoding.toBase64Url(
-            IrohaConnectLink.deriveSessionId(profile.networkId.toBytes(), taira.appPublicKey, taira.nonce)
-        )
-        val invitation = uri.replace("taira.sora.org", "minamoto.sora.org").replace(taira.sid, sessionId)
-            .replace(Regex("network_id=[^&]+"), "network_id=" + profile.networkId.literal.replace(":", "%3A").replace("#", "%23"))
+        val invitation = WebVectors.nexus.root.array("transcripts").objects().first().str("uri")
         val mismatch = Harness(this) { false }
         assertEquals(IrohaConnectFailure.NETWORK_UNAVAILABLE, mismatch.service.connect(invitation))
         assertNull(mismatch.listener)
@@ -133,16 +125,16 @@ class IrohaConnectServiceTest {
         val harness = Harness(this)
         act { assertEquals(IrohaConnectFailure.INVALID_LINK, harness.service.connect("iroha://connect?sid=x")) }
         act {
-            assertEquals(IrohaConnectFailure.RETIRED_LINK, harness.service.connect(WebVectors.root.array("links").objects()[3].str("uri")))
+            assertEquals(IrohaConnectFailure.RETIRED_LINK, harness.service.connect(ledger.root.array("links").objects()[3].str("uri")))
         }
         act {
-            assertEquals(IrohaConnectFailure.WRONG_NODE, harness.service.connect(WebVectors.root.array("links").objects()[4].str("uri")))
+            assertEquals(IrohaConnectFailure.WRONG_NODE, harness.service.connect(ledger.root.array("links").objects()[4].str("uri")))
         }
         act {
-            assertEquals(IrohaConnectFailure.UNKNOWN_NETWORK, harness.service.connect(WebVectors.root.array("links").objects()[6].str("uri")))
+            assertEquals(IrohaConnectFailure.UNKNOWN_NETWORK, harness.service.connect(ledger.root.array("links").objects()[6].str("uri")))
         }
         act {
-            assertEquals(IrohaConnectFailure.NETWORK_UNAVAILABLE, harness.service.connect(WebVectors.root.array("links").objects()[7].str("uri")))
+            assertEquals(IrohaConnectFailure.NETWORK_UNAVAILABLE, harness.service.connect(ledger.root.array("links").objects()[7].str("uri")))
         }
         assertEquals(IrohaConnectPhase.IDLE, harness.service.snapshot.value.phase)
         assertNull(harness.listener)
@@ -227,11 +219,11 @@ class IrohaConnectServiceTest {
         connected(harness)
         advanceTimeBy(IrohaConnectService.KEEP_ALIVE_INTERVAL_MS)
         runCurrent()
-        val ping = IrohaConnectWire.decodeFrame(harness.socket.sent.last(), sid) as IrohaConnectFrame.Control
+        val ping = IrohaConnectWire.decodeFrame(harness.socket.sent.last(), sid, ledger.profile.agreement) as IrohaConnectFrame.Control
         assertEquals(2L, ping.sequence)
         advanceTimeBy(IrohaConnectService.KEEP_ALIVE_INTERVAL_MS)
         runCurrent()
-        assertEquals(3L, (IrohaConnectWire.decodeFrame(harness.socket.sent.last(), sid) as IrohaConnectFrame.Control).sequence)
+        assertEquals(3L, (IrohaConnectWire.decodeFrame(harness.socket.sent.last(), sid, ledger.profile.agreement) as IrohaConnectFrame.Control).sequence)
         assertEquals(IrohaConnectPhase.CONNECTED, harness.service.snapshot.value.phase)
         harness.socket.accepting = false
         advanceTimeBy(IrohaConnectService.KEEP_ALIVE_INTERVAL_MS)
@@ -272,19 +264,19 @@ class IrohaConnectServiceTest {
         act { harness.service.connect(uri) }
         harness.listener!!.onBinary(appFrames[0])
         runCurrent()
-        val approval = backgroundScope.async { runCatching { harness.service.approveSession(WebVectors.accountAddress) } }
+        val approval = backgroundScope.async { runCatching { harness.service.approveSession(ledger.accountAddress) } }
         runCurrent()
         advanceTimeBy(IrohaConnectService.KEEP_ALIVE_INTERVAL_MS)
         runCurrent()
         // The Connect Ping went out while the account key was still being derived.
-        val ping = IrohaConnectWire.decodeFrame(harness.socket.sent.single(), sid) as IrohaConnectFrame.Control
+        val ping = IrohaConnectWire.decodeFrame(harness.socket.sent.single(), sid, ledger.profile.agreement) as IrohaConnectFrame.Control
         assertTrue(ping.control is IrohaConnectControl.Ping)
         advanceTimeBy(3 * IrohaConnectService.KEEP_ALIVE_INTERVAL_MS)
         runCurrent()
         approval.await().getOrThrow()
         assertEquals(IrohaConnectPhase.CONNECTED, harness.service.snapshot.value.phase)
         // The approval took the next sequence number after the pings sent meanwhile.
-        val approve = IrohaConnectWire.decodeFrame(harness.socket.sent.last(), sid)
+        val approve = IrohaConnectWire.decodeFrame(harness.socket.sent.last(), sid, ledger.profile.agreement)
         assertEquals(harness.socket.sent.size.toLong(), approve.sequence)
     }
 
@@ -295,7 +287,7 @@ class IrohaConnectServiceTest {
         harness.listener!!.onBinary(appFrames[0])
         runCurrent()
         try {
-            act { harness.service.approveSession(WebVectors.accountAddress) }
+            act { harness.service.approveSession(ledger.accountAddress) }
             fail("a locked wallet must not approve")
         } catch (error: IrohaConnectActionException) {
             assertEquals(IrohaConnectActionError.WALLET_LOCKED, error.error)

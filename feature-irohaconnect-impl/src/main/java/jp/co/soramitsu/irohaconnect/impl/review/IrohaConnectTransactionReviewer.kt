@@ -4,7 +4,10 @@
 
 package jp.co.soramitsu.irohaconnect.impl.review
 
+import jp.co.soramitsu.common.utils.IrohaAccountId
 import jp.co.soramitsu.common.utils.IrohaAddressCodec
+import jp.co.soramitsu.common.utils.IrohaDataModel
+import jp.co.soramitsu.common.utils.IrohaKeyAlgorithm
 import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectCrypto
 import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectEncoding
 import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectProfiles
@@ -135,9 +138,40 @@ object IrohaConnectTransactionReviewer {
         return output
     }
 
-    private class DecodedAccount(val literal: String, val publicKey: ByteArray)
+    /** [archive] is built again from what was read, so it is equal to the payload's bytes only when those are canonical. */
+    private class DecodedAccount(val literal: String, val archive: ByteArray)
 
     private fun readAccount(
+        archive: ByteArray,
+        label: String,
+        networkPrefix: Int
+    ): DecodedAccount = if (IrohaAddressCodec.dataModel(networkPrefix) == IrohaDataModel.COMMITTED) {
+        readAccountId(archive, label, networkPrefix)
+    } else {
+        readKeyedAccount(archive, label, networkPrefix)
+    }
+
+    /** Data model 5: a counted string of the account ID's bytes. The key is not in it. */
+    private fun readAccountId(
+        archive: ByteArray,
+        label: String,
+        networkPrefix: Int
+    ): DecodedAccount {
+        val accountReader = reader(archive, label)
+        if (accountReader.readU64("length") != IrohaAccountId.BYTES.toLong()) invalid("$label must be ${IrohaAccountId.BYTES} bytes")
+        val id = accountReader.readBytes(IrohaAccountId.BYTES.toLong(), "id")
+        accountReader.done()
+        val account = try {
+            IrohaAccountId.parse(id)
+        } catch (_: IrohaAddressCodec.IrohaAddressException) {
+            invalid("$label is not an account ID")
+        }
+        if (account.accountClass != IrohaAccountId.AccountClass.SINGLE) unsupported("$label is not a single-key account")
+        if (account.algorithm != IrohaKeyAlgorithm.ED25519) unsupported("$label is not an Ed25519 account")
+        return DecodedAccount(IrohaAddressCodec.encodeCanonicalHex(IrohaConnectEncoding.hex(id), networkPrefix), encodeAccountId(id))
+    }
+
+    private fun readKeyedAccount(
         archive: ByteArray,
         label: String,
         networkPrefix: Int
@@ -155,7 +189,7 @@ object IrohaConnectTransactionReviewer {
         } catch (_: Exception) {
             invalid("$label has an invalid public key")
         }
-        return DecodedAccount(literal, publicKey)
+        return DecodedAccount(literal, encodeKeyedAccount(publicKey))
     }
 
     private fun base58(bytes: ByteArray): String {
@@ -437,7 +471,7 @@ object IrohaConnectTransactionReviewer {
     ) {
         when (executable) {
             is DecodedExecutable.Transfer -> {
-                if (!executable.sourceOwner.publicKey.contentEquals(authority.publicKey)) {
+                if (executable.sourceOwner.literal != authority.literal) {
                     invalid("the source asset owner must be the transaction authority")
                 }
                 requireCanonicalQuantity(executable.quantity, "transfer.quantity")
@@ -507,7 +541,9 @@ object IrohaConnectTransactionReviewer {
     private fun vector(values: List<ByteArray>) =
         NoritoBytes.concat(listOf(NoritoBytes.u64(values.size.toLong())) + values.map(::cfield))
 
-    private fun encodeAccount(publicKey: ByteArray): ByteArray {
+    private fun encodeAccountId(id: ByteArray): ByteArray = NoritoBytes.field(id)
+
+    private fun encodeKeyedAccount(publicKey: ByteArray): ByteArray {
         val controller = byteArrayOf(0) + publicKey
         val elements = controller.map { cfield(byteArrayOf(it)) }
         val constVec = NoritoBytes.concat(listOf(NoritoBytes.u64(controller.size.toLong())) + elements)
@@ -534,7 +570,7 @@ object IrohaConnectTransactionReviewer {
         val limits = vector(entries)
         val gasLimit = option(fee.gasLimit?.let(NoritoBytes::u64))
         val sponsor = fee.sponsor ?: return NoritoBytes.concat(NoritoBytes.u32(0), cfield(cstruct(limits, gasLimit)))
-        val programId = cstruct(encodeAccount(sponsor.publicKey), stringValue(fee.programName.orEmpty()))
+        val programId = cstruct(sponsor.archive, stringValue(fee.programName.orEmpty()))
         return NoritoBytes.concat(
             NoritoBytes.u32(1),
             cfield(cstruct(programId, NoritoBytes.u64(fee.programRevision ?: 0L), limits, gasLimit))
@@ -547,9 +583,9 @@ object IrohaConnectTransactionReviewer {
     private fun encodeExecutable(executable: DecodedExecutable): ByteArray = when (executable) {
         is DecodedExecutable.Transfer -> {
             val body = cstruct(
-                cstruct(encodeAccount(executable.sourceOwner.publicKey), encodeAssetDefinition(executable.asset.definition), encodeScope(executable.scope)),
+                cstruct(executable.sourceOwner.archive, encodeAssetDefinition(executable.asset.definition), encodeScope(executable.scope)),
                 encodeNumeric(executable.quantity),
-                encodeAccount(executable.destination.publicKey)
+                executable.destination.archive
             )
             val inner = NoritoBytes.concat(NoritoBytes.u32(2), cfield(body))
             val frame = IrohaConnectWire.frameNorito(inner, TRANSFER_SCHEMA_HASH, COMPACT_LEN_FLAG)
@@ -581,8 +617,12 @@ object IrohaConnectTransactionReviewer {
         val profile = requireNotNull(IrohaConnectProfiles.forNetworkId(id))
         require(profile.networkPrefix == expected.networkPrefix)
         fun account(literal: String): DecodedAccount {
+            // Refuses a shared account, another key suite and an address of the network's other format.
+            require(IrohaAddressCodec.recipientProblem(literal, profile.networkPrefix) == null)
             val info = IrohaAddressCodec.parse(literal, profile.networkPrefix)
-            return DecodedAccount(info.i105, IrohaConnectEncoding.unhex(info.publicKeyHex))
+            val archive = info.publicKeyHex?.let { encodeKeyedAccount(IrohaConnectEncoding.unhex(it)) }
+                ?: encodeAccountId(IrohaConnectEncoding.unhex(info.canonicalHex.removePrefix("0x")))
+            return DecodedAccount(info.i105, archive)
         }
         fun quantity(value: java.math.BigDecimal): DecodedQuantity {
             val canonical = value.stripTrailingZeros().let { if (it.scale() < 0) it.setScale(0) else it }
@@ -590,7 +630,7 @@ object IrohaConnectTransactionReviewer {
             return DecodedQuantity(canonical.unscaledValue(), twosBytes(canonical.unscaledValue()), canonical.scale())
         }
         val authority = account(expected.authority)
-        require(authority.publicKey.contentEquals(IrohaConnectEncoding.unhex(expected.signingPublicKeyHex)))
+        require(IrohaAddressCodec.accountHasKey(authority.literal, expected.signingPublicKeyHex, profile.networkPrefix))
         require(expected.authority != destination && creationTimeMs > 0 && ttlMs in 1..60_000L)
         val encoded = profile.nativeAssetDefinition.fold(BigInteger.ZERO) { result, letter ->
             val digit = BASE58_ALPHABET.indexOf(letter)
@@ -603,7 +643,7 @@ object IrohaConnectTransactionReviewer {
         val transfer = DecodedExecutable.Transfer(authority, asset, null, quantity(amount), account(destination))
         val fee = DecodedFee(null, null, null, listOf(DecodedFeeLimit(0, asset, quantity(feeCap))), null)
         return cstruct(
-            NoritoBytes.concat(NoritoBytes.u32(0), cfield(id.toBytes())), encodeAccount(authority.publicKey),
+            NoritoBytes.concat(NoritoBytes.u32(0), cfield(id.toBytes())), authority.archive,
             NoritoBytes.u64(creationTimeMs), encodeExecutable(transfer), option(NoritoBytes.u64(ttlMs)),
             option(null), encodeFee(fee), encodeMetadata(emptyList()), byteArrayOf(0)
         )
@@ -645,7 +685,7 @@ object IrohaConnectTransactionReviewer {
         val rebuilt = NoritoBytes.compactStruct(
             listOf(
                 NoritoBytes.concat(NoritoBytes.u32(0), cfield(networkId.toBytes())),
-                encodeAccount(authority.publicKey),
+                authority.archive,
                 NoritoBytes.u64(creationTimeMs),
                 encodeExecutable(executable),
                 option(ttlMs?.let(NoritoBytes::u64)),
@@ -656,8 +696,7 @@ object IrohaConnectTransactionReviewer {
             )
         )
         if (!rebuilt.contentEquals(txBytes)) invalid("payload is not the canonical encoding of its fields")
-        val signingKey = runCatching { IrohaConnectEncoding.unhex(expected.signingPublicKeyHex) }.getOrNull()
-        if (signingKey == null || !signingKey.contentEquals(authority.publicKey)) {
+        if (!IrohaAddressCodec.accountHasKey(authority.literal, expected.signingPublicKeyHex, expected.networkPrefix)) {
             invalid("the signing key does not control the authority")
         }
 

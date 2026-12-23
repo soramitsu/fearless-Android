@@ -36,7 +36,7 @@ class IrohaConnectViewStatesTest {
     private val xor = IrohaConnectReviewAsset("6TEAJqbb8oEPmLncoNiMRbLEK6tw", "XOR")
     private val review = IrohaConnectTransactionReview(
         kind = IrohaConnectTransactionReview.Kind.TRANSFER,
-        authority = "testu…",
+        authority = "testQ…",
         networkId = "hash:…",
         payloadBytes = 300,
         payloadHashHex = "ab".repeat(32),
@@ -45,7 +45,7 @@ class IrohaConnectViewStatesTest {
         nonce = "42",
         fee = IrohaConnectReviewFee("sponsor", "sponsor/program", "3", listOf(IrohaConnectReviewFeeLimit("nexus", xor, "0.25")), "1000"),
         metadata = "{\"memo\":\"hanami\"}",
-        transfer = IrohaConnectReviewTransfer(xor, "dataspace:7", "1.5", "testu…dest")
+        transfer = IrohaConnectReviewTransfer(xor, "dataspace:7", "1.5", "testQ…dest")
     )
 
     @Test
@@ -71,8 +71,8 @@ class IrohaConnectViewStatesTest {
         val snapshot = IrohaConnectSnapshot(
             phase = IrohaConnectPhase.REQUEST_APPROVAL,
             session = session,
-            selectedAccountId = "testu…",
-            request = IrohaConnectSigningRequest("r", "testu…", 0, 120_000, review)
+            selectedAccountId = "testQ…",
+            request = IrohaConnectSigningRequest("r", "testQ…", 0, 120_000, review)
         )
         val state = IrohaConnectViewStates.build(snapshot, null, null, busy = true)
         assertTrue(state.busy)
@@ -80,7 +80,7 @@ class IrohaConnectViewStatesTest {
         assertEquals(R.string.iroha_connect_connected_account, state.sessionRows.last().label)
         val rows = state.requestSections.flatMap { it.rows }
         assertEquals("1.5 XOR", rows.single { it.label == R.string.common_amount }.value)
-        assertEquals("testu…dest", rows.single { it.label == R.string.signing_field_recipient }.value)
+        assertEquals("testQ…dest", rows.single { it.label == R.string.signing_field_recipient }.value)
         assertEquals("dataspace:7", rows.single { it.label == R.string.iroha_connect_review_scope }.value)
         assertEquals("0.25 XOR", rows.single { it.label == R.string.iroha_connect_review_max_fee }.value)
         assertEquals("sponsor/program", rows.single { it.label == R.string.iroha_connect_review_fee_sponsor }.value)
