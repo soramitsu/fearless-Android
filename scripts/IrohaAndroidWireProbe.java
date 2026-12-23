@@ -73,7 +73,7 @@ public final class IrohaAndroidWireProbe {
 
     private static Terms terms(String network, int model, int prefix, String asset, String unitFee) {
         return new Terms(network, prefix, model, "7ab5ff9c572efb316deac478f19209c5",
-                asset, 9, asset, "0", "0", unitFee, "0.00005");
+                asset, 9, asset, "0", "0", unitFee, "0.00005", true);
     }
 
     private static String hex(byte[] bytes) {

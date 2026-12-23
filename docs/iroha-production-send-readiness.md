@@ -249,8 +249,12 @@ does **not** make Iroha send production-ready.
   Source/license/provenance publication and review remain required.
 - The staged app codec checks the selected ledger's `xor#universal` alias,
   asset definition and precision at its pinned Torii endpoint. It resolves
-  `root_fees_v1` and checks the reviewed charge limit. A production SDK adapter
-  must pass the same live checks on device.
+  `root_fees_v1` and checks the reviewed charge limit. On data model 5 it also
+  reads whether the ledger holds the sender's key (`controller.status` of
+  `GET /v1/accounts/{id}`). An account's first transaction writes the key and
+  pays 143 gas more, so its fee is 0.01715 XOR instead of 0.01, and the node
+  refuses a lower limit. A production SDK adapter must pass the same live checks
+  on device.
 - The staged bridge uses Bouncy Castle's Ed25519 byte-array signing API. It
   clears the caller buffer immediately after taking a snapshot and wipes the
   working seed on every exit. The readiness audit rejects reintroducing the

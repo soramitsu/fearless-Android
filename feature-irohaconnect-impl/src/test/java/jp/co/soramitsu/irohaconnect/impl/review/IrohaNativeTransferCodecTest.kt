@@ -22,6 +22,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.math.BigDecimal
+import java.net.URLEncoder
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.KeyFactory
@@ -53,7 +54,7 @@ class IrohaNativeTransferCodecTest {
         // Public /v1/parameters root_fees_v1 on both ledgers, checked on 23 December 2026.
         val terms = Terms(
             profile.networkId.literal, profile.networkPrefix, profile.dataModel.version, "7ab5ff9c572efb316deac478f19209c5",
-            profile.nativeAssetDefinition, 9, profile.nativeAssetDefinition, "0", "0", "0.001", "0.00005"
+            profile.nativeAssetDefinition, 9, profile.nativeAssetDefinition, "0", "0", "0.001", "0.00005", senderKeyRecorded = true
         )
         return request to terms
     }
@@ -202,6 +203,19 @@ class IrohaNativeTransferCodecTest {
     }
 
     @Test
+    fun firstPaymentOfACommittedAccountPaysForItsKeyRecord() {
+        for (name in listOf("taira", "nexus")) {
+            val (request, recorded) = fixture(name)
+            val absent = recorded.copy(senderKeyRecorded = false)
+            // An address of data model 4 holds the key, so SORA Nexus writes no record.
+            val quote = IrohaNativeTransferCodec.quote(request, absent)
+            assertEquals(if (name == "taira") "0.01715" else "0.01", quote.fee)
+            assertEquals(quote.fee, quote.review.fee.chargeLimits.single().maxAmount)
+            assertEquals("0.01", IrohaNativeTransferCodec.quote(request, recorded).fee)
+        }
+    }
+
+    @Test
     fun shouldBindFeesToExactFrameSizeAndRejectWrongLedgerOwnerPrecisionAndSchema() {
         val (request, terms) = fixture("taira")
         val (other, otherTerms) = fixture("nexus")
@@ -239,12 +253,13 @@ class IrohaNativeTransferCodecTest {
                     request.destination, request.amount, terms.assetDefinition
                 )
                 var active = terms
+                var account: String? = """{"controller":{"status":"recorded"}}"""
                 val origins = mutableListOf<String>()
                 val adapter = StagedIrohaNativePayments({ url ->
                     val origin = profile.toriiBaseUrl.trimEnd('/')
                     require(url.startsWith(origin + "/"))
                     origins += url
-                    val raw = when (url.removePrefix(origin)) {
+                    val raw: String? = when (url.removePrefix(origin)) {
                         "/v1/accounts/capabilities" -> """{"network_id":"${active.networkId}","network_prefix":${active.prefix}}"""
                         "/v1/node/capabilities" -> """{"data_model_version":${active.dataModelVersion},"signed_transaction_schema_hash_hex":"${active.signedTransactionSchema}"}"""
                         "/v1/assets/definitions/xor%23universal" ->
@@ -253,9 +268,15 @@ class IrohaNativeTransferCodecTest {
                             """{"custom":{"root_fees_v1":{"id":"root_fees_v1","payload":{
                             "fee_asset_id":"${active.feeAssetDefinition}","base_fee":"0","per_byte_fee":"0",
                             "per_gas_unit_fee":"0.00005","per_instruction_fee":"${active.perInstructionFee}"}}}}"""
+                        // Only a verified ledger that records keys is asked about the sender.
+                        "/v1/accounts/" + URLEncoder.encode(payment.authority, "UTF-8") -> {
+                            assertEquals("taira", name)
+                            assertEquals("$origin/v1/accounts/capabilities", origins.takeLast(5).first())
+                            account
+                        }
                         else -> error("unexpected request")
                     }
-                    JsonParser.parseString(raw).asJsonObject
+                    raw?.let { JsonParser.parseString(it).asJsonObject }
                 }, { clock })
                 assertEquals("0.01", runBlocking { adapter.quote(payment) })
                 val signed = runBlocking {
@@ -269,9 +290,24 @@ class IrohaNativeTransferCodecTest {
                     },
                     signed.hashHex
                 )
-                assertEquals(12, origins.size)
+                assertEquals(if (name == "taira") 15 else 12, origins.size)
                 assertThrows(IllegalArgumentException::class.java) {
                     runBlocking { adapter.prepare(payment, "0.02") { error("must not sign changed fee") } }
+                }
+                if (name == "taira") {
+                    // Until the ledger holds the sender's key, or knows the sender at all, the payment also writes the key.
+                    for (answer in listOf(null, """{"controller":{"status":"absent"}}""")) {
+                        account = answer
+                        assertEquals("0.01715", runBlocking { adapter.quote(payment) })
+                        assertThrows(IllegalArgumentException::class.java) {
+                            runBlocking { adapter.prepare(payment, "0.01") { error("the node refuses this fee limit") } }
+                        }
+                        val first = runBlocking {
+                            adapter.prepare(payment, "0.01715") { IrohaConnectCrypto.ed25519Sign(signer.privateKey, it) }
+                        }
+                        assertEquals("89c14c01804c189e687e0246a57eba4562bacd9ee639689fce4fcbbae4d44103", first.hashHex)
+                    }
+                    account = """{"controller":{"status":"recorded"}}"""
                 }
                 assertThrows(IllegalArgumentException::class.java) {
                     runBlocking {

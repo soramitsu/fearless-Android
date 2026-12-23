@@ -16,13 +16,19 @@ import java.math.BigDecimal
 internal object IrohaNativeTransferCodec {
     private const val FRAME_HEADER_BYTES = 40
     private const val GAS_UNITS = 180L
+
+    // Writing an account's key to the ledger: 64, and one for each of the 79 bytes of an Ed25519 controller.
+    private const val KEY_RECORD_GAS_UNITS = 143L
     private const val TTL_MS = 60_000L
     private const val MAX_REFINEMENTS = 4
     private const val SCHEMA = "7ab5ff9c572efb316deac478f19209c5"
     private const val NATIVE_ASSET_SCALE = 9
     private val decimal = Regex("(0|[1-9][0-9]{0,153})(\\.[0-9]{1,9})?")
 
-    /** Caller supplies wire and asset facts from the same pinned Torii origin, plus root_fees_v1. */
+    /**
+     * Caller supplies wire and asset facts from the same pinned Torii origin, plus root_fees_v1. An account ID of data
+     * model 5 does not hold its key: until [senderKeyRecorded], the sender's next transaction writes the key and pays for it.
+     */
     data class Terms(
         val networkId: String,
         val prefix: Int,
@@ -34,7 +40,8 @@ internal object IrohaNativeTransferCodec {
         val baseFee: String,
         val perByteFee: String,
         val perInstructionFee: String,
-        val perGasUnitFee: String
+        val perGasUnitFee: String,
+        val senderKeyRecorded: Boolean
     )
 
     data class Request(
@@ -70,7 +77,10 @@ internal object IrohaNativeTransferCodec {
         )
         val amount = units(request.amount)
         require(amount.signum() > 0)
-        val fixed = units(terms.baseFee) + units(terms.perInstructionFee) + units(terms.perGasUnitFee) * BigDecimal.valueOf(GAS_UNITS)
+        // The node refuses a limit without the key's gas. A key is never removed, so the fee cannot rise after this read.
+        val writesKey = profile.dataModel == IrohaDataModel.COMMITTED && !terms.senderKeyRecorded
+        val gas = GAS_UNITS + if (writesKey) KEY_RECORD_GAS_UNITS else 0L
+        val fixed = units(terms.baseFee) + units(terms.perInstructionFee) + units(terms.perGasUnitFee) * BigDecimal.valueOf(gas)
         val perByte = units(terms.perByteFee)
         val witnessBytes = authorityWitness(profile, IrohaConnectEncoding.unhex(expected.signingPublicKeyHex))?.size ?: 0
         var fee = fixed
