@@ -1848,4 +1848,7 @@
   <string name="iroha_connect_action_locked">このリクエストを承認するには Fearless のロックを解除してください。</string>
   <string name="iroha_connect_action_cannot_sign">このウォレットはこのアカウントで署名できません。</string>
   <string name="iroha_connect_action_unavailable">このリクエストはもう利用できません。</string>
+  <string name="wallet_buy_address_title">%2$sで%1$sを購入</string>
+  <string name="wallet_buy_address_message">%1$sで%2$sの送付先アドレスの入力を求められます。アドレスをコピーして貼り付けてください：\n\n%3$s</string>
+  <string name="wallet_buy_address_continue">アドレスをコピーして続ける</string>
 </resources>

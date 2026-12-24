@@ -1807,4 +1807,7 @@
   <string name="iroha_connect_action_locked">Mở khóa Fearless để chấp thuận yêu cầu này.</string>
   <string name="iroha_connect_action_cannot_sign">Ví này không thể ký cho tài khoản này.</string>
   <string name="iroha_connect_action_unavailable">Yêu cầu này không còn khả dụng.</string>
+  <string name="wallet_buy_address_title">Mua %1$s qua %2$s</string>
+  <string name="wallet_buy_address_message">%1$s sẽ hỏi địa chỉ nhận %2$s. Hãy sao chép địa chỉ của bạn và dán vào đó:\n\n%3$s</string>
+  <string name="wallet_buy_address_continue">Sao chép địa chỉ và tiếp tục</string>
 </resources>

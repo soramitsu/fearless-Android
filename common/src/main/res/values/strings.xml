@@ -1801,4 +1801,7 @@
   <string name="iroha_connect_action_locked">Unlock Fearless to approve this request.</string>
   <string name="iroha_connect_action_cannot_sign">This wallet cannot sign for this account.</string>
   <string name="iroha_connect_action_unavailable">This request is no longer available.</string>
+  <string name="wallet_buy_address_title">Buy %1$s with %2$s</string>
+  <string name="wallet_buy_address_message">%1$s will ask where to send your %2$s. Copy your address and paste it there:\n\n%3$s</string>
+  <string name="wallet_buy_address_continue">Copy address and continue</string>
 </resources>

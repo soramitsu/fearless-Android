@@ -1848,4 +1848,7 @@
   <string name="iroha_connect_action_locked">请解锁 Fearless 以批准此请求。</string>
   <string name="iroha_connect_action_cannot_sign">此钱包无法为该账户签名。</string>
   <string name="iroha_connect_action_unavailable">此请求已不可用。</string>
+  <string name="wallet_buy_address_title">通过 %2$s 购买 %1$s</string>
+  <string name="wallet_buy_address_message">%1$s 会询问 %2$s 的接收地址。请复制您的地址并粘贴到该页面：\n\n%3$s</string>
+  <string name="wallet_buy_address_continue">复制地址并继续</string>
 </resources>

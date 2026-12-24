@@ -1881,4 +1881,7 @@
   <string name="iroha_connect_action_locked">Разблокируйте Fearless, чтобы одобрить запрос.</string>
   <string name="iroha_connect_action_cannot_sign">Этот кошелёк не может подписывать за этот аккаунт.</string>
   <string name="iroha_connect_action_unavailable">Этот запрос больше недоступен.</string>
+  <string name="wallet_buy_address_title">Купить %1$s через %2$s</string>
+  <string name="wallet_buy_address_message">%1$s спросит, куда отправить %2$s. Скопируйте свой адрес и вставьте его там:\n\n%3$s</string>
+  <string name="wallet_buy_address_continue">Скопировать адрес и продолжить</string>
 </resources>

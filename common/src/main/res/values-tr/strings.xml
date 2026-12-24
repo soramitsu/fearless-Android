@@ -1860,4 +1860,7 @@
   <string name="iroha_connect_action_locked">Bu isteği onaylamak için Fearless\'ın kilidini açın.</string>
   <string name="iroha_connect_action_cannot_sign">Bu cüzdan bu hesap adına imza atamaz.</string>
   <string name="iroha_connect_action_unavailable">Bu istek artık kullanılamıyor.</string>
+  <string name="wallet_buy_address_title">%2$s ile %1$s satın al</string>
+  <string name="wallet_buy_address_message">%1$s, %2$s için alıcı adresini soracak. Adresinizi kopyalayıp oraya yapıştırın:\n\n%3$s</string>
+  <string name="wallet_buy_address_continue">Adresi kopyala ve devam et</string>
 </resources>

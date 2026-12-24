@@ -1889,4 +1889,7 @@
   <string name="iroha_connect_action_locked">Buka kunci Fearless untuk menyetujui permintaan ini.</string>
   <string name="iroha_connect_action_cannot_sign">Dompet ini tidak dapat menandatangani untuk akun ini.</string>
   <string name="iroha_connect_action_unavailable">Permintaan ini sudah tidak tersedia.</string>
+  <string name="wallet_buy_address_title">Beli %1$s dengan %2$s</string>
+  <string name="wallet_buy_address_message">%1$s akan menanyakan alamat tujuan %2$s Anda. Salin alamat Anda dan tempelkan di sana:\n\n%3$s</string>
+  <string name="wallet_buy_address_continue">Salin alamat dan lanjutkan</string>
 </resources>
