@@ -1,3 +1,9 @@
+## Android Buy without Ramp — 24 December 2026
+
+Buy no longer offers Ramp. Ramp rejects the host token that the app was built with ("Invalid host API key"), so its page sold nothing. `RampProvider` and its keys stay in the code, and `WalletFeatureModule` does not register it until Ramp issues a working token. The policy script pins that list and refuses Ramp without a new review.
+
+The network lists still name `ramp`. A token that names only Ramp, such as KSM on Kusama Asset Hub, now has no Buy button, and Buy on Home opens its details. DOT on the Polkadot relay chain still opens MoonPay. A provider name that the app does not know does not remove the known ones; this was already so and now has a test.
+
 ## Android SORA addresses of data model 5 — 23 December 2026
 
 SORA Taira started again on 22 December 2026 with a new genesis and data model 5. The app pinned the old genesis, so it refused every Taira read. It now pins the new genesis with its data model, and SORA Nexus stays on data model 4 with the same addresses and signed bytes as before.

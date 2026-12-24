@@ -8,11 +8,9 @@ import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import jp.co.soramitsu.wallet.impl.data.buyToken.CoinbaseProvider
 import jp.co.soramitsu.wallet.impl.data.buyToken.MoonPayProvider
-import jp.co.soramitsu.wallet.impl.data.buyToken.RampProvider
 import jp.co.soramitsu.wallet.impl.presentation.send.SendSharedState
 import jp.co.soramitsu.wallet.impl.presentation.transaction.filter.HistoryFiltersProvider
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -51,12 +49,10 @@ class WalletFeatureModuleRobolectricTest {
     }
 
     @Test
-    fun buyIntegrationRegistersTheThreeProviders() {
-        val registry = module.provideBuyTokenIntegration()
+    fun buyIntegrationRegistersMoonPayAndCoinbaseAndLeavesRampOut() {
+        val providers: List<Class<*>> = module.provideBuyTokenIntegration().availableProviders.map { it.javaClass }
 
-        assertNotNull(registry)
-        val names: List<Class<*>> = registry.availableProviders.map { it.javaClass }
-        assertTrue(names.toString(), names.containsAll(listOf(RampProvider::class.java, MoonPayProvider::class.java, CoinbaseProvider::class.java)))
+        assertEquals(listOf<Class<*>>(MoonPayProvider::class.java, CoinbaseProvider::class.java), providers)
     }
 
     @Test

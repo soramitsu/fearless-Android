@@ -183,11 +183,24 @@ printf '\000binary\000MOONPAY_PRIVATE_KEY\000payload\000' \
   > "$TMP/fixture/feature-wallet-impl/src/main/java/jp/co/soramitsu/wallet/impl/data/buyToken/provider.bin"
 expect_rejected "binary resource signing identifier"
 
+register_first_provider() {
+  local module="$TMP/fixture/feature-wallet-impl/src/main/java/jp/co/soramitsu/wallet/impl/di/WalletFeatureModule.kt"
+
+  ENTRY="$1" perl -0pi -e \
+    's/(availableProviders = listOf\(\n)/$1                $ENV{ENTRY},\n/' "$module"
+  [[ "$(grep -cF "                $1," "$module")" == "1" ]] || {
+    echo "[moonpay-client-policy-test][error] the fixture did not register $1" >&2
+    exit 1
+  }
+}
+
 make_fixture
-perl -0pi -e \
-  's/RampProvider\(host = BuildConfig\.RAMP_HOST, apiToken = BuildConfig\.RAMP_TOKEN\),/RampProvider(host = BuildConfig.RAMP_HOST, apiToken = BuildConfig.RAMP_TOKEN),\\n                UnreviewedProvider(),/' \
-  "$TMP/fixture/feature-wallet-impl/src/main/java/jp/co/soramitsu/wallet/impl/di/WalletFeatureModule.kt"
+register_first_provider 'UnreviewedProvider()'
 expect_rejected "unreviewed provider registry entry"
+
+make_fixture
+register_first_provider 'RampProvider(host = BuildConfig.RAMP_HOST, apiToken = BuildConfig.RAMP_TOKEN)'
+expect_rejected "Ramp registered again without a review"
 
 make_fixture
 printf '%s\n' '// unreviewed crypto change' >> "$TMP/fixture/runtime-utils/src/main/java/jp/co/soramitsu/fearless_utils/encrypt/Ext.kt"
@@ -198,9 +211,9 @@ expect_rejected "imported HMAC utility changed after exact-source review"
     echo "[moonpay-client-policy-test][error] expected 1 positive case; got $positive_count" >&2
     exit 1
   }
-[[ "$negative_count" == "19" ]] ||
+[[ "$negative_count" == "20" ]] ||
   {
-    echo "[moonpay-client-policy-test][error] expected 19 negative cases; got $negative_count" >&2
+    echo "[moonpay-client-policy-test][error] expected 20 negative cases; got $negative_count" >&2
     exit 1
   }
 

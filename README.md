@@ -49,6 +49,10 @@ COINBASE_APP_ID=stub
 Partner identifiers are loaded from `local.properties` or environment variables
 so public builds do not require committed release config.
 
+The app does not offer Ramp now, because Ramp rejects its host token. The
+`RAMP_TOKEN_*` keys and `RampProvider` stay for a working token; it is offered
+again when `provideBuyTokenIntegration` in `WalletFeatureModule` registers it.
+
 ### Google Drive backup sign-in (no Firebase, no Play services)
 
 The app's own code uses no Google Play services, Play Core, Firebase, `googleid`

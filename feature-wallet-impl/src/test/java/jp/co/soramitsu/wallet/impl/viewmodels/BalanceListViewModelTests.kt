@@ -61,6 +61,7 @@ import jp.co.soramitsu.wallet.impl.domain.SendPausedException
 import jp.co.soramitsu.wallet.impl.domain.interfaces.WalletInteractor
 import jp.co.soramitsu.wallet.impl.domain.model.AssetWithStatus
 import jp.co.soramitsu.wallet.impl.domain.model.Token
+import jp.co.soramitsu.wallet.impl.domain.model.WalletAccount
 import jp.co.soramitsu.common.data.storage.UpdateSecurityNoticeTracker
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.balance.InMemoryPreferences
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.balance.NetworkScanStateStore
@@ -611,6 +612,22 @@ class BalanceListViewModelTests {
         advanceUntilIdle()
 
         verify(exactly = 1) { walletRouter.openAssetDetails(AssetPayload("selected-chain", "selected-asset")) }
+    }
+
+    @Test
+    fun `hero buy opens the asset details when nobody sells the token`() = runTest {
+        every { walletRouter.observeResult<String>(jp.co.soramitsu.wallet.api.presentation.WalletRouter.KEY_CHAIN_ID) } returns flowOf("selected-chain")
+        every { walletRouter.observeResult<String>(jp.co.soramitsu.wallet.api.presentation.WalletRouter.KEY_ASSET_ID) } returns flowOf("selected-asset")
+        every { walletRouter.openSelectAssetForReceive() } just runs
+        every { walletRouter.openAssetDetails(any()) } just runs
+        every { walletInteractor.selectedAccountFlow("selected-chain") } returns flowOf(WalletAccount("wallet-address", "Main"))
+
+        vm.onHeroAction(ActionItemType.BUY)
+        advanceUntilIdle()
+
+        verify(exactly = 1) { walletRouter.openAssetDetails(AssetPayload("selected-chain", "selected-asset")) }
+        assertNull(vm.integrateWithBuyProviderEvent.value)
+        assertNull(vm.showProviderChooserEvent.value)
     }
 
     @Test

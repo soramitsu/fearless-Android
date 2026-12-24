@@ -1,3 +1,7 @@
+## Ramp in Buy — 24 December 2026
+
+Ask Ramp for a working host token. Then set `RAMP_TOKEN_RELEASE`, register `RampProvider` first in `provideBuyTokenIntegration`, pin the new list in the policy script, and check on a device that Ramp shows its quote for DOT.
+
 ## SORA addresses of data model 5 — 23 December 2026
 
 On a device, open an upgraded wallet and check that Taira shows a `testQ…` address on Receive and in history, that Minamoto still shows the same `sorauﾛ1…` address, and that a saved `testuﾛ1…` contact is refused on Send with the message about the network update. Repeat the [offline Android wire check](iroha-production-send-readiness.md#verify-the-android-app-codec-on-an-isolated-emulator) on an emulator: its last receipt is from before data model 5. Pair a dApp that uses the current SDK with `live.sh`. When SORA Nexus migrates, follow "After a ledger restarts or migrates" in that document.

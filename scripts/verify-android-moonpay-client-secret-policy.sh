@@ -212,9 +212,11 @@ provider_block_sha256="$(
     LC_ALL=C tr -d '[:space:]' |
     hash_stdin
 )"
+# Re-pinned when Ramp left the list: it rejects the app's host token. RampProvider.kt stays in the approved files for a
+# working token, and registering it again needs a new review of this block.
 [[ "$provider_block_sha256" == \
-  "f4e1455ff74af8ec5fae3003e4c80b4aa305ec50446330cd02511ef692db2d74" ]] ||
-  fail "The buy-provider registry differs from the exact Ramp/MoonPay/Coinbase allowlist."
+  "b77c4ae7617b91668411ad6cf25b7d8f0d1ea7b48f6120506908d58eb0939ecc" ]] ||
+  fail "The buy-provider registry differs from the exact MoonPay/Coinbase allowlist."
 
 echo \
   "[moonpay-client-policy] PASS: the exact reviewed public MoonPay flow and ${#policy_inputs[@]} tracked shipping source/build/workflow inputs contain no client signing material."

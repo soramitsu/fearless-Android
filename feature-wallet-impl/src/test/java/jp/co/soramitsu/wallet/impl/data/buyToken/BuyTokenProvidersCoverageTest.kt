@@ -80,6 +80,26 @@ class BuyTokenProvidersCoverageTest {
         assertTrue(provider.createIntegrator(asset, ADDRESS) is MoonPayProvider.MoonPayIntegrator)
     }
 
+    @Test
+    fun `moonpay opens its page for DOT and leaves the address to the user`() {
+        val context = RecordingContext()
+
+        MoonPayProvider(host = "buy.moonpay.com", publicKey = "pk_live_public")
+            .createIntegrator(dot.copy(purchaseProviders = listOf("moonpay", "ramp", "coinbase")), ADDRESS)
+            .integrate(context)
+
+        val intent = context.started.single()
+        val uri = requireNotNull(intent.data)
+        assertEquals(Intent.ACTION_VIEW, intent.action)
+        assertEquals("https", uri.scheme)
+        assertEquals("buy.moonpay.com", uri.authority)
+        assertEquals("pk_live_public", uri.getQueryParameter("apiKey"))
+        assertEquals("dot", uri.getQueryParameter("currencyCode"))
+        assertEquals("true", uri.getQueryParameter("showWalletAddressForm"))
+        assertEquals(ExternalProvider.REDIRECT_URL_BASE, uri.getQueryParameter("redirectURL"))
+        assertEquals(null, uri.getQueryParameter("walletAddress"))
+    }
+
     /** Records the browser intents instead of starting an activity. */
     private class RecordingContext : ContextWrapper(RuntimeEnvironment.getApplication()) {
         val started = mutableListOf<Intent>()

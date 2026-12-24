@@ -77,7 +77,6 @@ import jp.co.soramitsu.wallet.api.presentation.mixin.TransferValidityChecks
 import jp.co.soramitsu.wallet.api.presentation.mixin.TransferValidityChecksProvider
 import jp.co.soramitsu.wallet.impl.data.buyToken.CoinbaseProvider
 import jp.co.soramitsu.wallet.impl.data.buyToken.MoonPayProvider
-import jp.co.soramitsu.wallet.impl.data.buyToken.RampProvider
 import jp.co.soramitsu.wallet.impl.data.historySource.HistorySourceProvider
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EthereumRemoteSource
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmSendJournal
@@ -724,11 +723,16 @@ class WalletFeatureModule {
         runtimeMinimumResolver = authority::destinationMinimum
     )
 
+    /**
+     * `RampProvider` is not registered: Ramp rejects the app's host token ("Invalid host API key"), so its page sells
+     * nothing. When Ramp has issued a working token, put
+     * `RampProvider(host = BuildConfig.RAMP_HOST, apiToken = BuildConfig.RAMP_TOKEN)` first in this list. A release
+     * policy script pins this list, so it has to be reviewed and pinned again.
+     */
     @Provides
     fun provideBuyTokenIntegration(): BuyTokenRegistry {
         return BuyTokenRegistry(
             availableProviders = listOf(
-                RampProvider(host = BuildConfig.RAMP_HOST, apiToken = BuildConfig.RAMP_TOKEN),
                 MoonPayProvider(
                     host = BuildConfig.MOONPAY_HOST,
                     publicKey = BuildConfig.MOONPAY_PUBLIC_KEY

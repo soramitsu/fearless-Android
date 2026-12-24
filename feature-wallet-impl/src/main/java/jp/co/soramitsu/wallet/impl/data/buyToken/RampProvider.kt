@@ -12,6 +12,7 @@ private const val RAMP_APP_NAME = "Fearless Wallet"
 private const val RAMP_APP_LOGO =
     "https://raw.githubusercontent.com/soramitsu/fearless-Android/dff3ebbed4a125621732ee039f2bc74c74f5b58f/common/src/main/res/drawable-xxxhdpi/ic_wallet.png"
 
+/** Ready for a working host token. Until Ramp issues one, `WalletFeatureModule` does not register it. */
 class RampProvider(
     private val host: String,
     private val apiToken: String

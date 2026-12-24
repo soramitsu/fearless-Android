@@ -129,6 +129,15 @@ class BalanceDetailInteractionTest {
         assertTrue(actions.disabledItems.isEmpty())
     }
 
+    @Test fun aTokenThatNobodySellsShowsNoBuyAction() {
+        coEvery { buy.isBuyEnabled(any(), any()) } returns false
+        val vm = model()
+        await { vm.state.value.actionBarViewState is LoadingState.Loaded }
+        val actions = (vm.state.value.actionBarViewState as LoadingState.Loaded).data
+        assertFalse(ActionItemType.BUY in actions.actionItems)
+        assertTrue(actions.actionItems.containsAll(listOf(ActionItemType.SEND, ActionItemType.RECEIVE)))
+    }
+
     @Test fun accountActionsKeepTheSelectedChainAndAddress() {
         val vm = model()
         vm.accountOptionsClicked()
