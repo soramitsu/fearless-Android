@@ -38,7 +38,7 @@ python3 scripts/test-brand-assets.py
 | `svg/android12-splash-icon.svg` | `fw_splash_icon`: the Android 12+ system splash, 288 dp, the whole crest inside the centre 192 dp circle, on ink `#120A2E` |
 | `masters/fearless-lockup-stacked.svg` | `fw_brand_lockup`: full-page mark (PIN, welcome, onboarding start, About, launch art), about 56 % of the width, at most 280 dp |
 | `svg/crest-badge.svg` | `fw_brand_badge`: round slots of 64 dp and more (the wallet hero's sync ring) |
-| `svg/crest-badge-small.svg` | `fw_brand_badge_small`, `ic_wallet`, `ic_qr_code_logo`, and the wallet avatar mask |
+| `svg/crest-badge-small.svg` | `fw_brand_badge_small`, `ic_wallet`, the centre of receive QR codes, and the wallet avatar mask |
 | `masters/fearless-crest.svg`, `masters/fearless-crest-small.svg` | tintable crest marks `ic_fearless_logo` (64 dp), `ic_fearless_bird` and `ic_fearless` (24 dp) |
 | `hero/welcome-idle.mp4`, `hero/welcome-caw.mp4`, `audio/caw.m4a` | `raw/fw_welcome_idle`, `raw/fw_welcome_caw`, `raw/fw_welcome_caw_sound` (feature-onboarding-impl) |
 | `hero/welcome-poster.webp` | `drawable-nodpi/fw_welcome_poster`: the loop's first pose, and the whole hero under reduced motion |

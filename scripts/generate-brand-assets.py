@@ -130,7 +130,7 @@ def vector(source, width, height, recolour=None, viewport_width=None):
     """Android vector of a kit SVG. Path data is copied verbatim; groups keep the master transforms.
 
     recolour       {svg fill: new fill} applied to plain fills (the development icon's gold crest)
-    viewport_width a wider viewport with the artwork centred in it (the QR centre mark's 2:1 slot)
+    viewport_width a wider viewport with the artwork centred in it
     """
     svg = ET.fromstring(source)
     x, y, vw, vh = view_box(svg)
@@ -243,7 +243,6 @@ VECTORS = [
     ("svg/crest-badge.svg", COMMON + "fw_brand_badge.xml", (64, 64), None, None),
     ("svg/crest-badge-small.svg", COMMON + "fw_brand_badge_small.xml", (24, 24), None, None),
     ("svg/crest-badge-small.svg", COMMON + "ic_wallet.xml", (40, 40), None, None),
-    ("svg/crest-badge-small.svg", COMMON + "ic_qr_code_logo.xml", (96, 48), None, "1024"),
     # Tintable marks: the white crest alone, small below 64 dp.
     ("masters/fearless-crest.svg", COMMON + "ic_fearless_logo.xml", (64, 64), None, None),
     ("masters/fearless-crest-small.svg", COMMON + "ic_fearless_bird.xml", (24, 24), None, None),

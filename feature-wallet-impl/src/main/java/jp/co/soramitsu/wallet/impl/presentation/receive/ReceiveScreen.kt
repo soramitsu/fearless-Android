@@ -7,19 +7,19 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -170,37 +170,35 @@ private fun ReceiveContent(
             ) {
                 Box(
                     modifier = Modifier
-                        .background(LocalFwColors.current.qrField, FwShape.Button)
                         .size(240.dp)
-                        .padding(20.dp),
+                        .clip(FwShape.Button)
+                        .background(LocalFwColors.current.qrField),
                     contentAlignment = Alignment.Center
                 ) {
                     state.qrCode?.let { qrCode ->
+                        // The picture has its own quiet zone, so it fills the field.
                         Image(
                             bitmap = qrCode.asImageBitmap(),
                             contentDescription = stringResource(R.string.ux_receive_qr, state.assetSymbol, state.networkName),
-                            modifier = Modifier.size(200.dp)
+                            modifier = Modifier.fillMaxSize()
                         )
                     } ?: CircularProgressIndicator(color = LocalFwColors.current.brand)
                 }
             }
-        } else Surface(
-            color = Color.Unspecified,
+        } else Box(
             modifier = Modifier
-                .background(Color.White, RoundedCornerShape(16.dp))
                 .size(240.dp)
-                .padding(20.dp)
-                .wrapContentSize()
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color.White),
+            contentAlignment = Alignment.Center
         ) {
-            Box(Modifier.size(200.dp), contentAlignment = Alignment.Center) {
-                state.qrCode?.let { qrCode ->
-                    Image(
-                        bitmap = qrCode.asImageBitmap(),
-                        contentDescription = stringResource(R.string.ux_receive_qr, state.assetSymbol, state.networkName),
-                        modifier = Modifier.size(200.dp)
-                    )
-                } ?: CircularProgressIndicator()
-            }
+            state.qrCode?.let { qrCode ->
+                Image(
+                    bitmap = qrCode.asImageBitmap(),
+                    contentDescription = stringResource(R.string.ux_receive_qr, state.assetSymbol, state.networkName),
+                    modifier = Modifier.fillMaxSize()
+                )
+            } ?: CircularProgressIndicator()
         }
         MarginVertical(margin = 24.dp)
         H2(text = state.account.name.orEmpty())

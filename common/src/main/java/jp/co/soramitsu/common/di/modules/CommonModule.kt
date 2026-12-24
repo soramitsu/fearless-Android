@@ -3,7 +3,6 @@ package jp.co.soramitsu.common.di.modules
 import android.content.ContentResolver
 import android.content.Context
 import android.content.SharedPreferences
-import android.graphics.Color
 import android.os.Vibrator
 import coil.ImageLoader
 import coil.decode.SvgDecoder
@@ -221,7 +220,7 @@ class CommonModule {
     @Provides
     @Singleton
     fun provideQrCodeGenerator(resourceManager: ResourceManager): QrCodeGenerator {
-        return QrCodeGenerator(Color.BLACK, Color.WHITE, resourceManager)
+        return QrCodeGenerator(resourceManager)
     }
 
     @Provides
