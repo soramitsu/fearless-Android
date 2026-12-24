@@ -95,7 +95,7 @@ class BrandAssetsTests(unittest.TestCase):
 
     def test_committed_outputs_are_what_the_generator_writes(self):
         outputs = json.loads((KIT / "android-assets.json").read_text())["outputs"]
-        self.assertEqual(62, len(outputs))
+        self.assertEqual(61, len(outputs))
         for relative, digest in outputs.items():
             self.assertEqual(digest, sha256(ROOT / relative), relative)
         for name, destination, (width, height), recolour, viewport_width in GENERATOR.VECTORS:
