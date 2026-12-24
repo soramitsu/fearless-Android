@@ -75,7 +75,6 @@ import jp.co.soramitsu.wallet.api.domain.ExistentialDepositUseCase
 import jp.co.soramitsu.wallet.api.domain.ValidateTransferUseCase
 import jp.co.soramitsu.wallet.api.presentation.mixin.TransferValidityChecks
 import jp.co.soramitsu.wallet.api.presentation.mixin.TransferValidityChecksProvider
-import jp.co.soramitsu.wallet.impl.data.buyToken.CoinbaseProvider
 import jp.co.soramitsu.wallet.impl.data.buyToken.MoonPayProvider
 import jp.co.soramitsu.wallet.impl.data.historySource.HistorySourceProvider
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EthereumRemoteSource
@@ -724,10 +723,13 @@ class WalletFeatureModule {
     )
 
     /**
-     * `RampProvider` is not registered: Ramp rejects the app's host token ("Invalid host API key"), so its page sells
-     * nothing. When Ramp has issued a working token, put
-     * `RampProvider(host = BuildConfig.RAMP_HOST, apiToken = BuildConfig.RAMP_TOKEN)` first in this list. A release
-     * policy script pins this list, so it has to be reviewed and pinned again.
+     * Only providers whose page opens for this app are registered. A release policy script pins this list, so a change
+     * has to be reviewed and pinned again.
+     *
+     * - `RampProvider`: Ramp rejects the app's host token ("Invalid host API key"). With a working token, register
+     *   `RampProvider(host = BuildConfig.RAMP_HOST, apiToken = BuildConfig.RAMP_TOKEN)`.
+     * - `CoinbaseProvider`: Coinbase's page refuses to start without a `sessionToken`, which only a server that holds
+     *   the Coinbase credentials can request. Register it when Fearless has one and the link carries its token.
      */
     @Provides
     fun provideBuyTokenIntegration(): BuyTokenRegistry {
@@ -736,10 +738,6 @@ class WalletFeatureModule {
                 MoonPayProvider(
                     host = BuildConfig.MOONPAY_HOST,
                     publicKey = BuildConfig.MOONPAY_PUBLIC_KEY
-                ),
-                CoinbaseProvider(
-                    host = BuildConfig.COINBASE_HOST,
-                    appId = BuildConfig.COINBASE_APP_ID
                 )
             )
         )

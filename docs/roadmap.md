@@ -1,3 +1,7 @@
+## Coinbase in Buy — 24 December 2026
+
+Coinbase needs a Fearless server that requests a `sessionToken` for each purchase with the Coinbase credentials and the user's address. When it exists, add the token to the link in `CoinbaseProvider`, register the provider in `provideBuyTokenIntegration`, pin the new list in the policy script, and check on a device that KSM and ETH reach a quote.
+
 ## Ramp in Buy — 24 December 2026
 
 Ask Ramp for a working host token. Then set `RAMP_TOKEN_RELEASE`, register `RampProvider` first in `provideBuyTokenIntegration`, pin the new list in the policy script, and check on a device that Ramp shows its quote for DOT.

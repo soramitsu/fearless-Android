@@ -12,6 +12,7 @@ import jp.co.soramitsu.core.models.Asset
 import jp.co.soramitsu.runtime.multiNetwork.ChainRegistry
 import jp.co.soramitsu.runtime.multiNetwork.chain.mapChainLocalToChain
 import jp.co.soramitsu.runtime.multiNetwork.chain.mapChainToChainLocal
+import jp.co.soramitsu.runtime.multiNetwork.chain.model.kusamaChainId
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.polkadotChainId
 import jp.co.soramitsu.runtime.multiNetwork.chain.remote.model.ChainRemote
 import jp.co.soramitsu.runtime.multiNetwork.chain.toChain
@@ -83,6 +84,24 @@ class BuyOffersInCatalogTest {
     }
 
     @Test
+    fun `KSM has no buy button on any network`(): Unit = runBlocking {
+        listOf(published, bundled).forEach { path ->
+            val ksm = networks(path).filter { "\"ksm\"" in it.toString().lowercase() }.flatMap(::assetsOf).filter { it.symbol.lowercase() == "ksm" }
+
+            assertTrue(path, ksm.any { it.chainId == kusamaChainId })
+            ksm.forEach { assertFalse("$path ${it.chainName}", mixinFor(it).isBuyEnabled(it.chainId, it.id)) }
+        }
+    }
+
+    @Test
+    fun `only moonpay is offered, and only for DOT, while coinbase needs a server`() {
+        val offered = assetsWithASeller(published).filter { offers(it).isNotEmpty() }
+
+        assertEquals(setOf("dot"), offered.map { it.symbol.lowercase() }.toSet())
+        assertEquals(setOf(listOf("Moonpay")), offered.map(::offers).toSet())
+    }
+
+    @Test
     fun `moonpay sells DOT on the Polkadot relay chain in both lists`(): Unit = runBlocking {
         listOf(published, bundled).forEach { path ->
             val dot = relayDot(path)
@@ -105,7 +124,7 @@ class BuyOffersInCatalogTest {
 
     @Test
     fun `an unknown seller does not remove the known ones`() {
-        assertEquals(listOf("Moonpay", "Coinbase"), offers(relayDot(published, "newseller", "moonpay", "ramp", "coinbase")))
+        assertEquals(listOf("Moonpay"), offers(relayDot(published, "newseller", "moonpay", "ramp", "coinbase")))
         assertEquals(listOf("Moonpay"), offers(relayDot(published, "moonpay", "newseller")))
         assertEquals(emptyList<String>(), offers(relayDot(published, "newseller")))
     }

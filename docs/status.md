@@ -4,6 +4,12 @@ Buy no longer offers Ramp. Ramp rejects the host token that the app was built wi
 
 The network lists still name `ramp`. A token that names only Ramp, such as KSM on Kusama Asset Hub, now has no Buy button, and Buy on Home opens its details. DOT on the Polkadot relay chain still opens MoonPay. A provider name that the app does not know does not remove the known ones; this was already so and now has a test.
 
+## Android Buy without Coinbase — 24 December 2026
+
+Buy no longer offers Coinbase. Its page answers "Your project is configured to require secure initialization and requires a sessionToken", and only a server that holds the Coinbase credentials can request that token. `CoinbaseProvider` and `COINBASE_APP_ID` stay in the code.
+
+MoonPay is now the only seller, and the published list names it for DOT on Polkadot and on Polkadot Asset Hub. KSM has no Buy button on any network. ETH, DAI, USDT, USDC, AAVE, CRV, UNI, LINK, 1INCH, POL and SAND on Ethereum lose theirs, which only ever opened the Coinbase error.
+
 ## Android SORA addresses of data model 5 — 23 December 2026
 
 SORA Taira started again on 22 December 2026 with a new genesis and data model 5. The app pinned the old genesis, so it refused every Taira read. It now pins the new genesis with its data model, and SORA Nexus stays on data model 4 with the same addresses and signed bytes as before.

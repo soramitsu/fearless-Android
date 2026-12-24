@@ -6,7 +6,6 @@ import io.mockk.mockkClass
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
-import jp.co.soramitsu.wallet.impl.data.buyToken.CoinbaseProvider
 import jp.co.soramitsu.wallet.impl.data.buyToken.MoonPayProvider
 import jp.co.soramitsu.wallet.impl.presentation.send.SendSharedState
 import jp.co.soramitsu.wallet.impl.presentation.transaction.filter.HistoryFiltersProvider
@@ -49,10 +48,10 @@ class WalletFeatureModuleRobolectricTest {
     }
 
     @Test
-    fun buyIntegrationRegistersMoonPayAndCoinbaseAndLeavesRampOut() {
+    fun buyIntegrationRegistersMoonPayAndLeavesRampAndCoinbaseOut() {
         val providers: List<Class<*>> = module.provideBuyTokenIntegration().availableProviders.map { it.javaClass }
 
-        assertEquals(listOf<Class<*>>(MoonPayProvider::class.java, CoinbaseProvider::class.java), providers)
+        assertEquals(listOf<Class<*>>(MoonPayProvider::class.java), providers)
     }
 
     @Test

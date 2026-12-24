@@ -53,6 +53,10 @@ The app does not offer Ramp now, because Ramp rejects its host token. The
 `RAMP_TOKEN_*` keys and `RampProvider` stay for a working token; it is offered
 again when `provideBuyTokenIntegration` in `WalletFeatureModule` registers it.
 
+It does not offer Coinbase either. Coinbase's page asks for a `sessionToken`,
+which only a server with the Coinbase credentials can request, and Fearless has
+no such server. `COINBASE_APP_ID` and `CoinbaseProvider` stay for that day.
+
 ### Google Drive backup sign-in (no Firebase, no Play services)
 
 The app's own code uses no Google Play services, Play Core, Firebase, `googleid`
