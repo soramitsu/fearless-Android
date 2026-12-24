@@ -1157,6 +1157,11 @@ class Navigator(private val savedEndpointAccess: jp.co.soramitsu.account.impl.do
         navigateInMainTabOrRoot(R.id.assetSelectFragment, bundle)
     }
 
+    override fun openSelectAssetForBuy() {
+        val bundle = bundleOf(AssetSelectFragment.KEY_PURPOSE to AssetSelectPurpose.BUY.name)
+        navigateInMainTabOrRoot(R.id.assetSelectFragment, bundle)
+    }
+
     override fun openSelectAsset(selectedAssetId: String, selectedChainId: ChainId?) {
         val bundle = AssetSelectFragment.getBundle(selectedAssetId, selectedChainId, AssetSelectPurpose.SEND)
         navigateInMainTabOrRoot(R.id.assetSelectFragment, bundle)

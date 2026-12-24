@@ -186,6 +186,7 @@ class NavigatorRouteTableTest {
             R.id.chainSelectFragment to { navigator.openSelectChainForXcm("polkadot", XcmChainType.entries.first(), "kusama", "ksm", "KSM") },
             R.id.connectionInfoFragment to { navigator.openConnectionDetails("topic") },
             R.id.assetSelectFragment to { navigator.openSelectAssetForReceive() },
+            R.id.assetSelectFragment to { navigator.openSelectAssetForBuy() },
             R.id.assetSelectFragment to { navigator.openSelectAsset("dot", "polkadot") },
             R.id.assetSelectFragment to { navigator.openSelectAsset("polkadot", "dot", true) },
             R.id.assetSelectFragment to { navigator.openSelectAsset("polkadot", "dot", "usdt", AssetSelectPurpose.SEND) },

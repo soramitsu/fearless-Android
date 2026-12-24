@@ -604,13 +604,15 @@ class BalanceListViewModelTests {
     fun `hero buy falls back to exact asset details when the wallet has no eligible account`() = runTest {
         every { walletRouter.observeResult<String>(jp.co.soramitsu.wallet.api.presentation.WalletRouter.KEY_CHAIN_ID) } returns flowOf("selected-chain")
         every { walletRouter.observeResult<String>(jp.co.soramitsu.wallet.api.presentation.WalletRouter.KEY_ASSET_ID) } returns flowOf("selected-asset")
-        every { walletRouter.openSelectAssetForReceive() } just runs
+        every { walletRouter.openSelectAssetForBuy() } just runs
         every { walletRouter.openAssetDetails(any()) } just runs
         every { walletInteractor.selectedAccountFlow("selected-chain") } returns emptyFlow()
 
         vm.onHeroAction(ActionItemType.BUY)
         advanceUntilIdle()
 
+        verify(exactly = 1) { walletRouter.openSelectAssetForBuy() }
+        verify(exactly = 0) { walletRouter.openSelectAssetForReceive(any()) }
         verify(exactly = 1) { walletRouter.openAssetDetails(AssetPayload("selected-chain", "selected-asset")) }
     }
 
@@ -618,13 +620,15 @@ class BalanceListViewModelTests {
     fun `hero buy opens the asset details when nobody sells the token`() = runTest {
         every { walletRouter.observeResult<String>(jp.co.soramitsu.wallet.api.presentation.WalletRouter.KEY_CHAIN_ID) } returns flowOf("selected-chain")
         every { walletRouter.observeResult<String>(jp.co.soramitsu.wallet.api.presentation.WalletRouter.KEY_ASSET_ID) } returns flowOf("selected-asset")
-        every { walletRouter.openSelectAssetForReceive() } just runs
+        every { walletRouter.openSelectAssetForBuy() } just runs
         every { walletRouter.openAssetDetails(any()) } just runs
         every { walletInteractor.selectedAccountFlow("selected-chain") } returns flowOf(WalletAccount("wallet-address", "Main"))
 
         vm.onHeroAction(ActionItemType.BUY)
         advanceUntilIdle()
 
+        verify(exactly = 1) { walletRouter.openSelectAssetForBuy() }
+        verify(exactly = 0) { walletRouter.openSelectAssetForReceive(any()) }
         verify(exactly = 1) { walletRouter.openAssetDetails(AssetPayload("selected-chain", "selected-asset")) }
         assertNull(vm.integrateWithBuyProviderEvent.value)
         assertNull(vm.showProviderChooserEvent.value)
