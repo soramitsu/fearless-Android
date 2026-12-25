@@ -77,8 +77,12 @@ class RecipientAddressExtTest {
         assertEquals(test, taira.addressOf(key))
         assertEquals(production, minamoto.addressOf(key))
         assertArrayEquals(key, minamoto.accountIdOf(production))
-        // Taira's address commits to the key and does not contain it.
-        assertTrue(runCatching { taira.accountIdOf(test) }.isFailure)
+        if (UniversalWalletRegistry.taira.dataModel == IrohaDataModel.KEYED) {
+            assertArrayEquals(key, taira.accountIdOf(test))
+        } else {
+            // An address of data model 5 commits to the key and does not contain it.
+            assertTrue(runCatching { taira.accountIdOf(test) }.isFailure)
+        }
         assertTrue(runCatching { minamoto.accountIdOf(test) }.isFailure)
         assertTrue(taira.isValidRecipientAddress(test))
         assertTrue(minamoto.isValidRecipientAddress(production))
@@ -95,17 +99,21 @@ class RecipientAddressExtTest {
         val key = "01".repeat(32)
         fun address(network: UniversalWalletRegistry.IrohaNetwork, model: IrohaDataModel) =
             IrohaAddressCodec.encode(key, network.chainDiscriminant, model)
-        val current = address(UniversalWalletRegistry.taira, IrohaDataModel.COMMITTED)
-        val retired = address(UniversalWalletRegistry.taira, IrohaDataModel.KEYED)
-        val newer = address(UniversalWalletRegistry.nexus, IrohaDataModel.COMMITTED)
-        assertNull(taira.irohaRecipientProblem(" $current "))
-        assertEquals(RecipientProblem.RETIRED, taira.irohaRecipientProblem(retired))
-        assertEquals(RecipientProblem.NEWER, minamoto.irohaRecipientProblem(newer))
-        assertEquals(RecipientProblem.INVALID, minamoto.irohaRecipientProblem(retired))
-        assertEquals(RecipientProblem.INVALID, taira.copy(id = "unknown-iroha").irohaRecipientProblem(current))
-        assertNull("other networks have their own checks", solana.irohaRecipientProblem(retired))
-        assertFalse(taira.isValidRecipientAddress(retired))
-        assertFalse(minamoto.isValidRecipientAddress(newer))
+        for ((network, chain, elsewhere) in listOf(
+            Triple(UniversalWalletRegistry.taira, taira, minamoto),
+            Triple(UniversalWalletRegistry.nexus, minamoto, taira)
+        )) {
+            val current = address(network, network.dataModel)
+            val other = address(network, IrohaDataModel.entries.single { it != network.dataModel })
+            val problem = if (network.dataModel == IrohaDataModel.KEYED) RecipientProblem.NEWER else RecipientProblem.RETIRED
+            assertNull(chain.irohaRecipientProblem(" $current "))
+            assertTrue(chain.isValidRecipientAddress(current))
+            assertEquals(problem, chain.irohaRecipientProblem(other))
+            assertFalse(chain.isValidRecipientAddress(other))
+            assertEquals(RecipientProblem.INVALID, elsewhere.irohaRecipientProblem(other))
+            assertEquals(RecipientProblem.INVALID, chain.copy(id = "unknown-iroha").irohaRecipientProblem(current))
+            assertNull("other networks have their own checks", solana.irohaRecipientProblem(other))
+        }
     }
 
     @Test

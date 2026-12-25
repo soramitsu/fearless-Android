@@ -1,6 +1,6 @@
 # IrohaConnect cross-check vectors
 
-`src/test/resources/irohaconnect/web-vectors-taira.json` (data model 5) and `web-vectors-nexus.json` (data model 4) are
+`src/test/resources/irohaconnect/web-vectors-taira-v5.json` (data model 5) and `web-vectors-nexus.json` (data model 4) are
 generated, not hand-written. For each ledger `generate.sh` runs the browser wallet's own Iroha Connect code
 (fearless-wallet-web `feature/iroha-data-model-5` @0d0db39e: `wire.ts`, `transactionReview.ts`, `index.ts`) together with
 the app SDK and transaction codec of that ledger's data model, and records:
@@ -11,7 +11,20 @@ the app SDK and transaction codec of that ledger's data model, and records:
   refusal code;
 - four complete sessions between the upstream app SDK and the browser wallet, every frame in order.
 
-`iroha-v5-taira.b64` and `iroha-v4-nexus.b64` hold one signed XOR transfer of each ledger, the same in every Fearless app.
+`web-vectors-taira.json` is the recording of the Taira ledger that the app pins (data model 4). It was made before the
+reset of 22 December 2026 by an earlier version of this generator at fearless-wallet-web @6f1fc6b5, and restored from Git
+when https://taira.sora.org answered for that ledger again. Only some keys were renamed to those of the other files.
+`generate.sh` does not write it.
+
+The registry's pin decides which recordings a test replays as a wallet. The tests of a session or review on the ledger of
+`web-vectors-taira-v5.json` are skipped until the registry pins it; its frames, keys and envelopes are always replayed.
+
+`iroha-v4-taira.b64`, `iroha-v5-taira.b64` and `iroha-v4-nexus.b64` hold one signed XOR transfer of each ledger, the same
+in every Fearless app.
+
+`bridge-transfer.json` holds `RecordSccpMessage` payloads from the encoder of https://test.tonswap.org
+(`tonswap_web/services/sccp/tairaTransaction.ts`): a transfer to TON Testnet, and the ones a wallet must refuse. It is a
+copy of the Mac app's fixture.
 
 The Android tests must agree byte for byte. `stubs/` replaces only the extension plumbing the service imports
 (keyring, account listing, build flags); the protocol, review and key derivation code run unmodified.

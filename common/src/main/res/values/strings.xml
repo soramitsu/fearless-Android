@@ -1767,6 +1767,10 @@
   <string name="iroha_connect_waiting_requests">Connected. Requests from the dApp appear here.</string>
   <string name="iroha_connect_review_transfer">Transfer request</string>
   <string name="iroha_connect_review_contract_calls">Contract call request</string>
+  <string name="iroha_connect_review_bridge">Bridge transfer request</string>
+  <string name="iroha_connect_review_bridge_network">To network</string>
+  <string name="iroha_connect_review_bridge_recipient">Recipient on TON Testnet</string>
+  <string name="iroha_connect_review_bridge_revision">Bridge route revision</string>
   <string name="iroha_connect_review_scope">Asset scope</string>
   <string name="iroha_connect_review_max_fee">Maximum fee</string>
   <string name="iroha_connect_review_fee_sponsor">Fee sponsor</string>

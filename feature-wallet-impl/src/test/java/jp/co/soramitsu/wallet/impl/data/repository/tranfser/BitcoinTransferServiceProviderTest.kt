@@ -471,9 +471,12 @@ class BitcoinTransferServiceProviderTest {
         runBlocking { service.getTransferFee(payment); service.transfer(payment) }
 
         // The account's two addresses, before and after a network changes its format, give one name.
-        val keyed = IrohaAddressCodec.encode(IrohaKeyDerivation.deriveAccount(MNEMONIC).publicKeyHex, network.chainDiscriminant, IrohaDataModel.KEYED)
-        assertEquals(sender, IrohaAddressCodec.committedAddress(keyed))
-        val name = "iroha:${network.balancesOrigin}:${IrohaAddressCodec.committedAddress(keyed)}"
+        val key = IrohaKeyDerivation.deriveAccount(MNEMONIC).publicKeyHex
+        val names = IrohaDataModel.entries.map {
+            val address = IrohaAddressCodec.encode(key, network.chainDiscriminant, it)
+            "iroha:${network.balancesOrigin}:${IrohaAddressCodec.committedAddress(address)}"
+        }
+        val name = names.distinct().single()
         assertTrue(written.keys.toString(), "wallet.iroha.payment.v1.${WalletSendJournal.scopeHash(name)}" in written)
         // A ledger that starts with new balances takes a new name, so payments of the ledger before it hold nothing.
         assertEquals(network.networkId, network.balancesOrigin)

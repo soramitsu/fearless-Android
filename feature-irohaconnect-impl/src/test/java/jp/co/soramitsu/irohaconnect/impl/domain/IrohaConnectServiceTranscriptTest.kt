@@ -59,15 +59,23 @@ class IrohaConnectServiceTranscriptTest {
     }
 
     @Test
-    fun shouldDeriveTheBrowserWalletsIrohaKey_whenGivenTheVectorMnemonic() = WebVectors.ledgers.forEach { ledger ->
+    fun shouldDeriveTheBrowserWalletsIrohaKey_whenGivenTheVectorMnemonic() = WebVectors.recorded.forEach { ledger ->
         assertEquals(ledger.accountPublicKeyHex, IrohaKeyDerivation.deriveAccount(ledger.mnemonic).publicKeyHex)
     }
 
     @Test
-    fun shouldReplayEveryRecordedSessionByteForByte() {
-        WebVectors.ledgers.forEach { ledger ->
-            ledger.root.array("transcripts").objects().forEach { replay(ledger, it) }
-        }
+    fun shouldReplayEveryRecordedSessionByteForByte() = WebVectors.ledgers.forEach(::replayAll)
+
+    @Test
+    fun shouldReplayEverySessionOfDataModel5_whenTairaIsPinnedToIt() {
+        WebVectors.assumeTairaModel5()
+        replayAll(WebVectors.tairaModel5)
+    }
+
+    private fun replayAll(ledger: WebVectors.Ledger) {
+        val transcripts = ledger.root.array("transcripts").objects()
+        assertEquals(4, transcripts.size)
+        transcripts.forEach { replay(ledger, it) }
     }
 
     private fun replay(ledger: WebVectors.Ledger, transcript: JsonObject) = runTest {

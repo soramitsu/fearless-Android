@@ -34,7 +34,7 @@ class IrohaKeyDerivationTest {
             assertEquals(UniversalWalletDerivationPaths.IROHA_DEFAULT, account.derivationPath)
             assertEquals(iroha["derivationPath"].asString, account.derivationPath)
             assertEquals(taira["publicKeyHex"].asString, account.publicKeyHex)
-            assertEquals(taira["canonicalHex"].asString, account.canonicalHex(IrohaDataModel.COMMITTED))
+            assertEquals(taira["canonicalHex"].asString, account.canonicalHex(UniversalWalletRegistry.taira.dataModel))
             assertEquals(nexus["canonicalHex"].asString, account.canonicalHex(IrohaDataModel.KEYED))
             assertEquals(taira["i105"].asString, tairaAddress.i105)
             assertEquals(nexus["i105"].asString, nexusAddress.i105)
@@ -58,9 +58,9 @@ class IrohaKeyDerivationTest {
         )
 
         assertNotEquals(taira["publicKeyHex"].asString, wrongPath.publicKeyHex)
-        assertNotEquals(taira["canonicalHex"].asString, wrongPath.canonicalHex(IrohaDataModel.COMMITTED))
+        assertNotEquals(taira["canonicalHex"].asString, wrongPath.canonicalHex(UniversalWalletRegistry.taira.dataModel))
         assertNotEquals(taira["publicKeyHex"].asString, withPassphrase.publicKeyHex)
-        assertNotEquals(taira["canonicalHex"].asString, withPassphrase.canonicalHex(IrohaDataModel.COMMITTED))
+        assertNotEquals(taira["canonicalHex"].asString, withPassphrase.canonicalHex(UniversalWalletRegistry.taira.dataModel))
     }
 
     @Test
@@ -85,8 +85,8 @@ class IrohaKeyDerivationTest {
     }
 
     private fun loadVectors(): List<JsonObject> {
-        val stream = javaClass.classLoader?.getResourceAsStream("universal-wallet-v2-vectors.json")
-            ?: error("universal-wallet-v2-vectors.json is missing from test resources")
+        val file = walletVectorFile("universal-wallet-v2-vectors")
+        val stream = javaClass.classLoader?.getResourceAsStream(file) ?: error("$file is missing from test resources")
 
         return stream.use {
             JsonParser.parseReader(InputStreamReader(it)).asJsonObject.getAsJsonArray("vectors").map { vector -> vector.asJsonObject }

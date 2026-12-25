@@ -4,9 +4,10 @@
 package jp.co.soramitsu.irohaconnect.impl.protocol
 
 /**
- * The key agreement of a session. SORA Nexus (data model 4) uses X25519, and its approval names the account, whose
- * address holds its key. Taira (data model 5) uses ML-KEM-768, and its approval also carries the account's key,
- * because the address no longer holds it (iroha `specs/account_id_commitment.md`, section 6.4).
+ * The key agreement of a session. A ledger of data model 4, as SORA Nexus and Taira are now, uses X25519, and the
+ * approval names the account, whose address holds its key. A ledger of data model 5 uses ML-KEM-768, and the approval
+ * also carries the account's key, because the address no longer holds it (iroha `specs/account_id_commitment.md`,
+ * section 6.4).
  */
 internal enum class IrohaConnectAgreement(
     val appKeyBytes: Int,

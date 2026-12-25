@@ -1814,6 +1814,10 @@
   <string name="iroha_connect_waiting_requests">已连接。来自 dApp 的请求将显示在这里。</string>
   <string name="iroha_connect_review_transfer">转账请求</string>
   <string name="iroha_connect_review_contract_calls">合约调用请求</string>
+  <string name="iroha_connect_review_bridge">跨链桥转账请求</string>
+  <string name="iroha_connect_review_bridge_network">目标网络</string>
+  <string name="iroha_connect_review_bridge_recipient">TON Testnet 上的接收方</string>
+  <string name="iroha_connect_review_bridge_revision">跨链桥路由修订号</string>
   <string name="iroha_connect_review_scope">资产范围</string>
   <string name="iroha_connect_review_max_fee">最高手续费</string>
   <string name="iroha_connect_review_fee_sponsor">手续费赞助方</string>

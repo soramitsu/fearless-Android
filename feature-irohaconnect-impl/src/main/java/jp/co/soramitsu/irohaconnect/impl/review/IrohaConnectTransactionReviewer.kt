@@ -10,6 +10,7 @@ import jp.co.soramitsu.common.utils.IrohaDataModel
 import jp.co.soramitsu.common.utils.IrohaKeyAlgorithm
 import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectCrypto
 import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectEncoding
+import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectNetwork
 import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectProfiles
 import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectWire
 import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaNetworkId
@@ -26,7 +27,8 @@ import java.nio.charset.CodingErrorAction
  * the iroha-js browser codec's canonical rules and re-encode to the exact bytes received. Anything outside the
  * reviewable set (instructions that need the native decoder, proof attachments, foreign authorities) is refused,
  * never signed. A port of the browser wallet's `transactionReview.ts` plus the iroha-js 0.0.3 transaction codec's
- * encoders and validators, cross-checked against both by `src/test/resources/irohaconnect/review-vectors.json`.
+ * encoders and validators, cross-checked against both by `src/test/resources/irohaconnect/web-vectors-*.json`. The
+ * bridge review uses the Mac wallet's payloads from test.tonswap.org.
  */
 object IrohaConnectTransactionReviewer {
     private const val MAX_PAYLOAD_BYTES = 1024 * 1024
@@ -43,9 +45,21 @@ object IrohaConnectTransactionReviewer {
     private const val MAX_PROGRAM_NAME_BYTES = 255
     private const val ASSET_DEFINITION_VERSION = 1
     private const val WIRE_ID_TRANSFER = "iroha.transfer"
+    private const val WIRE_ID_BRIDGE = "iroha.instruction.v1::sccp::RecordSccpMessage"
+
+    // `SccpNetworkV1::TonTestnet`.
+    private const val BRIDGE_TON_TESTNET = 69L
+
+    // The bridge counts in 10^-9 XOR.
+    private const val BRIDGE_MAX_SCALE = 9
+
+    // A TON account as the bridge writes it: the workchain in four bytes, then the account's 32 bytes.
+    private const val TON_WORKCHAIN_BYTES = 4
+    private const val TON_RECIPIENT_BYTES = TON_WORKCHAIN_BYTES + 32
     private const val COMPACT_LEN_FLAG = 0x02
     private const val BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
     private val TRANSFER_SCHEMA_HASH = IrohaConnectEncoding.unhex("a4174c78d6341f8f98fc2adae8ed67b9")
+    private val BRIDGE_SCHEMA_HASH = IrohaConnectEncoding.unhex("f126bbb2dfdc572548752e32de11607f")
     private val LEGACY_FEE_METADATA_KEYS = setOf("fee_sponsor", "gas_limit", "gas_asset_id")
 
     private fun invalid(detail: String): Nothing =
@@ -101,6 +115,11 @@ object IrohaConnectTransactionReviewer {
     private fun readU64Field(bytes: ByteArray, label: String): Long {
         if (bytes.size != 8) invalid("$label must be a u64")
         return reader(bytes, label).readU64(label)
+    }
+
+    private fun readU32Field(bytes: ByteArray, label: String): Long {
+        if (bytes.size != 4) invalid("$label must be a u32")
+        return reader(bytes, label).readU32(label)
     }
 
     /** Returns null for `None`; the value is unsigned. */
@@ -344,6 +363,8 @@ object IrohaConnectTransactionReviewer {
         ) : DecodedExecutable()
 
         class ContractCalls(val calls: List<DecodedContractCall>) : DecodedExecutable()
+
+        class Bridge(val routeRevision: Long, val quantity: DecodedQuantity, val recipient: ByteArray) : DecodedExecutable()
     }
 
     private class DecodedContractCall(
@@ -353,18 +374,43 @@ object IrohaConnectTransactionReviewer {
         val arguments: ByteArray?
     )
 
-    private fun readTransferInstruction(archive: ByteArray, networkPrefix: Int): DecodedExecutable.Transfer {
+    private fun readInstruction(archive: ByteArray, networkPrefix: Int): DecodedExecutable {
         val instruction = reader(archive, "instruction")
         val wireId = readText(instruction.readField("wireId"), "instruction.wireId")
-        if (wireId != WIRE_ID_TRANSFER) unsupported("instruction ${sanitize(wireId, 96)} needs the native decoder")
+        val onTaira = IrohaConnectProfiles.forPrefix(networkPrefix)?.network == IrohaConnectNetwork.TAIRA
+        val reviewable = wireId == WIRE_ID_TRANSFER || wireId == WIRE_ID_BRIDGE && onTaira
+        if (!reviewable) unsupported("instruction ${sanitize(wireId, 96)} needs the native decoder")
         val container = reader(instruction.readField("frameContainer"), "instruction.frameContainer")
         instruction.done()
         val frame = container.readFieldU64("frame")
         container.done()
         // NRT0 header: magic(4) version(2) schema(16) reserved(1) length(8) crc64(8) flags(1). The re-encoding
         // below checks the schema hash, checksum and flags byte for byte.
-        if (frame.size < IrohaConnectWire.NORITO_HEADER_BYTES) invalid("transfer frame is truncated")
-        val transfer = reader(frame.copyOfRange(IrohaConnectWire.NORITO_HEADER_BYTES, frame.size), "transfer")
+        if (frame.size < IrohaConnectWire.NORITO_HEADER_BYTES) invalid("instruction frame is truncated")
+        val content = frame.copyOfRange(IrohaConnectWire.NORITO_HEADER_BYTES, frame.size)
+        return if (wireId == WIRE_ID_BRIDGE) readBridge(content) else readTransfer(content, networkPrefix)
+    }
+
+    /**
+     * The route from Taira to TON Testnet, the only one with a review: another route's currency, network and form of
+     * address differ.
+     */
+    private fun readBridge(archive: ByteArray): DecodedExecutable.Bridge {
+        val message = reader(archive, "bridge")
+        val network = readU32Field(message.readField("network"), "bridge.network")
+        if (network != BRIDGE_TON_TESTNET) unsupported("bridge route to network $network is not reviewable")
+        val routeRevision = readU32Field(message.readField("routeRevision"), "bridge.routeRevision")
+        val quantity = readQuantity(message.readField("quantity"), "bridge.quantity")
+        val counted = reader(message.readField("recipient"), "bridge.recipient")
+        message.done()
+        if (counted.readU64("count") != TON_RECIPIENT_BYTES.toLong()) invalid("bridge.recipient must be $TON_RECIPIENT_BYTES bytes")
+        val recipient = counted.readBytes(TON_RECIPIENT_BYTES.toLong(), "bytes")
+        counted.done()
+        return DecodedExecutable.Bridge(routeRevision, quantity, recipient)
+    }
+
+    private fun readTransfer(archive: ByteArray, networkPrefix: Int): DecodedExecutable.Transfer {
+        val transfer = reader(archive, "transfer")
         if (transfer.readU32("variant") != 2L) unsupported("only Transfer::Asset is reviewable")
         val body = reader(transfer.readField("body"), "transfer.body")
         transfer.done()
@@ -410,8 +456,8 @@ object IrohaConnectTransactionReviewer {
         if (count <= 0 || count > MAX_ENTRIES) invalid("executable has no or too many entries")
 
         if (variant == 0L) {
-            if (count != 1L) unsupported("instruction lists other than one asset transfer need the native decoder")
-            val decoded = readTransferInstruction(list.readField("[0]"), networkPrefix)
+            if (count != 1L) unsupported("instruction lists other than one transfer need the native decoder")
+            val decoded = readInstruction(list.readField("[0]"), networkPrefix)
             list.done()
             return decoded
         }
@@ -475,6 +521,15 @@ object IrohaConnectTransactionReviewer {
                     invalid("the source asset owner must be the transaction authority")
                 }
                 requireCanonicalQuantity(executable.quantity, "transfer.quantity")
+            }
+            is DecodedExecutable.Bridge -> {
+                if (executable.routeRevision == 0L) invalid("bridge.routeRevision must be non-zero")
+                requireCanonicalQuantity(executable.quantity, "bridge.quantity")
+                if (executable.quantity.scale > BRIDGE_MAX_SCALE) invalid("bridge.quantity has more than $BRIDGE_MAX_SCALE decimals")
+                // The bridge pays only accounts of TON's workchain 0.
+                val (workchain, account) = executable.recipient.asList().run { take(TON_WORKCHAIN_BYTES) to drop(TON_WORKCHAIN_BYTES) }
+                if (workchain.any { it.toInt() != 0 }) invalid("bridge.recipient is not on TON's workchain 0")
+                if (account.all { it.toInt() == 0 }) invalid("bridge.recipient is the empty account")
             }
             is DecodedExecutable.ContractCalls -> {
                 executable.calls.forEachIndexed { index, call ->
@@ -580,6 +635,17 @@ object IrohaConnectTransactionReviewer {
     private fun encodeMetadata(entries: List<DecodedMetadataEntry>) =
         vector(entries.map { cstruct(stringValue(it.key), cstruct(stringValue(it.json))) })
 
+    /** An executable of one instruction. */
+    private fun encodeInstruction(
+        wireId: String,
+        schemaHash: ByteArray,
+        content: ByteArray
+    ): ByteArray {
+        val frame = IrohaConnectWire.frameNorito(content, schemaHash, COMPACT_LEN_FLAG)
+        val instruction = NoritoBytes.concat(cfield(stringValue(wireId)), cfield(NoritoBytes.field(frame)))
+        return NoritoBytes.concat(NoritoBytes.u32(0), cfield(vector(listOf(instruction))))
+    }
+
     private fun encodeExecutable(executable: DecodedExecutable): ByteArray = when (executable) {
         is DecodedExecutable.Transfer -> {
             val body = cstruct(
@@ -587,10 +653,16 @@ object IrohaConnectTransactionReviewer {
                 encodeNumeric(executable.quantity),
                 executable.destination.archive
             )
-            val inner = NoritoBytes.concat(NoritoBytes.u32(2), cfield(body))
-            val frame = IrohaConnectWire.frameNorito(inner, TRANSFER_SCHEMA_HASH, COMPACT_LEN_FLAG)
-            val instruction = NoritoBytes.concat(cfield(stringValue(WIRE_ID_TRANSFER)), cfield(NoritoBytes.field(frame)))
-            NoritoBytes.concat(NoritoBytes.u32(0), cfield(vector(listOf(instruction))))
+            encodeInstruction(WIRE_ID_TRANSFER, TRANSFER_SCHEMA_HASH, NoritoBytes.concat(NoritoBytes.u32(2), cfield(body)))
+        }
+        is DecodedExecutable.Bridge -> {
+            val message = cstruct(
+                NoritoBytes.u32(BRIDGE_TON_TESTNET),
+                NoritoBytes.u32(executable.routeRevision),
+                encodeNumeric(executable.quantity),
+                NoritoBytes.field(executable.recipient)
+            )
+            encodeInstruction(WIRE_ID_BRIDGE, BRIDGE_SCHEMA_HASH, message)
         }
         is DecodedExecutable.ContractCalls -> {
             val entries = executable.calls.map { call ->
@@ -724,7 +796,11 @@ object IrohaConnectTransactionReviewer {
             gasLimit = fee.gasLimit?.let(unsigned)
         )
         val review = IrohaConnectTransactionReview(
-            kind = if (executable is DecodedExecutable.Transfer) IrohaConnectTransactionReview.Kind.TRANSFER else IrohaConnectTransactionReview.Kind.CONTRACT_CALLS,
+            kind = when (executable) {
+                is DecodedExecutable.Transfer -> IrohaConnectTransactionReview.Kind.TRANSFER
+                is DecodedExecutable.ContractCalls -> IrohaConnectTransactionReview.Kind.CONTRACT_CALLS
+                is DecodedExecutable.Bridge -> IrohaConnectTransactionReview.Kind.BRIDGE
+            },
             authority = authority.literal,
             networkId = networkId.literal,
             payloadBytes = txBytes.size,
@@ -744,6 +820,15 @@ object IrohaConnectTransactionReviewer {
                     codeHashHex = IrohaConnectEncoding.hex(call.expectedCodeHash),
                     argumentBytes = call.arguments?.size,
                     argumentsSha256 = call.arguments?.let { IrohaConnectEncoding.hex(IrohaConnectCrypto.sha256(it)) }
+                )
+            },
+            bridge = (executable as? DecodedExecutable.Bridge)?.let {
+                val definition = IrohaConnectProfiles.taira.nativeAssetDefinition
+                IrohaConnectReviewBridge(
+                    asset = IrohaConnectReviewAsset(definition, IrohaConnectProfiles.assetSymbol(expected.networkPrefix, definition)),
+                    quantity = it.quantity.literal,
+                    recipient = "0:" + IrohaConnectEncoding.hex(it.recipient.copyOfRange(TON_WORKCHAIN_BYTES, TON_RECIPIENT_BYTES)),
+                    routeRevision = it.routeRevision.toString()
                 )
             }
         )

@@ -1892,6 +1892,10 @@
   <string name="iroha_connect_waiting_requests">Conectado. As solicitações do dApp aparecem aqui.</string>
   <string name="iroha_connect_review_transfer">Solicitação de transferência</string>
   <string name="iroha_connect_review_contract_calls">Solicitação de chamada de contrato</string>
+  <string name="iroha_connect_review_bridge">Solicitação de transferência pela ponte</string>
+  <string name="iroha_connect_review_bridge_network">Para a rede</string>
+  <string name="iroha_connect_review_bridge_recipient">Destinatário na TON Testnet</string>
+  <string name="iroha_connect_review_bridge_revision">Revisão da rota da ponte</string>
   <string name="iroha_connect_review_scope">Escopo do ativo</string>
   <string name="iroha_connect_review_max_fee">Taxa máxima</string>
   <string name="iroha_connect_review_fee_sponsor">Patrocinador da taxa</string>

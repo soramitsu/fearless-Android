@@ -1855,6 +1855,10 @@
   <string name="iroha_connect_waiting_requests">Terhubung. Permintaan dari dApp akan muncul di sini.</string>
   <string name="iroha_connect_review_transfer">Permintaan transfer</string>
   <string name="iroha_connect_review_contract_calls">Permintaan panggilan kontrak</string>
+  <string name="iroha_connect_review_bridge">Permintaan transfer lewat bridge</string>
+  <string name="iroha_connect_review_bridge_network">Ke jaringan</string>
+  <string name="iroha_connect_review_bridge_recipient">Penerima di TON Testnet</string>
+  <string name="iroha_connect_review_bridge_revision">Revisi rute bridge</string>
   <string name="iroha_connect_review_scope">Cakupan aset</string>
   <string name="iroha_connect_review_max_fee">Biaya maksimum</string>
   <string name="iroha_connect_review_fee_sponsor">Sponsor biaya</string>

@@ -1773,6 +1773,10 @@
   <string name="iroha_connect_waiting_requests">Đã kết nối. Yêu cầu từ dApp sẽ hiện ở đây.</string>
   <string name="iroha_connect_review_transfer">Yêu cầu chuyển tiền</string>
   <string name="iroha_connect_review_contract_calls">Yêu cầu gọi hợp đồng</string>
+  <string name="iroha_connect_review_bridge">Yêu cầu chuyển tiền qua cầu nối</string>
+  <string name="iroha_connect_review_bridge_network">Đến mạng</string>
+  <string name="iroha_connect_review_bridge_recipient">Người nhận trên TON Testnet</string>
+  <string name="iroha_connect_review_bridge_revision">Phiên bản tuyến cầu nối</string>
   <string name="iroha_connect_review_scope">Phạm vi tài sản</string>
   <string name="iroha_connect_review_max_fee">Phí tối đa</string>
   <string name="iroha_connect_review_fee_sponsor">Bên tài trợ phí</string>

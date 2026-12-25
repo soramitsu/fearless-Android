@@ -36,6 +36,17 @@ data class IrohaConnectReviewTransfer(
     val destination: String
 )
 
+/** `RecordSccpMessage`: Taira locks the authority's XOR, and the bridge pays it out on TON Testnet. */
+data class IrohaConnectReviewBridge(
+    /** The message names no asset. The route from Taira to TON Testnet carries Taira's XOR. */
+    val asset: IrohaConnectReviewAsset,
+    val quantity: String,
+    /** The raw TON address, `0:` and the account's 32 bytes in hex. */
+    val recipient: String,
+    /** The ledger refuses the transfer when the route has moved on to another revision. */
+    val routeRevision: String
+)
+
 data class IrohaConnectReviewContractCall(
     val contractAddress: String,
     val entrypoint: String,
@@ -58,9 +69,10 @@ data class IrohaConnectTransactionReview(
     /** Metadata JSON with control and bidirectional characters escaped, or null when empty. */
     val metadata: String?,
     val transfer: IrohaConnectReviewTransfer? = null,
-    val calls: List<IrohaConnectReviewContractCall>? = null
+    val calls: List<IrohaConnectReviewContractCall>? = null,
+    val bridge: IrohaConnectReviewBridge? = null
 ) {
-    enum class Kind(val wireName: String) { TRANSFER("transfer"), CONTRACT_CALLS("contract-calls") }
+    enum class Kind(val wireName: String) { TRANSFER("transfer"), CONTRACT_CALLS("contract-calls"), BRIDGE("bridge") }
 }
 
 class ReviewedIrohaConnectTransaction(

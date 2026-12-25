@@ -56,14 +56,18 @@ class IrohaAccountIdTest {
             val key = controller.text("public_key_hex")
             assertEquals(name, suite.wireTag, controller["public_key_wire_tag"].asInt)
             assertEquals(name, id, Hex.toHexString(IrohaAccountId.single(suite.curve, Hex.decode(key))))
-            assertEquals(name, suite, IrohaAddressCodec.parse(vector.getAsJsonObject("i105").text("test"), taira).algorithm)
+            assertEquals(
+                name, suite, IrohaAddressCodec.parse(vector.getAsJsonObject("i105").text("test"), taira, IrohaDataModel.COMMITTED).algorithm
+            )
             if (suite != IrohaKeyAlgorithm.ED25519) return@forEach
             assertEquals(name, canonical, IrohaAddressCodec.canonicalHex(key, IrohaDataModel.COMMITTED))
-            assertEquals(name, vector.getAsJsonObject("i105").text("test"), IrohaAddressCodec.encode(key, taira))
-            assertEquals(
-                name, vector.getAsJsonObject("i105").text("sora"), IrohaAddressCodec.encode(key, nexus, IrohaDataModel.COMMITTED)
-            )
-            assertTrue(name, IrohaAddressCodec.accountHasKey(vector.getAsJsonObject("i105").text("test"), key, taira))
+            prefixes.forEach { (sentinel, network) ->
+                assertEquals(
+                    name, vector.getAsJsonObject("i105").text(sentinel), IrohaAddressCodec.encode(key, network, IrohaDataModel.COMMITTED)
+                )
+            }
+            // The wallet pays from an account only in the format of the pinned ledger.
+            assertEquals(name, tairaCommits, IrohaAddressCodec.accountHasKey(vector.getAsJsonObject("i105").text("test"), key, taira))
         }
     }
 
@@ -98,6 +102,9 @@ class IrohaAccountIdTest {
             val address = IrohaAddressCodec.encodeCanonicalHex("0x$id", taira)
             positive.mapNotNull { it.getAsJsonObject("controller")?.get("public_key_hex")?.asString }.forEach { key ->
                 assertFalse(name, IrohaAddressCodec.accountHasKey(address, key, taira))
+                assertNotEquals(
+                    name, address, runCatching { IrohaAddressCodec.encode(key, taira, IrohaDataModel.COMMITTED) }.getOrNull()
+                )
             }
         }
         assertEquals(listOf("N15", "N16", "N17", "N18", "N19", "N20"), refusedByNode)
@@ -129,8 +136,9 @@ class IrohaAccountIdTest {
             val new = vector.getAsJsonObject("new_i105").text(sentinel)
             assertEquals(name, new, IrohaAddressCodec.committedAddress(retired))
             assertEquals(name, new, IrohaAddressCodec.committedAddress(new))
-            assertEquals(name, if (network == taira) Format.RETIRED else Format.CURRENT, IrohaAddressCodec.format(retired, network))
-            assertEquals(name, if (network == taira) Format.CURRENT else Format.NEWER, IrohaAddressCodec.format(new, network))
+            val commits = network == taira && tairaCommits
+            assertEquals(name, if (commits) Format.RETIRED else Format.CURRENT, IrohaAddressCodec.format(retired, network))
+            assertEquals(name, if (commits) Format.CURRENT else Format.NEWER, IrohaAddressCodec.format(new, network))
             moved++
         }
         assertTrue(moved > 0)
@@ -143,8 +151,8 @@ class IrohaAccountIdTest {
     }
 
     @Test
-    fun `reproduces the address of a live Taira account from its key`() {
-        assertEquals(LIVE_ADDRESS, IrohaAddressCodec.encode(LIVE_KEY, taira))
+    fun `reproduces the address of an account on the data model 5 ledger from its key`() {
+        assertEquals(LIVE_ADDRESS, IrohaAddressCodec.encode(LIVE_KEY, taira, IrohaDataModel.COMMITTED))
         assertEquals(
             IrohaAddressCodec.Details(
                 chainDiscriminant = taira,
@@ -156,16 +164,50 @@ class IrohaAccountIdTest {
                 accountClass = IrohaAccountId.AccountClass.SINGLE,
                 algorithm = IrohaKeyAlgorithm.ED25519
             ),
-            IrohaAddressCodec.parse(LIVE_ADDRESS, taira)
+            IrohaAddressCodec.parse(LIVE_ADDRESS, taira, IrohaDataModel.COMMITTED)
         )
-        assertTrue(IrohaAddressCodec.accountHasKey(LIVE_ADDRESS, LIVE_KEY, taira))
-        assertFalse(IrohaAddressCodec.accountHasKey(LIVE_ADDRESS, "11".repeat(32), taira))
-        assertFalse(IrohaAddressCodec.accountHasKey(LIVE_ADDRESS, LIVE_KEY, nexus))
-        assertFalse(IrohaAddressCodec.accountHasKey(LIVE_ADDRESS, "not a key", taira))
     }
 
     @Test
-    fun `writes and reads each network only in its own format`() {
+    fun `an account belongs only to its own key on its own network`() {
+        for (network in UniversalWalletRegistry.irohaNetworks) {
+            val address = IrohaAddressCodec.encode(LIVE_KEY, network.chainDiscriminant)
+            val elsewhere = UniversalWalletRegistry.irohaNetworks.single { it != network }
+            assertTrue(IrohaAddressCodec.accountHasKey(address, LIVE_KEY, network.chainDiscriminant))
+            assertFalse(IrohaAddressCodec.accountHasKey(address, "11".repeat(32), network.chainDiscriminant))
+            assertFalse(IrohaAddressCodec.accountHasKey(address, LIVE_KEY, elsewhere.chainDiscriminant))
+            assertFalse(IrohaAddressCodec.accountHasKey(address, "not a key", network.chainDiscriminant))
+            // The same key's account in the format that this ledger does not have.
+            val other = IrohaAddressCodec.encode(LIVE_KEY, network.chainDiscriminant, network.otherDataModel)
+            assertFalse(IrohaAddressCodec.accountHasKey(other, LIVE_KEY, network.chainDiscriminant))
+        }
+    }
+
+    @Test
+    fun `writes and reads each network only in the format of its pinned ledger`() {
+        for (network in UniversalWalletRegistry.irohaNetworks) {
+            val prefix = network.chainDiscriminant
+            val present = IrohaAddressCodec.encode(LIVE_KEY, prefix)
+            val other = IrohaAddressCodec.encode(LIVE_KEY, prefix, network.otherDataModel)
+            val keyed = if (network.dataModel == IrohaDataModel.KEYED) present else other
+            val committed = if (network.dataModel == IrohaDataModel.KEYED) other else present
+            assertTrue(keyed.drop(4).startsWith("u\uff9b1"))
+            assertTrue(committed.drop(4).startsWith("Q"))
+            assertEquals(present, IrohaAddressCodec.parse(present, prefix).i105)
+            assertEquals("ERR_INVALID_NORM_VERSION", errorOf { IrohaAddressCodec.parse(other, prefix) })
+            assertEquals(Format.CURRENT, IrohaAddressCodec.format(present, prefix))
+            assertEquals(if (keyed == present) Format.NEWER else Format.RETIRED, IrohaAddressCodec.format(other, prefix))
+            assertNull(IrohaAddressCodec.recipientProblem(present, prefix))
+            assertEquals(
+                if (keyed == present) RecipientProblem.NEWER else RecipientProblem.RETIRED,
+                IrohaAddressCodec.recipientProblem(other, prefix)
+            )
+        }
+    }
+
+    @Test
+    fun `reads Taira only in data model 5 when it is pinned to it`() {
+        assumeTairaCommits()
         val retired = IrohaAddressCodec.encode(LIVE_KEY, taira, IrohaDataModel.KEYED)
         val main = IrohaAddressCodec.encode(LIVE_KEY, nexus)
         val newer = IrohaAddressCodec.encode(LIVE_KEY, nexus, IrohaDataModel.COMMITTED)
@@ -185,6 +227,22 @@ class IrohaAccountIdTest {
 
     @Test
     fun `says why a payment to an address is refused`() {
+        val live = IrohaAddressCodec.encode(LIVE_KEY, taira)
+        val main = IrohaAddressCodec.encode(LIVE_KEY, nexus)
+        listOf(main to taira, live to nexus, live.dropLast(1) + "1" to taira, "not an address" to taira, live to 0)
+            .forEach { (address, network) ->
+                assertEquals(RecipientProblem.INVALID, IrohaAddressCodec.recipientProblem(address, network))
+            }
+        // Before Taira moves to data model 5, every address of that model asks for a newer version of the wallet.
+        if (!tairaCommits) cases("id_commitment_vectors", "positive").forEach {
+            val address = it.getAsJsonObject("i105").text("test")
+            assertEquals(it.text("case_id"), RecipientProblem.NEWER, IrohaAddressCodec.recipientProblem(address, taira))
+        }
+    }
+
+    @Test
+    fun `says why a payment to an address of data model 5 is refused`() {
+        assumeTairaCommits()
         val retired = IrohaAddressCodec.encode(LIVE_KEY, taira, IrohaDataModel.KEYED)
         val main = IrohaAddressCodec.encode(LIVE_KEY, nexus)
         val newer = IrohaAddressCodec.encode(LIVE_KEY, nexus, IrohaDataModel.COMMITTED)
@@ -208,8 +266,9 @@ class IrohaAccountIdTest {
 
     @Test
     fun `asks for the data model of a network the wallet does not pin`() {
-        assertEquals(IrohaDataModel.COMMITTED, IrohaAddressCodec.dataModel(taira))
-        assertEquals(IrohaDataModel.KEYED, IrohaAddressCodec.dataModel(nexus))
+        for (network in UniversalWalletRegistry.irohaNetworks) {
+            assertEquals(network.dataModel, IrohaAddressCodec.dataModel(network.chainDiscriminant))
+        }
         assertNull(IrohaAddressCodec.dataModel(0))
         assertEquals("ERR_UNKNOWN_DATA_MODEL", errorOf { IrohaAddressCodec.encode(LIVE_KEY, 0) })
         val dev = IrohaAddressCodec.encode(LIVE_KEY, 0, IrohaDataModel.COMMITTED)
@@ -246,7 +305,7 @@ class IrohaAccountIdTest {
     }
 
     private companion object {
-        /** An account of the live Taira ledger and its recorded key, read from GET /v1/accounts on 2026-12-23. */
+        /** An account of Taira's data model 5 ledger and its recorded key, read from GET /v1/accounts on 2026-12-23. */
         const val LIVE_ADDRESS = "testQﾏｽjｺaｲヰ3ﾘYJzySdｴｺﾇﾒｸKjｱﾐﾄｼfkｴﾃcMSuiVヰ3jAAｼﾑﾀﾊｦDPﾀmykﾏNｳｸusLCCHMY"
         const val LIVE_KEY = "28d8e89aedb292a7e5e4b5494122653600f27e9fe8d7ed9eb8800c5b9259b7d2"
     }

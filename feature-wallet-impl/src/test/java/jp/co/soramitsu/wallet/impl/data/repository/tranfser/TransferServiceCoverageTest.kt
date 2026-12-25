@@ -127,20 +127,24 @@ class TransferServiceCoverageTest {
     }
 
     @Test
-    fun `iroha transfers never pay or convert an address from before the network update`(): Unit = runBlocking {
+    fun `iroha transfers never pay or convert an address in the network's other format`(): Unit = runBlocking {
         val chain = tairaChain(withHistory = true)
         stubIrohaAccount(chain)
-        val taira = UniversalWalletRegistry.taira.chainDiscriminant
-        val retired = IrohaAddressCodec.encode(IrohaKeyDerivation.deriveAccount(OTHER_MNEMONIC).publicKeyHex, taira, IrohaDataModel.KEYED)
+        val network = UniversalWalletRegistry.taira
+        val taira = network.chainDiscriminant
+        val format = IrohaDataModel.entries.single { it != network.dataModel }
+        val other = IrohaAddressCodec.encode(IrohaKeyDerivation.deriveAccount(OTHER_MNEMONIC).publicKeyHex, taira, format)
         val shared = IrohaAddressCodec.encodeCanonicalHex("0x0c00" + "ab".repeat(48), taira)
         val service = irohaService(chain)
 
+        val commits = network.dataModel == IrohaDataModel.COMMITTED
         assertEquals(
-            "Iroha recipient address is retired for Taira",
-            failure { service.getTransferFee(irohaTransfer(chain, recipient = retired)) }
+            "Iroha recipient address is ${if (commits) "retired" else "newer"} for Taira",
+            failure { service.getTransferFee(irohaTransfer(chain, recipient = other)) }
         )
+        // Only data model 5 has a shared account's address, which a ledger of data model 4 does not know.
         assertEquals(
-            "Iroha recipient address is unsupported for Taira",
+            "Iroha recipient address is ${if (commits) "unsupported" else "newer"} for Taira",
             failure { service.getTransferFee(irohaTransfer(chain, recipient = shared)) }
         )
     }

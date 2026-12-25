@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedAt": "2026-12-23",
+  "generatedAt": "2026-10-31",
   "derivationSpec": "Fearless Universal Wallet V2 with the wallet password as the BIP39 passphrase",
   "passphraseRule": "The BIP39 passphrase is the password after '///' in the wallet's Substrate derivation path, or, when that path has none, the password after '///' in its Ethereum derivation path. It is NFKD-normalised as BIP39 specifies. Without a password the passphrase is empty and the accounts are the v2 ones in universal-wallet-v2-vectors.json. Paths and derivation are unchanged.",
   "generator": "fearless-wallet-web scripts/generate-universal-wallet-passphrase-vectors.py (Python standard library only, no client code)",
@@ -44,13 +44,9 @@
           "derivationPath": "m/44'/617'/0'/0'",
           "taira": {
             "publicKeyHex": "3fdd6c218ddc06097a12625a1312caed9895b5840fb4bc835bffaf6c3bc410d7",
-            "canonicalHex": "0x04010b3b911747d9411fa2080d534251ef8b34acd723d2ee1bc5f6af22cb5f4c964168bc2661f7af094c9e92009110b3c0fb",
-            "i105": "testQ\uff796\uff7e\uff9a\uff72\uff91ft\uff7dtEpY\uff7e\uff85\uff841dFD\uff73\uff66\uff8dkVr6\uff7d2\uff84JiHSjcc\uff80E\uff82\uff8c\uff668F4\uff7byb\uff97\uff81j\uff96W\uff81\uff8a2\uff81\uff7b6JUH86",
-            "chainDiscriminant": 369,
-            "retired": {
-              "canonicalHex": "0x020001203fdd6c218ddc06097a12625a1312caed9895b5840fb4bc835bffaf6c3bc410d7",
-              "i105": "testu\uff9b1N\u30f0\uff96\uff87g\uff88\uff95\uff7evnCmL\uff99\uff7fMr5\uff88\uff9cohA\uff80M\uff71\uff86st\uff9b\uff88\uff81\uff96x\uff99jm\uff79\uff7eC4YD31"
-            }
+            "canonicalHex": "0x020001203fdd6c218ddc06097a12625a1312caed9895b5840fb4bc835bffaf6c3bc410d7",
+            "i105": "testu\uff9b1N\u30f0\uff96\uff87g\uff88\uff95\uff7evnCmL\uff99\uff7fMr5\uff88\uff9cohA\uff80M\uff71\uff86st\uff9b\uff88\uff81\uff96x\uff99jm\uff79\uff7eC4YD31",
+            "chainDiscriminant": 369
           },
           "nexus": {
             "publicKeyHex": "3fdd6c218ddc06097a12625a1312caed9895b5840fb4bc835bffaf6c3bc410d7",
@@ -100,13 +96,9 @@
           "derivationPath": "m/44'/617'/0'/0'",
           "taira": {
             "publicKeyHex": "05e6d5cbc304bce2b84912fbaf006b64fe9f5f69fdb180e42601cdcc572ffdc9",
-            "canonicalHex": "0x04017a3a53e786666821254d0314f211a1c406d474499826c4be696ea6abd7a79559a6804bbe8a129ba05d254af4c3bad9d6",
-            "i105": "testQ\uff8cDHj5W\uff83\uff87mQ\uff8ab5v\uff786n\uff93\uff8b\uff87\uff88MKj\uff96SutZv\uff82\uff7b\uff84\uff9b\uff95n3\uff7b9K\uff90\uff82\uff89\uff86K\uff83\uff94U\uff77\uff8c\uff92\uff90Rs\uff89\uff74\uff8b\uff9cAJLM64",
-            "chainDiscriminant": 369,
-            "retired": {
-              "canonicalHex": "0x0200012005e6d5cbc304bce2b84912fbaf006b64fe9f5f69fdb180e42601cdcc572ffdc9",
-              "i105": "testu\uff9b1Ng\uff8a\uff7dZ\uff71cX\uff85\uff8ayMPuS\u30f05wA\uff8f\uff78S\uff85PN\uff75\uff66\uff948\uff7f49\uff947\uff91d2Gu7TFTYU"
-            }
+            "canonicalHex": "0x0200012005e6d5cbc304bce2b84912fbaf006b64fe9f5f69fdb180e42601cdcc572ffdc9",
+            "i105": "testu\uff9b1Ng\uff8a\uff7dZ\uff71cX\uff85\uff8ayMPuS\u30f05wA\uff8f\uff78S\uff85PN\uff75\uff66\uff948\uff7f49\uff947\uff91d2Gu7TFTYU",
+            "chainDiscriminant": 369
           },
           "nexus": {
             "publicKeyHex": "05e6d5cbc304bce2b84912fbaf006b64fe9f5f69fdb180e42601cdcc572ffdc9",

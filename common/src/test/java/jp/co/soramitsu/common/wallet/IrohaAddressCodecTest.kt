@@ -19,15 +19,15 @@ import java.io.InputStreamReader
 class IrohaAddressCodecTest {
 
     @Test
-    fun `encodes and parses Taira and Nexus golden vectors`() {
-        loadVectors().forEach { vector ->
+    fun `encodes and parses Taira and Nexus golden vectors`() = IrohaDataModel.entries.forEach { model ->
+        loadVectors(model).forEach { vector ->
             val iroha = vector.getAsJsonObject("expected").getAsJsonObject("iroha")
             val taira = iroha.getAsJsonObject("taira")
             val nexus = iroha.getAsJsonObject("nexus")
 
             assertEquals(
                 taira["canonicalHex"].asString,
-                IrohaAddressCodec.canonicalHex(taira["publicKeyHex"].asString, IrohaDataModel.COMMITTED)
+                IrohaAddressCodec.canonicalHex(taira["publicKeyHex"].asString, model)
             )
             assertEquals(
                 nexus["canonicalHex"].asString,
@@ -35,7 +35,7 @@ class IrohaAddressCodecTest {
             )
             assertEquals(
                 taira["i105"].asString,
-                IrohaAddressCodec.encode(taira["publicKeyHex"].asString, UniversalWalletRegistry.taira.chainDiscriminant)
+                IrohaAddressCodec.encode(taira["publicKeyHex"].asString, UniversalWalletRegistry.taira.chainDiscriminant, model)
             )
             assertEquals(
                 nexus["i105"].asString,
@@ -47,13 +47,13 @@ class IrohaAddressCodecTest {
                     chainDiscriminant = UniversalWalletRegistry.taira.chainDiscriminant,
                     network = IrohaAddressCodec.NetworkKind.TAIRA,
                     canonicalHex = taira["canonicalHex"].asString,
-                    publicKeyHex = null,
+                    publicKeyHex = taira["publicKeyHex"].asString.takeIf { model == IrohaDataModel.KEYED },
                     i105 = taira["i105"].asString,
-                    dataModel = IrohaDataModel.COMMITTED,
+                    dataModel = model,
                     accountClass = IrohaAccountId.AccountClass.SINGLE,
                     algorithm = IrohaKeyAlgorithm.ED25519
                 ),
-                IrohaAddressCodec.parse(taira["i105"].asString, UniversalWalletRegistry.taira.chainDiscriminant)
+                IrohaAddressCodec.parse(taira["i105"].asString, UniversalWalletRegistry.taira.chainDiscriminant, model)
             )
             assertEquals(
                 IrohaAddressCodec.Details(
@@ -68,12 +68,18 @@ class IrohaAddressCodecTest {
                 ),
                 IrohaAddressCodec.parse(nexus["i105"].asString, UniversalWalletRegistry.nexus.chainDiscriminant)
             )
-            val retired = taira.getAsJsonObject("retired")["i105"].asString
-            assertEquals(
-                retired,
-                IrohaAddressCodec.encode(taira["publicKeyHex"].asString, UniversalWalletRegistry.taira.chainDiscriminant, IrohaDataModel.KEYED)
-            )
-            assertError(ErrorCode.ERR_INVALID_NORM_VERSION) { IrohaAddressCodec.parse(retired) }
+            // Only the format of the pinned ledger is read when nobody names a data model.
+            if (model == UniversalWalletRegistry.taira.dataModel) {
+                assertEquals(model, IrohaAddressCodec.parse(taira["i105"].asString).dataModel)
+            } else {
+                assertError(ErrorCode.ERR_INVALID_NORM_VERSION) { IrohaAddressCodec.parse(taira["i105"].asString) }
+            }
+            taira.getAsJsonObject("retired")?.let { retired ->
+                assertEquals(
+                    retired["i105"].asString,
+                    IrohaAddressCodec.encode(taira["publicKeyHex"].asString, UniversalWalletRegistry.taira.chainDiscriminant, IrohaDataModel.KEYED)
+                )
+            }
         }
     }
 
@@ -172,9 +178,9 @@ class IrohaAddressCodecTest {
         }
     }
 
-    private fun loadVectors(): List<JsonObject> {
-        val stream = javaClass.classLoader?.getResourceAsStream("universal-wallet-v2-vectors.json")
-            ?: error("universal-wallet-v2-vectors.json is missing from test resources")
+    private fun loadVectors(taira: IrohaDataModel = UniversalWalletRegistry.taira.dataModel): List<JsonObject> {
+        val file = walletVectorFile("universal-wallet-v2-vectors", taira)
+        val stream = javaClass.classLoader?.getResourceAsStream(file) ?: error("$file is missing from test resources")
 
         return stream.use {
             JsonParser.parseReader(InputStreamReader(it)).asJsonObject.getAsJsonArray("vectors").map { vector -> vector.asJsonObject }

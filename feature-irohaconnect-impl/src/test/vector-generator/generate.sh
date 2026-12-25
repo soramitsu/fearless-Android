@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Regenerates src/test/resources/irohaconnect/web-vectors-{taira,nexus}.json from the browser wallet's Iroha Connect
+# Regenerates src/test/resources/irohaconnect/web-vectors-{taira-v5,nexus}.json from the browser wallet's Iroha Connect
 # implementation (fearless-wallet-web feature/iroha-data-model-5) and the iroha-js 0.0.3 app SDKs it vendors: the one of
-# data model 5 for Taira, the X25519 one of data model 4 (`iroha-js-legacy`) for SORA Nexus. Nothing is written to the web checkout.
+# data model 5 for the Taira ledger of 22 December 2026, the X25519 one of data model 4 (`iroha-js-legacy`) for SORA Nexus. Nothing is written to the web checkout.
 #
 #   WEB=~/dev/fearless/fearless-wallet-web bash generate.sh [web-commit]
 #
@@ -16,6 +16,7 @@ trap 'rm -rf "$work"' EXIT
 source "$here/harness.sh"
 cp "$here/gen.ts" "$work/"
 for ledger in taira nexus; do
-  out="$here/../resources/irohaconnect/web-vectors-$ledger.json"
+  file="$ledger"; [ "$ledger" = nexus ] || file=taira-v5
+  out="$here/../resources/irohaconnect/web-vectors-$file.json"
   (cd "$work" && node --no-warnings --no-experimental-strip-types --conditions=browser --import ./register.mjs gen.ts "$out" "$ledger" "$commit")
 done

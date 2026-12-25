@@ -10,9 +10,13 @@ Coinbase needs a Fearless server that requests a `sessionToken` for each purchas
 
 Ask Ramp for a working host token. Then set `RAMP_TOKEN_RELEASE`, register `RampProvider` first in `provideBuyTokenIntegration`, pin the new list in the policy script, and check on a device that Ramp shows its quote for DOT.
 
+## Taira on data model 4 again — 25 December 2026
+
+On a device, upgrade a wallet from build 245 and check that Taira shows its `testuﾛ1…` address on Receive and in history again, with its balance, and that a `testQ…` address is refused on Send. Pair test.tonswap.org with Iroha Connect, review a small bridge transfer from Taira to TON Testnet, compare its amount, recipient and route revision with the site, and check that the TON recipient gets it.
+
 ## SORA addresses of data model 5 — 23 December 2026
 
-On a device, open an upgraded wallet and check that Taira shows a `testQ…` address on Receive and in history, that Minamoto still shows the same `sorauﾛ1…` address, and that a saved `testuﾛ1…` contact is refused on Send with the message about the network update. Repeat the [offline Android wire check](iroha-production-send-readiness.md#verify-the-android-app-codec-on-an-isolated-emulator) on an emulator: its last receipt is from before data model 5. Pair a dApp that uses the current SDK with `live.sh`. When SORA Nexus migrates, follow "After a ledger restarts or migrates" in that document.
+The app pins no ledger of data model 5 now. When Taira or SORA Nexus moves to it, follow "After a ledger restarts or migrates" in the [send readiness document](iroha-production-send-readiness.md) and run the tests that the present pin skips. Then on a device, open an upgraded wallet and check that the network shows a `testQ…` or `soraQ…` address on Receive and in history, and that a saved contact of the earlier format is refused on Send with the message about the network update. Repeat the [offline Android wire check](iroha-production-send-readiness.md#verify-the-android-app-codec-on-an-isolated-emulator) on an emulator: its last receipt is from before data model 5. Pair a dApp that uses an SDK of data model 5 with `live.sh`.
 
 A per-byte fee can have no stable value: the fee is part of the bytes it is charged for, and dropping its trailing zeros can make the transaction shorter again. The app then refuses the quote. Both ledgers charge nothing per byte today. Settle this with the browser wallet and Apple apps before a ledger sets such a fee.
 

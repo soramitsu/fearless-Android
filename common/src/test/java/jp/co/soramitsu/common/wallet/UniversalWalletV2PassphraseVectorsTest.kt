@@ -158,8 +158,8 @@ class UniversalWalletV2PassphraseVectorsTest {
     private fun vectors(): List<JsonObject> = loadFixture().getAsJsonArray("vectors").map { it.asJsonObject }
 
     private fun loadFixture(): JsonObject {
-        val stream = javaClass.classLoader?.getResourceAsStream("universal-wallet-v2-passphrase-vectors.json")
-            ?: error("universal-wallet-v2-passphrase-vectors.json is missing from test resources")
+        val file = walletVectorFile("universal-wallet-v2-passphrase-vectors")
+        val stream = javaClass.classLoader?.getResourceAsStream(file) ?: error("$file is missing from test resources")
 
         return stream.use { JsonParser.parseReader(InputStreamReader(it, Charsets.UTF_8)).asJsonObject }
     }

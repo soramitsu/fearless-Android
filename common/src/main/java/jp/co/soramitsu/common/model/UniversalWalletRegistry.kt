@@ -87,9 +87,10 @@ object UniversalWalletRegistry {
         id = "taira-testnet",
         chainId = "fc56984b-2be7-431d-840e-21514d1883f0",
         legacyIds = setOf(LEGACY_TAIRA_CHAIN_ID),
-        // The ledger that started on 22 December 2026.
-        networkId = "hash:2536F59628AD89451C8B54A43AD37D59C7A002381D38041A682624624FFAEE5B#21F5",
-        dataModel = IrohaDataModel.COMMITTED,
+        // The ledger that taira.sora.org has answered for since October 2026, again since 25 December 2026.
+        // The one of the 22 December restart (data model 5, COMMITTED) moved to reset.sorafs.taira.sora.org.
+        networkId = "hash:4978D0BD15FC32B834672B27BBD8A03653B1DF060A1EEE7E9374D29AF3886D91#6774",
+        dataModel = IrohaDataModel.KEYED,
         nativeAsset = UniversalWalletRegistryAsset(TAIRA_XOR_ASSET_DEFINITION_ID, "XOR", 9, "XOR"),
         chainDiscriminant = 369,
         toriiBaseUrl = "https://taira.sora.org",

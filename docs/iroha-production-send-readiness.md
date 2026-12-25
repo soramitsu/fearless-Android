@@ -6,11 +6,15 @@ claim. SORA Nexus remains `enabledByDefault = false`, and
 a caller explicitly supplies a test signer. The staged bridge is not an app or
 production runtime dependency.
 
-The two ledgers have different data models. SORA Taira started again on
-22 December 2026 with data model 5: an account ID commits to its key instead of
-containing it, and a signed transaction names the key in a field of its own
-(`authority_witness`). SORA Nexus (Minamoto) is on data model 4 until its
-planned migration. `UniversalWalletRegistry.IrohaNetwork.dataModel` pins the
+Both pinned ledgers have data model 4. SORA Taira started again on 22 December
+2026 with data model 5: an account ID commits to its key instead of containing
+it, and a signed transaction names the key in a field of its own
+(`authority_witness`). By 25 December 2026 https://taira.sora.org answered for
+the earlier ledger again, and the reset ledger is under
+`reset.sorafs.taira.sora.org`. The app pins the ledger of the public host and
+keeps the code for data model 5, for that ledger and for the planned migration
+of SORA Nexus (Minamoto). The tests that need a pinned ledger of data model 5
+are skipped until then. `UniversalWalletRegistry.IrohaNetwork.dataModel` pins the
 format of each ledger together with its genesis. The app reads an address,
 quotes or signs only while the node reports both.
 
@@ -70,8 +74,8 @@ SDK's Kotlin 2.3 metadata does not enter a Kotlin compile classpath. App debug
 and release runtime graphs are resolved and checked to exclude both staged
 modules and `org.hyperledger.iroha.sdk`.
 
-The pinned SDK writes data model 4, so nothing it signs is valid on the present
-Taira ledger. The bridge stays as evidence about that SDK only.
+The pinned SDK writes data model 4, the model of the pinned Taira ledger. The
+bridge stays as evidence about that SDK only.
 
 The bridge is deliberately Taira-only. It requires canonical Taira I105 input,
 binds the authority controller to the derived Ed25519 key, creates a wire-framed
@@ -173,8 +177,8 @@ SDK to build each transfer from the public keys, ledger identity, clock, amount
 and fee. It compares payload bytes, versioned envelopes and both SDK entrypoint
 hash methods, checks the signature with SunEC, and rejects malformed envelopes.
 It operates entirely offline. An SDK writes one data model, so run it with
-`taira` and an SDK of data model 5, or with `nexus` and one of data model 4.
-The Taira run has not been done yet with a data model 5 SDK.
+`taira` or `nexus` and an SDK of data model 4, or with `taira-reset` and one of
+data model 5. The `taira-reset` run has not been done yet.
 
 From the Android repository root, use a separately built and reviewed candidate
 SDK runtime classpath in `SDK_CP` and the absolute directory containing its
@@ -184,7 +188,7 @@ source. Keep the host library and SDK outside the app and staged bridge.
 
 ```bash
 ./gradlew :feature-irohaconnect-impl:testDebugUnitTest --tests '*IrohaNativeTransferCodecTest'
-java -Djava.library.path="${IROHA_NATIVE_LIBRARY_PATH:?}" -cp "${SDK_CP:?}" scripts/IrohaSdkWireParity.java "${LEDGER:?taira or nexus}"
+java -Djava.library.path="${IROHA_NATIVE_LIBRARY_PATH:?}" -cp "${SDK_CP:?}" scripts/IrohaSdkWireParity.java "${LEDGER:?taira, nexus or taira-reset}"
 ```
 
 The SDK 3 release blocker stays in effect until a fixed publication and its

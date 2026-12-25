@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the public Iroha vectors (Taira on data model 5, Minamoto on 4) against a debug APK and an R8-optimized codec on an offline emulator."""
+"""Run the public Iroha vectors of the pinned ledgers (Taira and Minamoto, both on data model 4) against a debug APK and an R8-optimized codec on an offline emulator."""
 import argparse
 import base64
 import hashlib
@@ -21,14 +21,16 @@ BUILD_LOCK = Path("buildscript-gradle.lockfile")
 PINS = Path("gradle/verification-metadata.xml")
 CODEC = "jp.co.soramitsu.irohaconnect.impl.review.IrohaNativeTransferCodec"
 EXPECTED = [
-    "taira 653 bytes, intent b30ef0d29b10d8e0090e882a498f1fd07b808ce3edd19a4022c4289b74652efb, 6 refusals passed",
+    "taira 665 bytes, intent 0d13b33099738791e497d16c64d90115d3ddab50abffff887821ffd3c6d4ccd5, 6 refusals passed",
     "nexus 665 bytes, intent da852fde6ccab6a8b39c4afade04d37d71df4e6038bb8d43964aa0bf3a1dbf93, 6 refusals passed",
 ]
-FILES = {"taira": "iroha-v5-taira.b64", "nexus": "iroha-v4-nexus.b64"}
+FILES = {"taira": "iroha-v4-taira.b64", "nexus": "iroha-v4-nexus.b64"}
 # Data model 5 ends with the authority's key outside the signature: a u32 variant, the Ed25519 suite, its counted bytes.
 SENDER = "8dea60946dd00558e61254c7aadeccabd1e39d5b9a12a45b678e22209f19426f"
 WITNESS = bytes.fromhex("32" "00000000" "0400000000" "28" "2000000000000000" + SENDER)
-FRAMES = {"taira": (653, b"\xc9\x03", b"\x01\x00" + WITNESS), "nexus": (665, b"\x88\x04", b"\x01\x00")}
+MODEL4 = (665, b"\x88\x04", b"\x01\x00")
+MODEL5 = (653, b"\xc9\x03", b"\x01\x00" + WITNESS)
+FRAMES = {"taira": MODEL4, "nexus": MODEL4}
 
 
 def check(ok, message):
@@ -44,10 +46,10 @@ def run(*cmd):
     return subprocess.check_output([str(arg) for arg in cmd], cwd=ROOT, text=True, timeout=360).strip()
 
 
-def verify_framing(file, expected, ledger):
+def verify_framing(file, expected, frame):
     """Check the exact field boundaries of this pair of public vectors independently of wallet code."""
     wire = base64.b64decode(file.read_bytes().removesuffix(b"\n"), validate=True)
-    size, payload_length, suffix = FRAMES[ledger]
+    size, payload_length, suffix = frame
     check(len(wire) == size and wire[:13] == bytes.fromhex("018a0188014000000000000000"),
           "Unexpected signed envelope")
     check(wire[13:141:2] == bytes([1]) * 64 and wire[141:143] == payload_length and wire.endswith(suffix),
@@ -195,7 +197,7 @@ def main():
     files["platforms/android-36/android.jar"] = sdk / "platforms/android-36/android.jar"
     hashes = {name: digest(path) for name, path in files.items()}
     intents = {line.split()[0]: verify_framing(VECTORS / FILES[line.split()[0]],
-                                                line.split()[4].rstrip(","), line.split()[0]) for line in EXPECTED}
+                                                line.split()[4].rstrip(","), FRAMES[line.split()[0]]) for line in EXPECTED}
     base = run("git", "rev-parse", "HEAD")
     with tempfile.TemporaryDirectory() as temp:
         results = build(Path(temp), sdk, classes, libraries, tools)
@@ -206,7 +208,7 @@ def main():
     with args.output.open("x") as stream:
         json.dump(results, stream, indent=2, sort_keys=True)
         stream.write("\n")
-    print("Android checks passed for Taira (data model 5) and Minamoto (4) on JVM, debug APK and R8 codec")
+    print("Android checks passed for Taira and Minamoto (data model 4) on JVM, debug APK and R8 codec")
 
 
 if __name__ == "__main__":

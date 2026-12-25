@@ -1,6 +1,7 @@
 package jp.co.soramitsu.irohaconnect.impl.presentation
 
 import jp.co.soramitsu.common.R
+import jp.co.soramitsu.common.utils.toUserFriendly
 import jp.co.soramitsu.irohaconnect.impl.domain.IrohaConnectActionError
 import jp.co.soramitsu.irohaconnect.impl.domain.IrohaConnectFailure
 import jp.co.soramitsu.irohaconnect.impl.domain.IrohaConnectNoticeCode
@@ -37,6 +38,8 @@ data class IrohaConnectViewState(
 
 internal object IrohaConnectViewStates {
     private const val MILLIS_DIGITS = 3
+
+    private const val BRIDGE_NETWORK = "TON Testnet"
 
     fun build(
         snapshot: IrohaConnectSnapshot,
@@ -77,7 +80,11 @@ internal object IrohaConnectViewStates {
             permissions = permissions,
             accounts = snapshot.accounts.map { IrohaConnectAccountItem(it.address, it.name, it.address == chosen) },
             requestTitle = review?.let {
-                if (it.kind == IrohaConnectTransactionReview.Kind.TRANSFER) R.string.iroha_connect_review_transfer else R.string.iroha_connect_review_contract_calls
+                when (it.kind) {
+                    IrohaConnectTransactionReview.Kind.TRANSFER -> R.string.iroha_connect_review_transfer
+                    IrohaConnectTransactionReview.Kind.CONTRACT_CALLS -> R.string.iroha_connect_review_contract_calls
+                    IrohaConnectTransactionReview.Kind.BRIDGE -> R.string.iroha_connect_review_bridge
+                }
             },
             requestSections = review?.let(::reviewSections).orEmpty(),
             message = message,
@@ -93,6 +100,12 @@ internal object IrohaConnectViewStates {
                 add(IrohaConnectRow(R.string.common_amount, "${transfer.quantity} ${assetText(transfer.asset)}"))
                 add(IrohaConnectRow(R.string.signing_field_recipient, transfer.destination))
                 transfer.scope?.let { add(IrohaConnectRow(R.string.iroha_connect_review_scope, it)) }
+            }
+            review.bridge?.let { bridge ->
+                add(IrohaConnectRow(R.string.common_amount, "${bridge.quantity} ${assetText(bridge.asset)}"))
+                add(IrohaConnectRow(R.string.iroha_connect_review_bridge_network, BRIDGE_NETWORK))
+                add(IrohaConnectRow(R.string.iroha_connect_review_bridge_recipient, bridge.recipient.toUserFriendly(testnet = true)))
+                add(IrohaConnectRow(R.string.iroha_connect_review_bridge_revision, bridge.routeRevision))
             }
         }
         val calls = review.calls.orEmpty().map { call ->

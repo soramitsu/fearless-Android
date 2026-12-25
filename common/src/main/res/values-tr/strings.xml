@@ -1826,6 +1826,10 @@
   <string name="iroha_connect_waiting_requests">Bağlandı. dApp istekleri burada görünür.</string>
   <string name="iroha_connect_review_transfer">Transfer isteği</string>
   <string name="iroha_connect_review_contract_calls">Sözleşme çağrısı isteği</string>
+  <string name="iroha_connect_review_bridge">Köprü transferi isteği</string>
+  <string name="iroha_connect_review_bridge_network">Hedef ağ</string>
+  <string name="iroha_connect_review_bridge_recipient">TON Testnet’teki alıcı</string>
+  <string name="iroha_connect_review_bridge_revision">Köprü rotası revizyonu</string>
   <string name="iroha_connect_review_scope">Varlık kapsamı</string>
   <string name="iroha_connect_review_max_fee">Azami ücret</string>
   <string name="iroha_connect_review_fee_sponsor">Ücret sponsoru</string>

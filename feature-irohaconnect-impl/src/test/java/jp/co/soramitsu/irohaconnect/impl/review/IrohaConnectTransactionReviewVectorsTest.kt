@@ -71,11 +71,19 @@ class IrohaConnectTransactionReviewVectorsTest {
 
     @Test
     fun shouldReviewOrRefuseEveryPayloadLikeTheBrowserWallet_whenGivenWebVectors() =
-        WebVectors.ledgers.forEach { ledger ->
-            val vectors = ledger.root.array("reviews").objects()
-            assertTrue(vectors.size >= 70)
-            vectors.forEach { assertReview(it, ledger) }
-        }
+        WebVectors.ledgers.forEach(::assertReviews)
+
+    @Test
+    fun shouldReviewOrRefuseEveryPayloadOfDataModel5_whenTairaIsPinnedToIt() {
+        WebVectors.assumeTairaModel5()
+        assertReviews(WebVectors.tairaModel5)
+    }
+
+    private fun assertReviews(ledger: WebVectors.Ledger) {
+        val vectors = ledger.root.array("reviews").objects()
+        assertTrue(vectors.size >= 70)
+        vectors.forEach { assertReview(it, ledger) }
+    }
 
     private fun assertReview(vector: JsonObject, ledger: WebVectors.Ledger) {
         val name = "$ledger ${vector.str("name")}"
@@ -94,12 +102,17 @@ class IrohaConnectTransactionReviewVectorsTest {
     }
 
     @Test
-    fun shouldRefuseEveryPayloadOfTheOtherLedger_whenTheDataModelsDiffer() {
-        listOf(WebVectors.taira to WebVectors.nexus, WebVectors.nexus to WebVectors.taira).forEach { (from, to) ->
-            from.root.array("reviews").objects().forEach { vector ->
-                assertThrows("$from ${vector.str("name")}", IrohaConnectTransactionException::class.java) {
-                    IrohaConnectTransactionReviewer.review(vector.bytes("payloadHex"), expectation(to))
-                }
+    fun shouldRefuseEveryPayloadOfAnotherLedger() {
+        for (to in WebVectors.ledgers) for (from in WebVectors.recorded) {
+            if (from === to) continue
+            assertForeignPayloadsRefused(from, to)
+        }
+    }
+
+    private fun assertForeignPayloadsRefused(from: WebVectors.Ledger, to: WebVectors.Ledger) {
+        from.root.array("reviews").objects().forEach { vector ->
+            assertThrows("$from ${vector.str("name")} on $to", IrohaConnectTransactionException::class.java) {
+                IrohaConnectTransactionReviewer.review(vector.bytes("payloadHex"), expectation(to))
             }
         }
     }

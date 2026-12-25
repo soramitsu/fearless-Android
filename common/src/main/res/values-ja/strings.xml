@@ -1814,6 +1814,10 @@
   <string name="iroha_connect_waiting_requests">接続しました。dApp からのリクエストはここに表示されます。</string>
   <string name="iroha_connect_review_transfer">送金リクエスト</string>
   <string name="iroha_connect_review_contract_calls">コントラクト呼び出しリクエスト</string>
+  <string name="iroha_connect_review_bridge">ブリッジ送金リクエスト</string>
+  <string name="iroha_connect_review_bridge_network">送金先ネットワーク</string>
+  <string name="iroha_connect_review_bridge_recipient">TON Testnetの受取人</string>
+  <string name="iroha_connect_review_bridge_revision">ブリッジルートのリビジョン</string>
   <string name="iroha_connect_review_scope">資産スコープ</string>
   <string name="iroha_connect_review_max_fee">最大手数料</string>
   <string name="iroha_connect_review_fee_sponsor">手数料スポンサー</string>

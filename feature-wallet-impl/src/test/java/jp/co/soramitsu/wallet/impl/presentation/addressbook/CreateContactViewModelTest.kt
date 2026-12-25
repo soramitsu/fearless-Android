@@ -84,19 +84,21 @@ class CreateContactViewModelTest {
     }
 
     @Test
-    fun anAddressFromBeforeTheNetworkUpdateIsNotSavedAndSaysWhy() {
+    fun anAddressInTheNetworksOtherFormatIsNotSavedAndSaysWhy() {
         val taira = UniversalWalletRegistry.taira
-        val retired = IrohaAddressCodec.encode("11".repeat(32), taira.chainDiscriminant, IrohaDataModel.KEYED)
+        val format = IrohaDataModel.entries.single { it != taira.dataModel }
+        val message = if (format == IrohaDataModel.COMMITTED) R.string.iroha_recipient_newer else R.string.iroha_recipient_retired
+        val other = IrohaAddressCodec.encode("11".repeat(32), taira.chainDiscriminant, format)
         coEvery { interactor.getChain(taira.id) } returns WalletTestModels.chain(id = taira.id, name = "Taira")
-        coEvery { interactor.validateSendAddress(taira.id, retired) } returns false
-        every { resources.getString(R.string.iroha_recipient_retired) } returns "from before the network update"
-        val viewModel = viewModel(address = retired, chainId = taira.id)
+        coEvery { interactor.validateSendAddress(taira.id, other) } returns false
+        every { resources.getString(message) } returns "another format of this network"
+        val viewModel = viewModel(address = other, chainId = taira.id)
         viewModel.onNameInput("Alice")
         viewModel.state.awaitFirst { it.isCreateEnabled }
 
         viewModel.onCreateContactClick()
 
-        assertEquals("from before the network update", viewModel.errorWithTitleLiveData.value?.peekContent()?.second)
+        assertEquals("another format of this network", viewModel.errorWithTitleLiveData.value?.peekContent()?.second)
         coVerify(exactly = 0) { interactor.saveAddress(any(), any(), any()) }
     }
 

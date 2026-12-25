@@ -12,6 +12,7 @@ import jp.co.soramitsu.irohaconnect.impl.domain.IrohaConnectSessionPermissions
 import jp.co.soramitsu.irohaconnect.impl.domain.IrohaConnectSigningRequest
 import jp.co.soramitsu.irohaconnect.impl.domain.IrohaConnectSnapshot
 import jp.co.soramitsu.irohaconnect.impl.review.IrohaConnectReviewAsset
+import jp.co.soramitsu.irohaconnect.impl.review.IrohaConnectReviewBridge
 import jp.co.soramitsu.irohaconnect.impl.review.IrohaConnectReviewContractCall
 import jp.co.soramitsu.irohaconnect.impl.review.IrohaConnectReviewFee
 import jp.co.soramitsu.irohaconnect.impl.review.IrohaConnectReviewFeeLimit
@@ -36,7 +37,7 @@ class IrohaConnectViewStatesTest {
     private val xor = IrohaConnectReviewAsset("6TEAJqbb8oEPmLncoNiMRbLEK6tw", "XOR")
     private val review = IrohaConnectTransactionReview(
         kind = IrohaConnectTransactionReview.Kind.TRANSFER,
-        authority = "testQ…",
+        authority = "testu…",
         networkId = "hash:…",
         payloadBytes = 300,
         payloadHashHex = "ab".repeat(32),
@@ -45,7 +46,7 @@ class IrohaConnectViewStatesTest {
         nonce = "42",
         fee = IrohaConnectReviewFee("sponsor", "sponsor/program", "3", listOf(IrohaConnectReviewFeeLimit("nexus", xor, "0.25")), "1000"),
         metadata = "{\"memo\":\"hanami\"}",
-        transfer = IrohaConnectReviewTransfer(xor, "dataspace:7", "1.5", "testQ…dest")
+        transfer = IrohaConnectReviewTransfer(xor, "dataspace:7", "1.5", "testu…dest")
     )
 
     @Test
@@ -71,8 +72,8 @@ class IrohaConnectViewStatesTest {
         val snapshot = IrohaConnectSnapshot(
             phase = IrohaConnectPhase.REQUEST_APPROVAL,
             session = session,
-            selectedAccountId = "testQ…",
-            request = IrohaConnectSigningRequest("r", "testQ…", 0, 120_000, review)
+            selectedAccountId = "testu…",
+            request = IrohaConnectSigningRequest("r", "testu…", 0, 120_000, review)
         )
         val state = IrohaConnectViewStates.build(snapshot, null, null, busy = true)
         assertTrue(state.busy)
@@ -80,12 +81,42 @@ class IrohaConnectViewStatesTest {
         assertEquals(R.string.iroha_connect_connected_account, state.sessionRows.last().label)
         val rows = state.requestSections.flatMap { it.rows }
         assertEquals("1.5 XOR", rows.single { it.label == R.string.common_amount }.value)
-        assertEquals("testQ…dest", rows.single { it.label == R.string.signing_field_recipient }.value)
+        assertEquals("testu…dest", rows.single { it.label == R.string.signing_field_recipient }.value)
         assertEquals("dataspace:7", rows.single { it.label == R.string.iroha_connect_review_scope }.value)
         assertEquals("0.25 XOR", rows.single { it.label == R.string.iroha_connect_review_max_fee }.value)
         assertEquals("sponsor/program", rows.single { it.label == R.string.iroha_connect_review_fee_sponsor }.value)
         assertEquals(listOf("100"), rows.single { it.label == R.string.iroha_connect_review_valid_for }.valueArgs)
         assertEquals("ab".repeat(32), rows.single { it.label == R.string.iroha_connect_review_payload_hash }.value)
+    }
+
+    @Test
+    fun shouldShowTheRouteAndRecipient_whenABridgeTransferAwaitsReview() {
+        val bridge = review.copy(
+            kind = IrohaConnectTransactionReview.Kind.BRIDGE,
+            transfer = null,
+            bridge = IrohaConnectReviewBridge(xor, "12.375", "0:f101415a7505c377711719add32c5fc417aea031cf61dff699d23d335cda0861", "3")
+        )
+        val snapshot = IrohaConnectSnapshot(
+            phase = IrohaConnectPhase.REQUEST_APPROVAL,
+            session = session,
+            selectedAccountId = "testu…",
+            request = IrohaConnectSigningRequest("r", "testu…", 0, 120_000, bridge)
+        )
+        val state = IrohaConnectViewStates.build(snapshot, null, null, busy = false)
+        assertEquals(R.string.iroha_connect_review_bridge, state.requestTitle)
+        assertEquals(2, state.requestSections.size)
+        assertEquals(
+            listOf(
+                IrohaConnectRow(R.string.common_amount, "12.375 XOR"),
+                IrohaConnectRow(R.string.iroha_connect_review_bridge_network, "TON Testnet"),
+                IrohaConnectRow(R.string.iroha_connect_review_bridge_recipient, "0QDxAUFadQXDd3EXGa3TLF_EF66gMc9h3_aZ0j0zXNoIYfsW"),
+                IrohaConnectRow(R.string.iroha_connect_review_bridge_revision, "3")
+            ),
+            state.requestSections.first().rows
+        )
+        val signed = state.requestSections.last().rows
+        assertEquals("0.25 XOR", signed.single { it.label == R.string.iroha_connect_review_max_fee }.value)
+        assertEquals("ab".repeat(32), signed.single { it.label == R.string.iroha_connect_review_payload_hash }.value)
     }
 
     @Test

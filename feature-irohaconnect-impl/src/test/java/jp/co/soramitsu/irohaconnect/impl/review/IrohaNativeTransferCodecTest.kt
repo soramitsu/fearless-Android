@@ -4,8 +4,10 @@
 package jp.co.soramitsu.irohaconnect.impl.review
 
 import com.google.gson.JsonParser
+import jp.co.soramitsu.common.utils.IrohaDataModel
 import jp.co.soramitsu.common.utils.IrohaKeyDerivation
 import jp.co.soramitsu.irohaconnect.api.IrohaNativePayments.Payment
+import jp.co.soramitsu.irohaconnect.impl.WebVectors
 import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectCrypto
 import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectEncoding
 import jp.co.soramitsu.irohaconnect.impl.protocol.IrohaConnectProfiles
@@ -34,19 +36,36 @@ import java.util.Properties
 
 /** Same public seed fixtures, clock and expected hashes as tests/unit/iroha-native-transfer-parity.spec.ts. */
 class IrohaNativeTransferCodecTest {
-    private val vectors = listOf(File("."), File(".."))
-        .map { File(it, "common/src/test/resources/universal-wallet-v2-vectors.json") }
-        .first { it.isFile }.reader().use { JsonParser.parseReader(it).asJsonObject["vectors"].asJsonArray }
+    // The shared wallet vectors with Taira's addresses in the pinned data model.
+    private val vectors = "universal-wallet-v2-vectors${if (commits("taira")) "-model5" else ""}.json".let { file ->
+        listOf(File("."), File("..")).map { File(it, "common/src/test/resources/$file") }
+            .first { it.isFile }.reader().use { JsonParser.parseReader(it).asJsonObject["vectors"].asJsonArray }
+    }
+
+    // The fixture payment's transaction hash, the same in every Fearless app.
+    private val transactionHashes = mapOf(
+        "taira" to if (commits("taira")) {
+            "b30ef0d29b10d8e0090e882a498f1fd07b808ce3edd19a4022c4289b74652efb"
+        } else {
+            "0d13b33099738791e497d16c64d90115d3ddab50abffff887821ffd3c6d4ccd5"
+        },
+        "nexus" to "da852fde6ccab6a8b39c4afade04d37d71df4e6038bb8d43964aa0bf3a1dbf93"
+    )
 
     private val clock = 1_797_033_600_000L
 
     private val digestProvider by lazy { BouncyCastleProvider() }
 
+    /** Whether the pinned ledger's addresses commit to a key (data model 5), so that a transaction carries it. */
+    private fun commits(name: String) = profile(name).dataModel == IrohaDataModel.COMMITTED
+
+    private fun profile(name: String) = if (name == "taira") IrohaConnectProfiles.taira else IrohaConnectProfiles.nexus
+
     private fun fixture(name: String): Pair<Request, Terms> {
         fun address(index: Int) =
             vectors[index].asJsonObject["expected"].asJsonObject["iroha"].asJsonObject[name].asJsonObject
         val sender = address(0)
-        val profile = if (name == "taira") IrohaConnectProfiles.taira else IrohaConnectProfiles.nexus
+        val profile = profile(name)
         val expected = IrohaConnectTransactionExpectation(
             profile.networkId.literal, sender["chainDiscriminant"].asInt, sender["i105"].asString, sender["publicKeyHex"].asString
         )
@@ -124,7 +143,7 @@ class IrohaNativeTransferCodecTest {
                 assertArrayEquals(signature, decodedSignature)
                 val payload = wire.field()
                 assertArrayEquals(byteArrayOf(0), wire.field())
-                if (name == "taira") {
+                if (commits(name)) {
                     // Data model 5: the authority's key follows, outside the payload and so outside both hashes.
                     val witness = listOf("00000000", "04", "00000000", "28", "2000000000000000", signer.publicKeyHex).joinToString("")
                     assertEquals(witness, IrohaConnectEncoding.hex(wire.field()))
@@ -156,32 +175,30 @@ class IrohaNativeTransferCodecTest {
 
     @Test
     fun shouldMatchBothBrowserAndAppleNativeTransferHashes() {
-        val expected = mapOf(
-            "taira" to (
-                "82553f5cc11e454fe7157cb4e62369c0445a687b40370dd5be09511964d0405b" to
-                "b30ef0d29b10d8e0090e882a498f1fd07b808ce3edd19a4022c4289b74652efb"
-            ),
-            "nexus" to (
-                "5162f631cd46186c28a235dab5323c380647e64cc5753a27779eecb1d09b384c" to
-                "da852fde6ccab6a8b39c4afade04d37d71df4e6038bb8d43964aa0bf3a1dbf93"
-            )
+        val signedBytesSha256 = mapOf(
+            "taira" to if (commits("taira")) {
+                "82553f5cc11e454fe7157cb4e62369c0445a687b40370dd5be09511964d0405b"
+            } else {
+                "dc851263d6f0b45626b82aa40475ca01a2e30beb455c72e78bd8410c3bf7ae38"
+            },
+            "nexus" to "5162f631cd46186c28a235dab5323c380647e64cc5753a27779eecb1d09b384c"
         )
         val signer = IrohaKeyDerivation.deriveAccount(vectors[0].asJsonObject["mnemonic"].asString)
         try {
-            for ((name, hashes) in expected) {
+            for ((name, sha256) in signedBytesSha256) {
                 val (request, terms) = fixture(name)
                 val quote = IrohaNativeTransferCodec.quote(request, terms)
                 assertEquals("0.01", quote.fee)
                 assertEquals("0.5", quote.review.transfer?.quantity)
                 assertEquals(request.destination, quote.review.transfer?.destination)
                 assertEquals(request.expected.signingPublicKeyHex, signer.publicKeyHex)
-                // The frame header, the payload and, on Taira, the key beside the signature.
-                assertEquals(quote.review.payloadBytes + 40 + (if (name == "taira") 50 else 0), quote.frameBytes)
+                // The frame header, the payload and, on data model 5, the key beside the signature.
+                assertEquals(quote.review.payloadBytes + 40 + (if (commits(name)) 50 else 0), quote.frameBytes)
                 val digest = IrohaConnectEncoding.unhex(quote.review.payloadHashHex)
                 val signature = IrohaConnectCrypto.ed25519Sign(signer.privateKey, digest)
                 val signed = IrohaNativeTransferCodec.finalize(quote, terms, signature, clock + 1)
-                assertEquals(name, hashes.first, IrohaConnectEncoding.hex(IrohaConnectCrypto.sha256(signed.bytes)))
-                assertEquals(name, hashes.second, signed.transactionHashHex)
+                assertEquals(name, sha256, IrohaConnectEncoding.hex(IrohaConnectCrypto.sha256(signed.bytes)))
+                assertEquals(name, transactionHashes[name], signed.transactionHashHex)
                 // The isolated candidate SDK check consumes these exact public test bytes.
                 val file = requireNotNull(javaClass.getResource("/irohaconnect/iroha-v${terms.dataModelVersion}-$name.b64"))
                 assertEquals(Base64.getEncoder().encodeToString(signed.bytes) + "\n", file.readText())
@@ -203,15 +220,33 @@ class IrohaNativeTransferCodecTest {
     }
 
     @Test
-    fun firstPaymentOfACommittedAccountPaysForItsKeyRecord() {
-        for (name in listOf("taira", "nexus")) {
+    fun firstPaymentOfAnAccountThatHoldsItsKeyWritesNoRecord() {
+        for (name in listOf("taira", "nexus").filterNot(::commits)) {
             val (request, recorded) = fixture(name)
-            val absent = recorded.copy(senderKeyRecorded = false)
-            // An address of data model 4 holds the key, so SORA Nexus writes no record.
-            val quote = IrohaNativeTransferCodec.quote(request, absent)
-            assertEquals(if (name == "taira") "0.01715" else "0.01", quote.fee)
+            // An address of data model 4 holds the key, so the ledger writes no record of it.
+            val quote = IrohaNativeTransferCodec.quote(request, recorded.copy(senderKeyRecorded = false))
+            assertEquals("0.01", quote.fee)
             assertEquals(quote.fee, quote.review.fee.chargeLimits.single().maxAmount)
-            assertEquals("0.01", IrohaNativeTransferCodec.quote(request, recorded).fee)
+        }
+    }
+
+    @Test
+    fun firstPaymentOfACommittedAccountPaysForItsKeyRecord() {
+        WebVectors.assumeTairaModel5()
+        val (request, recorded) = fixture("taira")
+        val quote = IrohaNativeTransferCodec.quote(request, recorded.copy(senderKeyRecorded = false))
+        assertEquals("0.01715", quote.fee)
+        assertEquals(quote.fee, quote.review.fee.chargeLimits.single().maxAmount)
+        assertEquals("0.01", IrohaNativeTransferCodec.quote(request, recorded).fee)
+    }
+
+    @Test
+    fun feeThatChangesItsOwnFrameSizeIsRefusedOnDataModel5() {
+        WebVectors.assumeTairaModel5()
+        // The fee is part of the bytes it is charged for. Here 549 bytes cost a fee that takes 550, and the other way round.
+        val (request, terms) = fixture("taira")
+        assertThrows(IllegalArgumentException::class.java) {
+            IrohaNativeTransferCodec.quote(request, terms.copy(perByteFee = "0.000000001"))
         }
     }
 
@@ -219,16 +254,14 @@ class IrohaNativeTransferCodecTest {
     fun shouldBindFeesToExactFrameSizeAndRejectWrongLedgerOwnerPrecisionAndSchema() {
         val (request, terms) = fixture("taira")
         val (other, otherTerms) = fixture("nexus")
-        val quote = IrohaNativeTransferCodec.quote(request, terms.copy(perByteFee = "0.000001"))
-        assertEquals(0, BigDecimal("0.01").add(BigDecimal.valueOf(quote.frameBytes.toLong(), 6)).compareTo(BigDecimal(quote.fee)))
-        // The fee is part of the bytes it is charged for. Here 549 bytes cost a fee that takes 550, and the other way round.
-        assertThrows(IllegalArgumentException::class.java) {
-            IrohaNativeTransferCodec.quote(request, terms.copy(perByteFee = "0.000000001"))
+        for (scale in if (commits("taira")) listOf(6) else listOf(6, 9)) {
+            val quote = IrohaNativeTransferCodec.quote(request, terms.copy(perByteFee = BigDecimal.valueOf(1, scale).toPlainString()))
+            assertEquals(0, BigDecimal("0.01").add(BigDecimal.valueOf(quote.frameBytes.toLong(), scale)).compareTo(BigDecimal(quote.fee)))
         }
         for (bad in listOf(
             otherTerms, terms.copy(feeAssetDefinition = otherTerms.feeAssetDefinition),
             terms.copy(assetDefinition = otherTerms.assetDefinition), terms.copy(scale = 18), terms.copy(signedTransactionSchema = "old"),
-            terms.copy(dataModelVersion = 3), terms.copy(dataModelVersion = otherTerms.dataModelVersion), terms.copy(prefix = otherTerms.prefix), terms.copy(perGasUnitFee = "-1")
+            terms.copy(dataModelVersion = 3), terms.copy(dataModelVersion = 9 - terms.dataModelVersion), terms.copy(prefix = otherTerms.prefix), terms.copy(perGasUnitFee = "-1")
         )) {
             assertThrows(IllegalArgumentException::class.java) { IrohaNativeTransferCodec.quote(request, bad) }
         }
@@ -270,7 +303,7 @@ class IrohaNativeTransferCodecTest {
                             "per_gas_unit_fee":"0.00005","per_instruction_fee":"${active.perInstructionFee}"}}}}"""
                         // Only a verified ledger that records keys is asked about the sender.
                         "/v1/accounts/" + URLEncoder.encode(payment.authority, "UTF-8") -> {
-                            assertEquals("taira", name)
+                            assertTrue(commits(name))
                             assertEquals("$origin/v1/accounts/capabilities", origins.takeLast(5).first())
                             account
                         }
@@ -282,19 +315,12 @@ class IrohaNativeTransferCodecTest {
                 val signed = runBlocking {
                     adapter.prepare(payment, "0.01") { IrohaConnectCrypto.ed25519Sign(signer.privateKey, it) }
                 }
-                assertEquals(
-                    if (name == "taira") {
-                        "b30ef0d29b10d8e0090e882a498f1fd07b808ce3edd19a4022c4289b74652efb"
-                    } else {
-                        "da852fde6ccab6a8b39c4afade04d37d71df4e6038bb8d43964aa0bf3a1dbf93"
-                    },
-                    signed.hashHex
-                )
-                assertEquals(if (name == "taira") 15 else 12, origins.size)
+                assertEquals(transactionHashes[name], signed.hashHex)
+                assertEquals(if (commits(name)) 15 else 12, origins.size)
                 assertThrows(IllegalArgumentException::class.java) {
                     runBlocking { adapter.prepare(payment, "0.02") { error("must not sign changed fee") } }
                 }
-                if (name == "taira") {
+                if (commits(name)) {
                     // Until the ledger holds the sender's key, or knows the sender at all, the payment also writes the key.
                     for (answer in listOf(null, """{"controller":{"status":"absent"}}""")) {
                         account = answer
@@ -318,7 +344,7 @@ class IrohaNativeTransferCodecTest {
                     }
                 }
                 // The pinned genesis with the other data model, or a foreign prefix, is no ledger the wallet signs for.
-                for (changed in listOf(terms.copy(prefix = 0), terms.copy(dataModelVersion = if (name == "taira") 4 else 5))) {
+                for (changed in listOf(terms.copy(prefix = 0), terms.copy(dataModelVersion = 9 - terms.dataModelVersion))) {
                     active = changed
                     assertThrows(IllegalArgumentException::class.java) { runBlocking { adapter.quote(payment) } }
                 }

@@ -178,7 +178,7 @@ private fun IrohaConnectPreview() {
                 appName = "Iroha dApp",
                 appUrl = "https://example.org",
                 sessionRows = listOf(IrohaConnectRow(R.string.common_network, "SORA Taira")),
-                accounts = listOf(IrohaConnectAccountItem("testQ…", "Main", true))
+                accounts = listOf(IrohaConnectAccountItem("testu…", "Main", true))
             ),
             callbacks = object : IrohaConnectScreenCallbacks {
                 override fun onAccountSelected(address: String) = Unit

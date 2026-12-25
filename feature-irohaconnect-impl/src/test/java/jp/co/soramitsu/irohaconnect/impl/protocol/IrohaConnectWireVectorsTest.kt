@@ -19,8 +19,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Every vector here was produced by the browser wallet's `wire.ts`, on Taira (data model 5) and SORA Nexus (data model 4);
- * the Android port must agree byte for byte on both.
+ * Every vector here was produced by the browser wallet's `wire.ts`, on SORA Nexus (data model 4) and on Taira in both data
+ * models; the Android port must agree byte for byte on all of them.
  */
 class IrohaConnectWireVectorsTest {
 
@@ -43,7 +43,7 @@ class IrohaConnectWireVectorsTest {
         }
         val taira = IrohaConnectProfiles.TAIRA_NETWORK_ID
         assertNull(IrohaNetworkId.parse(taira.lowercase()))
-        assertNull(IrohaNetworkId.parse(taira.replace("#21F5", "#21F6")))
+        assertNull(IrohaNetworkId.parse(taira.replace("#6774", "#6775")))
         assertNull(IrohaNetworkId.parse(" $taira"))
         assertNull(IrohaNetworkId.parse(taira.dropLast(1)))
         // The marker bit must be set: an even last byte is not an Iroha hash.
@@ -68,39 +68,76 @@ class IrohaConnectWireVectorsTest {
 
     @Test
     fun shouldFixTheKeyAgreementByLedger_whenALinkNamesOne() {
-        val taira = IrohaConnectLink.parse(WebVectors.taira.firstLink())
-        val nexus = IrohaConnectLink.parse(WebVectors.nexus.firstLink())
-        assertEquals(IrohaDataModel.COMMITTED, taira.profile.dataModel)
-        assertEquals(IrohaConnectAgreement.ML_KEM_768, taira.agreement)
-        assertEquals(1184, taira.appPublicKey.size)
-        assertEquals(IrohaDataModel.KEYED, nexus.profile.dataModel)
-        assertEquals(IrohaConnectAgreement.X25519, nexus.agreement)
-        assertEquals(32, nexus.appPublicKey.size)
-        // The key of one ledger's agreement is refused on the other, even with a sid bound to it.
-        listOf(taira to nexus, nexus to taira).forEach { (link, other) ->
+        assertEquals(
+            mapOf(IrohaDataModel.KEYED to IrohaConnectAgreement.X25519, IrohaDataModel.COMMITTED to IrohaConnectAgreement.ML_KEM_768),
+            WebVectors.recorded.associate { it.profile.dataModel to it.profile.agreement }
+        )
+        assertEquals(listOf(32, 1184), IrohaConnectAgreement.entries.map { it.appKeyBytes })
+        WebVectors.ledgers.forEach { ledger ->
+            val link = IrohaConnectLink.parse(ledger.firstLink())
+            assertEquals(ledger.profile, link.profile)
+            assertEquals(ledger.profile.agreement, link.agreement)
+            assertEquals(link.agreement.appKeyBytes, link.appPublicKey.size)
+            // The key of the other agreement is refused, even with a sid bound to it.
+            val other = ledger.withOtherAgreement().root.obj("keys").bytes("appPublicHex")
             IrohaConnectAgreement.entries.forEach { agreement ->
-                val sid = agreement.sessionId(link.networkIdBytes, other.appPublicKey, link.nonce)
-                val uri = WebVectors.ledgers.first { it.profile == link.profile }.firstLink()
+                val sid = agreement.sessionId(link.networkIdBytes, other, link.nonce)
+                val uri = ledger.firstLink()
                     .replace(link.sid, IrohaConnectEncoding.toBase64Url(sid))
-                    .replace(IrohaConnectEncoding.toBase64Url(link.appPublicKey), IrohaConnectEncoding.toBase64Url(other.appPublicKey))
+                    .replace(IrohaConnectEncoding.toBase64Url(link.appPublicKey), IrohaConnectEncoding.toBase64Url(other))
                 val error = assertThrows(IrohaConnectException::class.java) { IrohaConnectLink.parse(uri) }
                 assertEquals(IrohaConnectErrorCode.INVALID_LINK, error.code)
             }
         }
     }
 
+    @Test
+    fun shouldRefuseALinkOfALedgerTheWalletDoesNotPin() {
+        val others = WebVectors.recorded - WebVectors.ledgers.toSet()
+        assertEquals(1, others.size)
+        others.forEach { ledger ->
+            // Another ledger of Taira on the same node, with a sid and key that fit it.
+            val error = assertThrows(IrohaConnectException::class.java) { IrohaConnectLink.parse(ledger.firstLink()) }
+            assertEquals(IrohaConnectErrorCode.UNKNOWN_NETWORK, error.code)
+        }
+    }
+
+    private fun WebVectors.Ledger.withOtherAgreement() =
+        WebVectors.recorded.first { it.profile.agreement != profile.agreement }
+
     private fun WebVectors.Ledger.firstLink() =
         root.array("links").objects().first { it.strOrNull("error") == null }.str("uri")
 
     @Test
     fun shouldParseLinksExactlyLikeTheBrowserWallet_whenGivenWebVectors() {
-        val links = WebVectors.ledgers.map { it.root.array("links").objects() }
-        assertTrue(links.all { it.size >= 34 })
-        links.flatten().forEach { vector ->
-            val expectedError = vector.strOrNull("error")
-            if (expectedError == null) assertLink(vector) else assertRefusedLink(vector.str("uri"), expectedError)
+        WebVectors.ledgers.forEach { ledger ->
+            val links = ledger.root.array("links").objects()
+            assertTrue(links.size >= 29)
+            links.forEach(::assertRecordedLink)
         }
     }
+
+    private fun assertRecordedLink(vector: JsonObject) {
+        val expectedError = vector.strOrNull("error")
+        if (expectedError == null) assertLink(vector) else assertRefusedLink(vector.str("uri").onPinnedTaira(), expectedError)
+    }
+
+    // The Nexus file was recorded while the web wallet pinned Taira's data model 5 ledger; one refused link names it.
+    private fun String.onPinnedTaira(): String {
+        fun field(ledger: WebVectors.Ledger) = ledger.profile.networkId.literal.replace(":", "%3A").replace("#", "%23")
+        return if ("taira.sora.org" in this) this else replace(field(WebVectors.tairaModel5), field(WebVectors.taira))
+    }
+
+    @Test
+    fun shouldRefuseTheOtherLedgersNode_whenALinkNamesIt() {
+        listOf(WebVectors.taira to WebVectors.nexus, WebVectors.nexus to WebVectors.taira).forEach { (ledger, other) ->
+            val uri = ledger.firstLink().replace(ledger.host(), other.host())
+            val error = assertThrows(IrohaConnectException::class.java) { IrohaConnectLink.parse(uri) }
+            assertEquals(IrohaConnectErrorCode.WRONG_NODE, error.code)
+        }
+    }
+
+    private fun WebVectors.Ledger.host() = profile.toriiBaseUrl.removePrefix("https://")
 
     private fun assertRefusedLink(uri: String, expectedError: String) {
         val error = assertThrows(uri, IrohaConnectException::class.java) { IrohaConnectLink.parse(uri) }
@@ -141,7 +178,7 @@ class IrohaConnectWireVectorsTest {
     }
 
     @Test
-    fun shouldBuildApprovalAndPlainFrames_whenGivenWebVectors() = WebVectors.ledgers.forEach { ledger ->
+    fun shouldBuildApprovalAndPlainFrames_whenGivenWebVectors() = WebVectors.recorded.forEach { ledger ->
         val agreement = ledger.profile.agreement
         val frames = ledger.root.obj("frames")
         val keys = ledger.root.obj("keys")
@@ -179,9 +216,8 @@ class IrohaConnectWireVectorsTest {
             approve(noPermissions, IrohaConnectWalletSignature(IrohaKeyAlgorithm.ED25519, ByteArray(63)))
         }
         // A share of the other key agreement never fits this ledger's approval.
-        val other = if (ledger === WebVectors.taira) WebVectors.nexus else WebVectors.taira
         assertThrows(IllegalArgumentException::class.java) {
-            approve(approval(byteArrayOf(0), other.root.obj("frames").bytes("walletShareHex")))
+            approve(approval(byteArrayOf(0), ledger.withOtherAgreement().root.obj("frames").bytes("walletShareHex")))
         }
         assertThrows(IllegalArgumentException::class.java) {
             IrohaConnectWire.encodeRejectFrame(sid, 2, 4001, "1bad", "reason")
@@ -190,7 +226,7 @@ class IrohaConnectWireVectorsTest {
     }
 
     @Test
-    fun shouldAgreeKeysAndSealEnvelopes_whenGivenWebVectors() = WebVectors.ledgers.forEach { ledger ->
+    fun shouldAgreeKeysAndSealEnvelopes_whenGivenWebVectors() = WebVectors.recorded.forEach { ledger ->
         val agreement = ledger.profile.agreement
         val keys = ledger.root.obj("keys")
         val sid = keys.bytes("sidHex")
@@ -241,9 +277,10 @@ class IrohaConnectWireVectorsTest {
 
     @Test
     fun shouldDecodeTheOpenFrameCapturedFromTheLiveTairaRelay() {
-        // Captured before Taira's reset to data model 5, so it shows the X25519 frames SORA Nexus still uses.
+        // Captured on the pinned ledger: X25519 frames, as on SORA Nexus.
         val agreement = IrohaConnectAgreement.X25519
         val capture = WebVectors.openCapture
+        assertEquals("4978d0bd15fc32b834672b27bbd8a03653b1df060a1eee7e9374d29af3886d91", capture.str("networkIdHex"))
         val sid = requireNotNull(IrohaConnectEncoding.fromCanonicalBase64Url(capture.str("sid")))
         val frame = IrohaConnectWire.decodeFrame(capture.bytes("frameHex"), sid, agreement) as IrohaConnectFrame.Control
         assertEquals(IrohaConnectDirection.APP_TO_WALLET, frame.direction)
@@ -271,7 +308,7 @@ class IrohaConnectWireVectorsTest {
 
     @Test
     fun shouldOpenEveryAppEnvelopeTheUpstreamSdkSealed_whenReplayingTheTranscript() =
-        WebVectors.ledgers.forEach { ledger ->
+        WebVectors.recorded.forEach { ledger ->
             val agreement = ledger.profile.agreement
             val transcript = ledger.root.array("transcripts").objects().first()
             val sid = transcript.bytes("sidHex")

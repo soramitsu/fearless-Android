@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- SORA Taira Testnet works again. The network is back on its ledger from before 22 December 2026, so the wallet shows
+  its earlier Taira address (`testuﾛ1…`) again. Your words and other addresses are the same.
+- Approve a transfer of XOR from Taira to TON Testnet that test.tonswap.org asks for with Iroha Connect. The wallet shows
+  the amount, the TON recipient and the route revision, and refuses every other bridge route.
+
 ## 4.3.11 (245)
 
 - Wallet details list Bitcoin, Solana and SORA Nexus accounts with the wallet's other accounts. They were shown under

@@ -71,12 +71,11 @@ class NativeSendValidationTest {
             assertEquals(TransferValidationResult.TransferToTheSameAddress, validate.check(chain, sender, sender))
             assertEquals(TransferValidationResult.InvalidAddress, validate.check(chain, SUBSTRATE_ADDRESS, sender))
         }
-        assertEquals(TransferValidationResult.RetiredAddress, validate.check(
-            taira, address(UniversalWalletRegistry.taira, "22", IrohaDataModel.KEYED), address(UniversalWalletRegistry.taira, "11")
-        ))
-        assertEquals(TransferValidationResult.NewerAddress, validate.check(
-            nexus, address(UniversalWalletRegistry.nexus, "22", IrohaDataModel.COMMITTED), address(UniversalWalletRegistry.nexus, "11")
-        ))
+        for ((network, chain) in listOf(UniversalWalletRegistry.taira to taira, UniversalWalletRegistry.nexus to nexus)) {
+            val other = IrohaDataModel.entries.single { it != network.dataModel }
+            val refusal = if (other == IrohaDataModel.COMMITTED) TransferValidationResult.NewerAddress else TransferValidationResult.RetiredAddress
+            assertEquals(refusal, validate.check(chain, address(network, "22", other), address(network, "11")))
+        }
     }
 
     private suspend fun ValidateTransferUseCaseImpl.check(chain: Chain, recipient: String, sender: String) = validateTransfer(

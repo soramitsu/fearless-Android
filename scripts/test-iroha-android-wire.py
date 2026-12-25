@@ -22,38 +22,42 @@ class AndroidWireTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
         self.vectors = {
-            line.split()[0]: (wire.ROOT / wire.VECTORS / wire.FILES[line.split()[0]], line.split()[4].rstrip(","))
+            line.split()[0]: (wire.ROOT / wire.VECTORS / wire.FILES[line.split()[0]], line.split()[4].rstrip(","),
+                              wire.FRAMES[line.split()[0]])
             for line in wire.EXPECTED
         }
+        # The Taira ledger of 22 December 2026. The app does not pin it, so the probe does not run it.
+        self.vectors["taira-reset"] = (wire.ROOT / wire.VECTORS / "iroha-v5-taira.b64",
+                                       "b30ef0d29b10d8e0090e882a498f1fd07b808ce3edd19a4022c4289b74652efb", wire.MODEL5)
 
     def test_independent_intent_uses_compact_payload_only(self):
-        for ledger, (source, intent) in self.vectors.items():
+        for ledger, (source, intent, frame) in self.vectors.items():
             with self.subTest(ledger=ledger):
-                self.assertEqual(intent, wire.verify_framing(source, intent, ledger))
+                self.assertEqual(intent, wire.verify_framing(source, intent, frame))
                 fixture = self.tmp / "vector"
                 original = base64.b64decode(source.read_bytes())
                 changed = bytearray(original)
                 changed[14] ^= 1
                 fixture.write_bytes(base64.b64encode(changed))
                 # Deliberately tests identity only. The app separately verifies the signature.
-                self.assertEqual(intent, wire.verify_framing(fixture, intent, ledger))
-                payload = original[143:-len(wire.FRAMES[ledger][2])]
+                self.assertEqual(intent, wire.verify_framing(fixture, intent, frame))
+                payload = original[143:-len(frame[2])]
                 wrong = bytearray(hashlib.blake2b(bytes(4) + len(payload).to_bytes(8, "little") + payload,
                                                  digest_size=32).digest())
                 wrong[-1] |= 1
                 with self.assertRaisesRegex(ValueError, "intent hash"):
-                    wire.verify_framing(fixture, wrong.hex(), ledger)
+                    wire.verify_framing(fixture, wrong.hex(), frame)
                 for index in (0, 1, 3, 5, 13, 141, 142, 143, -1):
                     with self.subTest(index=index):
                         changed = bytearray(original)
                         changed[index] ^= 1
                         fixture.write_bytes(base64.b64encode(changed))
                         with self.assertRaises(ValueError):
-                            wire.verify_framing(fixture, intent, ledger)
+                            wire.verify_framing(fixture, intent, frame)
 
-    def test_no_ledger_accepts_the_format_of_the_other(self):
-        for ledger, other in (("taira", "nexus"), ("nexus", "taira")):
-            source, intent = self.vectors[ledger]
+    def test_neither_data_model_accepts_the_format_of_the_other(self):
+        for source, intent, frame in self.vectors.values():
+            other = wire.MODEL4 if frame is wire.MODEL5 else wire.MODEL5
             with self.assertRaises(ValueError):
                 wire.verify_framing(source, intent, other)
 

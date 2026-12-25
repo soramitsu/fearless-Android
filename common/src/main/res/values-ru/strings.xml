@@ -1847,6 +1847,10 @@
   <string name="iroha_connect_waiting_requests">Подключено. Запросы dApp появятся здесь.</string>
   <string name="iroha_connect_review_transfer">Запрос на перевод</string>
   <string name="iroha_connect_review_contract_calls">Запрос на вызов контракта</string>
+  <string name="iroha_connect_review_bridge">Запрос на перевод через мост</string>
+  <string name="iroha_connect_review_bridge_network">В сеть</string>
+  <string name="iroha_connect_review_bridge_recipient">Получатель в TON Testnet</string>
+  <string name="iroha_connect_review_bridge_revision">Ревизия маршрута моста</string>
   <string name="iroha_connect_review_scope">Область актива</string>
   <string name="iroha_connect_review_max_fee">Максимальная комиссия</string>
   <string name="iroha_connect_review_fee_sponsor">Спонсор комиссии</string>
