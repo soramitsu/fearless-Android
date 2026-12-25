@@ -2,8 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 4.3.11 (246)
 
+- Buy lists supported assets and lets you copy the full wallet address before opening MoonPay.
+- Receive shows the new Fearless badge in payment QR codes.
 - SORA Taira Testnet works again. The network is back on its ledger from before 22 December 2026, so the wallet shows
   its earlier Taira address (`testuﾛ1…`) again. Your words and other addresses are the same.
 - Approve a transfer of XOR from Taira to TON Testnet that test.tonswap.org asks for with Iroha Connect. The wallet shows

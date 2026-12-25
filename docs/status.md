@@ -1,3 +1,8 @@
+## Android 4.3.11 (246) — 26 December 2026
+
+[Build 246](releases/4.3.11.md#build-246) includes the Taira, bridge, Buy and QR changes below.
+Build 245 reached Open testing on 24 December. Room remains at version 84.
+
 ## Android Buy without a MoonPay key — 25 December 2026
 
 A build without a MoonPay key closed itself when the user chose "Copy address and continue" ("Invalid MoonPay public key"). The build reads both keys as optional, and a local debug build has none. `WalletFeatureModule` now registers MoonPay only when the build has its key. Without one the app offers no Buy, as for any provider that is not registered: Buy on Home lists nothing, no token has a Buy button, and the address sheet does not appear.
