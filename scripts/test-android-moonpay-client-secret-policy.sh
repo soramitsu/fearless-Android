@@ -203,6 +203,24 @@ register_first_provider 'RampProvider(host = BuildConfig.RAMP_HOST, apiToken = B
 expect_rejected "Ramp registered again without a review"
 
 make_fixture
+register_first_provider 'CoinbaseProvider(host = BuildConfig.COINBASE_HOST, appId = BuildConfig.COINBASE_APP_ID)'
+expect_rejected "Coinbase registered again without a review"
+
+drop_key_check() {
+  local module="$TMP/fixture/feature-wallet-impl/src/main/java/jp/co/soramitsu/wallet/impl/di/WalletFeatureModule.kt"
+
+  perl -0pi -e 's/\Q.takeIf { BuildConfig.MOONPAY_PUBLIC_KEY.isNotBlank() }.orEmpty()\E//' "$module"
+  [[ "$(grep -cF 'MOONPAY_PUBLIC_KEY.isNotBlank()' "$module")" == "0" ]] || {
+    echo "[moonpay-client-policy-test][error] the fixture kept the key check" >&2
+    exit 1
+  }
+}
+
+make_fixture
+drop_key_check
+expect_rejected "MoonPay registered without its key check"
+
+make_fixture
 printf '%s\n' '// unreviewed crypto change' >> "$TMP/fixture/runtime-utils/src/main/java/jp/co/soramitsu/fearless_utils/encrypt/Ext.kt"
 expect_rejected "imported HMAC utility changed after exact-source review"
 
@@ -211,9 +229,9 @@ expect_rejected "imported HMAC utility changed after exact-source review"
     echo "[moonpay-client-policy-test][error] expected 1 positive case; got $positive_count" >&2
     exit 1
   }
-[[ "$negative_count" == "20" ]] ||
+[[ "$negative_count" == "22" ]] ||
   {
-    echo "[moonpay-client-policy-test][error] expected 20 negative cases; got $negative_count" >&2
+    echo "[moonpay-client-policy-test][error] expected 22 negative cases; got $negative_count" >&2
     exit 1
   }
 
