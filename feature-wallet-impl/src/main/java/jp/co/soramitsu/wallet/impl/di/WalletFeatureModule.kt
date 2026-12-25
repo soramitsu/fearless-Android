@@ -730,6 +730,9 @@ class WalletFeatureModule {
      *   `RampProvider(host = BuildConfig.RAMP_HOST, apiToken = BuildConfig.RAMP_TOKEN)`.
      * - `CoinbaseProvider`: Coinbase's page refuses to start without a `sessionToken`, which only a server that holds
      *   the Coinbase credentials can request. Register it when Fearless has one and the link carries its token.
+     * - `MoonPayProvider` is registered only when the build has its publishable key. MoonPay's link cannot be built
+     *   without one, and the app closed when it tried. A build without the key offers no Buy, as for any provider that
+     *   is not registered. While MoonPay is the only entry, the check covers the whole list.
      */
     @Provides
     fun provideBuyTokenIntegration(): BuyTokenRegistry {
@@ -739,7 +742,7 @@ class WalletFeatureModule {
                     host = BuildConfig.MOONPAY_HOST,
                     publicKey = BuildConfig.MOONPAY_PUBLIC_KEY
                 )
-            )
+            ).takeIf { BuildConfig.MOONPAY_PUBLIC_KEY.isNotBlank() }.orEmpty()
         )
     }
 

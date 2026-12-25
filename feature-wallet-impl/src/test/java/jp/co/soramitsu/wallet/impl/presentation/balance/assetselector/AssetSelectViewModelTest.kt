@@ -324,6 +324,18 @@ class AssetSelectViewModelTest {
     }
 
     @Test
+    fun `buy purpose lists nothing when no provider is registered, as in a build without the MoonPay key`() = runTest {
+        val assets = listOf(walletAsset(dot, free = BigInteger.TEN), walletAsset(hubDot, free = BigInteger.TEN))
+        val buy = viewModel(bundle(AssetSelectFragment.KEY_PURPOSE to AssetSelectPurpose.BUY.name), assets, BuyTokenRegistry(emptyList()))
+        val receive = viewModel(bundle(AssetSelectFragment.KEY_PURPOSE to AssetSelectPurpose.RECEIVE.name), assets, BuyTokenRegistry(emptyList()))
+        advanceUntilIdle()
+
+        assertTrue(buy.state.value.assets.isEmpty())
+        assertTrue(buy.state.value.hiddenAssets.isEmpty())
+        assertEquals(2, receive.state.value.assets.size)
+    }
+
+    @Test
     fun `selecting returns the exact chain and asset`() = runTest {
         val viewModel = viewModel(
             sendBundle(),
@@ -350,7 +362,11 @@ class AssetSelectViewModelTest {
 
     private fun bundle(vararg values: Pair<String, Any?>) = SavedStateHandle(mapOf(*values))
 
-    private fun viewModel(savedStateHandle: SavedStateHandle, assets: List<AssetWithStatus>): AssetSelectViewModel {
+    private fun viewModel(
+        savedStateHandle: SavedStateHandle,
+        assets: List<AssetWithStatus>,
+        buyTokenRegistry: BuyTokenRegistry = BuyTokenRegistry(listOf(MoonPayProvider(host = "buy.moonpay.com", publicKey = "key")))
+    ): AssetSelectViewModel {
         val walletInteractor = mockk<WalletInteractor>(relaxed = true)
         val chainInteractor = mockk<ChainInteractor>()
         every { walletInteractor.assetsFlow() } returns flowOf(assets)
@@ -366,7 +382,7 @@ class AssetSelectViewModelTest {
             sharedSendState = sharedSendState,
             portfolioVisibility = bundledPortfolioVisibility(),
             sendPausePolicy = SendPausePolicy({ true }, { true }) { error("The picker does not submit transfers") },
-            buyTokenRegistry = BuyTokenRegistry(listOf(MoonPayProvider(host = "buy.moonpay.com", publicKey = "key"))),
+            buyTokenRegistry = buyTokenRegistry,
             portfolioPreferences = PortfolioPresentationPreferences(preferences)
         )
     }

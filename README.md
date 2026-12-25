@@ -33,6 +33,7 @@ MOONPAY_PRODUCTION_PUBLIC_KEY=stub
 ```
 
 MoonPay purchases require valid keys; stub keys let you build and use the other parts of the application.
+A build without a key offers no Buy.
 The Android artifact accepts only MoonPay publishable keys. It intentionally
 does not prefill `walletAddress`, because MoonPay requires that parameter to be
 signed by a backend-held API secret. Never add a MoonPay secret or client-side

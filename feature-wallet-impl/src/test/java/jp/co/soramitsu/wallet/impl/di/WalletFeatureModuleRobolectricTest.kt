@@ -6,6 +6,7 @@ import io.mockk.mockkClass
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
+import jp.co.soramitsu.feature_wallet_impl.BuildConfig
 import jp.co.soramitsu.wallet.impl.data.buyToken.MoonPayProvider
 import jp.co.soramitsu.wallet.impl.presentation.send.SendSharedState
 import jp.co.soramitsu.wallet.impl.presentation.transaction.filter.HistoryFiltersProvider
@@ -47,11 +48,13 @@ class WalletFeatureModuleRobolectricTest {
         assertEquals(emptyList<String>(), failures)
     }
 
+    /** The key is a constant of the build, so each build shows one of the two cases. A build without it has no MoonPay. */
     @Test
-    fun buyIntegrationRegistersMoonPayAndLeavesRampAndCoinbaseOut() {
+    fun buyIntegrationRegistersMoonPayOnlyWithItsKeyAndLeavesRampAndCoinbaseOut() {
         val providers: List<Class<*>> = module.provideBuyTokenIntegration().availableProviders.map { it.javaClass }
+        val expected: List<Class<*>> = if (BuildConfig.MOONPAY_PUBLIC_KEY.isBlank()) emptyList() else listOf(MoonPayProvider::class.java)
 
-        assertEquals(listOf<Class<*>>(MoonPayProvider::class.java), providers)
+        assertEquals("MoonPay key present: ${BuildConfig.MOONPAY_PUBLIC_KEY.isNotBlank()}", expected, providers)
     }
 
     @Test

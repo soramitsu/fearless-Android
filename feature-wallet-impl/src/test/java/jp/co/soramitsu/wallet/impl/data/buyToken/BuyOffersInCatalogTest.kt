@@ -9,6 +9,7 @@ import io.mockk.coEvery
 import io.mockk.mockk
 import java.io.File
 import jp.co.soramitsu.core.models.Asset
+import jp.co.soramitsu.feature_wallet_impl.BuildConfig
 import jp.co.soramitsu.runtime.multiNetwork.ChainRegistry
 import jp.co.soramitsu.runtime.multiNetwork.chain.mapChainLocalToChain
 import jp.co.soramitsu.runtime.multiNetwork.chain.mapChainToChainLocal
@@ -17,28 +18,41 @@ import jp.co.soramitsu.runtime.multiNetwork.chain.model.polkadotChainId
 import jp.co.soramitsu.runtime.multiNetwork.chain.remote.model.ChainRemote
 import jp.co.soramitsu.runtime.multiNetwork.chain.toChain
 import jp.co.soramitsu.wallet.impl.di.WalletFeatureModule
+import jp.co.soramitsu.wallet.impl.domain.model.BuyTokenRegistry
 import jp.co.soramitsu.wallet.impl.presentation.balance.assetActions.buy.BuyMixinProvider
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 
-/** Who sells the tokens of the shipped network lists, as the app's own provider registry answers. */
+/**
+ * Who sells the tokens of the shipped network lists. The app registers MoonPay only when the build has its publishable
+ * key, and the key is a constant of the build. [thisBuild] is what the app's own module registers here. [withKey] is the
+ * same registry when this build has the key, and otherwise MoonPay as a build with the key registers it.
+ */
 class BuyOffersInCatalogTest {
 
     @get:Rule
     val instantTaskExecutorRule = InstantTaskExecutorRule()
 
-    private val registry = WalletFeatureModule().provideBuyTokenIntegration()
+    private val hasMoonPayKey = BuildConfig.MOONPAY_PUBLIC_KEY.isNotBlank()
+    private val thisBuild = WalletFeatureModule().provideBuyTokenIntegration()
+    private val withKey = if (hasMoonPayKey) {
+        thisBuild
+    } else {
+        BuyTokenRegistry(listOf(MoonPayProvider(host = BuildConfig.MOONPAY_HOST, publicKey = "pk_test_public")))
+    }
+    private val bothCases = listOf(thisBuild, withKey)
     private val published = "../remote-config/production/chains/v13/chains.json"
     private val bundled = "../runtime/src/main/assets/local_chains.json"
 
-    private fun offers(asset: Asset): List<String> = registry.availableProviders(asset).map { it.name }
+    private fun offers(asset: Asset, registry: BuyTokenRegistry = withKey): List<String> = registry.availableProviders(asset).map { it.name }
 
-    private fun mixinFor(asset: Asset) = BuyMixinProvider(
+    private fun mixinFor(asset: Asset, registry: BuyTokenRegistry = withKey) = BuyMixinProvider(
         registry,
         mockk<ChainRegistry> { coEvery { getAsset(asset.chainId, asset.id) } returns asset }
     )
@@ -68,7 +82,7 @@ class BuyOffersInCatalogTest {
     @Test
     fun `ramp is offered for no token of either list`() {
         listOf(published, bundled).forEach { path ->
-            val offered = (assetsWithASeller(path) + relayDot(path, "ramp")).filter { "Ramp" in offers(it) }
+            val offered = (assetsWithASeller(path) + relayDot(path, "ramp")).filter { asset -> bothCases.any { "Ramp" in offers(asset, it) } }
 
             assertEquals(path, emptyList<String>(), offered.map { "${it.chainName} ${it.symbol}" })
         }
@@ -79,7 +93,9 @@ class BuyOffersInCatalogTest {
         listOf(published, bundled).forEach { path ->
             val rampOnly = assetsWithASeller(path).filter { it.purchaseProviders == listOf("ramp") }
 
-            (rampOnly + relayDot(path, "ramp")).forEach { assertFalse("${it.chainName} ${it.symbol}", mixinFor(it).isBuyEnabled(it.chainId, it.id)) }
+            (rampOnly + relayDot(path, "ramp")).forEach { asset ->
+                bothCases.forEach { assertFalse("${asset.chainName} ${asset.symbol}", mixinFor(asset, it).isBuyEnabled(asset.chainId, asset.id)) }
+            }
         }
     }
 
@@ -89,7 +105,9 @@ class BuyOffersInCatalogTest {
             val ksm = networks(path).filter { "\"ksm\"" in it.toString().lowercase() }.flatMap(::assetsOf).filter { it.symbol.lowercase() == "ksm" }
 
             assertTrue(path, ksm.any { it.chainId == kusamaChainId })
-            ksm.forEach { assertFalse("$path ${it.chainName}", mixinFor(it).isBuyEnabled(it.chainId, it.id)) }
+            ksm.forEach { asset ->
+                bothCases.forEach { assertFalse("$path ${asset.chainName}", mixinFor(asset, it).isBuyEnabled(asset.chainId, asset.id)) }
+            }
         }
     }
 
@@ -127,6 +145,23 @@ class BuyOffersInCatalogTest {
         assertEquals(listOf("Moonpay"), offers(relayDot(published, "newseller", "moonpay", "ramp", "coinbase")))
         assertEquals(listOf("Moonpay"), offers(relayDot(published, "moonpay", "newseller")))
         assertEquals(emptyList<String>(), offers(relayDot(published, "newseller")))
+    }
+
+    /**
+     * MoonPay's link cannot be built without the key, and the app closed when it tried ("Invalid MoonPay public key").
+     * Such a build registers nothing, so no token of either list has a Buy button and nothing leads to the link.
+     */
+    @Test
+    fun `a build without the moonpay key offers no token of either list`(): Unit = runBlocking {
+        assumeTrue("this build has a MoonPay key", !hasMoonPayKey)
+
+        assertEquals(emptyList<BuyTokenRegistry.Provider<*>>(), thisBuild.availableProviders)
+        listOf(published, bundled).forEach { path ->
+            val sold = assetsWithASeller(path) + relayDot(path) + relayDot(path, "moonpay", "ramp", "coinbase")
+
+            assertEquals(path, emptyList<String>(), sold.filter { offers(it, thisBuild).isNotEmpty() }.map { "${it.chainName} ${it.symbol}" })
+            sold.forEach { assertFalse("$path ${it.chainName} ${it.symbol}", mixinFor(it, thisBuild).isBuyEnabled(it.chainId, it.id)) }
+        }
     }
 
     private companion object {

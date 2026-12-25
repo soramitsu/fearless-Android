@@ -1,8 +1,14 @@
+## Android Buy without a MoonPay key — 25 December 2026
+
+A build without a MoonPay key closed itself when the user chose "Copy address and continue" ("Invalid MoonPay public key"). The build reads both keys as optional, and a local debug build has none. `WalletFeatureModule` now registers MoonPay only when the build has its key. Without one the app offers no Buy, as for any provider that is not registered: Buy on Home lists nothing, no token has a Buy button, and the address sheet does not appear.
+
+The policy script pins the provider list, so it refuses this change until the new list has been reviewed and pinned.
+
 ## Android Buy without Ramp — 24 December 2026
 
 Buy no longer offers Ramp. Ramp rejects the host token that the app was built with ("Invalid host API key"), so its page sold nothing. `RampProvider` and its keys stay in the code, and `WalletFeatureModule` does not register it until Ramp issues a working token. The policy script pins that list and refuses Ramp without a new review.
 
-The network lists still name `ramp`. A token that names only Ramp, such as KSM on Kusama Asset Hub, now has no Buy button, and Buy on Home opens its details. DOT on the Polkadot relay chain still opens MoonPay. A provider name that the app does not know does not remove the known ones; this was already so and now has a test.
+The network lists still name `ramp`. A token that names only Ramp, such as KSM on Kusama Asset Hub, now has no Buy button, and Buy on Home does not list it. DOT on the Polkadot relay chain still opens MoonPay. A provider name that the app does not know does not remove the known ones; this was already so and now has a test.
 
 ## Android Buy without Coinbase — 24 December 2026
 
