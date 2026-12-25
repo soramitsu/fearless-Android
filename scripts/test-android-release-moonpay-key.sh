@@ -2,8 +2,9 @@
 set -euo pipefail
 
 # The wallet registers MoonPay only when the build has its publishable key, so a release artifact must not be
-# built without MOONPAY_PRODUCTION_PUBLIC_KEY. These cases resolve real task graphs as dry runs: the release
-# bundle stops before any task runs when the key is missing, and debug builds and the release unit tests do not.
+# built without MOONPAY_PRODUCTION_PUBLIC_KEY, nor with a value that is not a live publishable key (pk_live_...).
+# These cases resolve real task graphs as dry runs: the release bundle stops before any task runs when the key
+# is missing, a placeholder, a test key or another kind of key. Debug builds and the release unit tests do not stop.
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 mkdir -p "$ROOT_DIR/build/test-tmp"
@@ -33,24 +34,34 @@ expect_success() {
     sed -n '1,180p' "$output" >&2
     fail "$label was refused"
   }
-  if grep -Fq "$key_diagnostic" "$output"; then
-    fail "$label printed the missing-key diagnostic"
+  if grep -Fq -e "$key_diagnostic" -e "$kind_diagnostic" "$output"; then
+    fail "$label printed a key diagnostic"
   fi
   positive_count=$((positive_count + 1))
 }
 
+# expect_failure <label> <text the refusal must hold> <second text, or ""> <command...>
 expect_failure() {
   local label="$1"
-  shift
+  local expected="$2"
+  local expected_kind="$3"
+  shift 3
   local output="$tmp_dir/failure-$negative_count.log"
 
   if "$@" > "$output" 2>&1; then
     fail "$label unexpectedly succeeded"
   fi
-  grep -Fq "$key_diagnostic" "$output" || {
+  grep -Fq "$expected" "$output" || {
     sed -n '1,180p' "$output" >&2
     fail "$label omitted its fail-closed diagnostic"
   }
+  if [[ -n "$expected_kind" ]]; then
+    grep -Fq "$expected_kind" "$output" ||
+      fail "$label did not say what the value looks like: $expected_kind"
+  fi
+  if grep -Fq "$refused_value_marker" "$output"; then
+    fail "$label printed the refused value"
+  fi
   negative_count=$((negative_count + 1))
 }
 
@@ -58,6 +69,9 @@ cd "$ROOT_DIR"
 
 wallet_module="feature-wallet-impl/src/main/java/jp/co/soramitsu/wallet/impl/di/WalletFeatureModule.kt"
 key_diagnostic="MOONPAY_PRODUCTION_PUBLIC_KEY is required whenever the resolved task graph can produce a"
+kind_diagnostic="MOONPAY_PRODUCTION_PUBLIC_KEY must be a live publishable key (pk_live_...) whenever the"
+# Every refused value below holds this text, and no refusal may print it.
+refused_value_marker="refused_value_marker"
 
 # The app half of the rule: without a key the provider is not registered, so nothing can ask for its link.
 require_text "$wallet_module" \
@@ -74,6 +88,12 @@ require_text app/build.gradle \
   "$key_diagnostic"
 require_text app/build.gradle \
   "release artifact: without it the app would offer no Buy."
+require_text app/build.gradle \
+  "$kind_diagnostic"
+require_text app/build.gradle \
+  'def liveKey = releaseBuyKey ==~ /pk_live_[^\s"\\\p{Cntrl}]+/ && releaseBuyKey.length() <= 256'
+require_text app/build.gradle \
+  '        validateReleaseBuyKey()'
 # The workflow stubs must stay non-blank, or the guard would stop every release task graph there.
 require_text .github/workflows/android-ci.yml \
   "MOONPAY_TEST_PUBLIC_KEY: pk_test_ci_stub"
@@ -127,33 +147,64 @@ expect_success \
 
 expect_failure \
   "release bundle without a key" \
+  "$key_diagnostic" "" \
   "${release_bundle[@]}" \
   ./gradlew :app:bundleRelease "${dry_run[@]}"
 expect_failure \
   "release bundle with an empty key" \
+  "$key_diagnostic" "" \
   "${release_bundle[@]}" \
   MOONPAY_PRODUCTION_PUBLIC_KEY= \
   ./gradlew :app:bundleRelease "${dry_run[@]}"
 expect_failure \
   "release bundle with a blank key" \
+  "$key_diagnostic" "" \
   "${release_bundle[@]}" \
   MOONPAY_PRODUCTION_PUBLIC_KEY='  ' \
   ./gradlew :app:bundleRelease "${dry_run[@]}"
 expect_failure \
   "release bundle with an empty quoted key" \
+  "$key_diagnostic" "" \
   "${release_bundle[@]}" \
   MOONPAY_PRODUCTION_PUBLIC_KEY='""' \
   ./gradlew :app:bundleRelease "${dry_run[@]}"
 expect_failure \
   "release bundle with only the test key" \
+  "$key_diagnostic" "" \
   "${release_bundle[@]}" \
   MOONPAY_TEST_PUBLIC_KEY=pk_test_ci_stub \
   ./gradlew :app:bundleRelease "${dry_run[@]}"
 
+# A value is there, but it is not a live publishable key. The refusal says what it looks like.
+expect_failure \
+  "release bundle with a placeholder" \
+  "$kind_diagnostic" "The value given looks like a placeholder." \
+  "${release_bundle[@]}" \
+  MOONPAY_PRODUCTION_PUBLIC_KEY=stub_refused_value_marker \
+  ./gradlew :app:bundleRelease "${dry_run[@]}"
+expect_failure \
+  "release bundle with a test key as the production key" \
+  "$kind_diagnostic" "The value given looks like a test key (pk_test_)." \
+  "${release_bundle[@]}" \
+  MOONPAY_PRODUCTION_PUBLIC_KEY=pk_test_refused_value_marker \
+  ./gradlew :app:bundleRelease "${dry_run[@]}"
+expect_failure \
+  "release bundle with a server-side key" \
+  "$kind_diagnostic" "The value given looks like a secret key (sk_), which must never be in the app." \
+  "${release_bundle[@]}" \
+  MOONPAY_PRODUCTION_PUBLIC_KEY=sk_live_refused_value_marker \
+  ./gradlew :app:bundleRelease "${dry_run[@]}"
+expect_failure \
+  "release bundle with a live key that has a space" \
+  "$kind_diagnostic" "The value given looks like a live key that is cut short, too long, or has a space" \
+  "${release_bundle[@]}" \
+  MOONPAY_PRODUCTION_PUBLIC_KEY='pk_live_refused_value_marker with_a_space' \
+  ./gradlew :app:bundleRelease "${dry_run[@]}"
+
 [[ "$positive_count" == "3" ]] ||
   fail "expected 3 positive cases; got $positive_count"
-[[ "$negative_count" == "5" ]] ||
-  fail "expected 5 negative cases; got $negative_count"
+[[ "$negative_count" == "9" ]] ||
+  fail "expected 9 negative cases; got $negative_count"
 
 echo \
   "[android-release-moonpay-key-test] $positive_count positive + $negative_count negative task-graph cases passed"

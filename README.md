@@ -28,13 +28,16 @@ To build Fearless Wallet Android project, you need to provide several keys eithe
 
 ### Moonpay properties
 ```
-MOONPAY_TEST_PUBLIC_KEY=stub
-MOONPAY_PRODUCTION_PUBLIC_KEY=stub
+MOONPAY_TEST_PUBLIC_KEY=pk_test_...
+MOONPAY_PRODUCTION_PUBLIC_KEY=pk_live_...
 ```
 
-MoonPay purchases require valid keys; stub keys let you build and use the other parts of the application.
-A build without a key offers no Buy. A release artifact cannot be built without
-`MOONPAY_PRODUCTION_PUBLIC_KEY`: the build stops before any task runs.
+MoonPay purchases require valid keys. Both are optional for a debug build: leave them out, and the build
+offers no Buy while the other parts of the application work. Do not set a placeholder such as `stub`. The
+app would then offer Buy and open MoonPay with the placeholder as its key.
+A release artifact needs `MOONPAY_PRODUCTION_PUBLIC_KEY`, and it must be a live publishable key
+(`pk_live_...`). The build stops before any task runs when the key is missing, a placeholder, a test key
+(`pk_test_...`) or a secret key (`sk_...`).
 The Android artifact accepts only MoonPay publishable keys. It intentionally
 does not prefill `walletAddress`, because MoonPay requires that parameter to be
 signed by a backend-held API secret. Never add a MoonPay secret or client-side

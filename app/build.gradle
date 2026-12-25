@@ -693,6 +693,44 @@ tasks.matching { task -> task.name == "bundleRelease" }.configureEach {
     }
 }
 
+// The wallet registers MoonPay only when the build has its publishable key (provideBuyTokenIntegration).
+// A release built without one would reach users with no Buy at all, and one built with a placeholder or a
+// test key would offer a Buy that opens a page which sells nothing. A release artifact therefore needs a
+// live publishable key. This reads the value that the release variant compiles in. It is a Java string
+// literal, so its outer quotes are not part of the key. The key is never printed. Debug builds and the
+// release unit tests may run without a key.
+def validateReleaseBuyKey = {
+    def compiledKey = project(":feature-wallet-impl").android.buildTypes.getByName("release")
+        .buildConfigFields["MOONPAY_PUBLIC_KEY"]?.value?.toString() ?: ""
+    def releaseBuyKey = compiledKey.replaceFirst(/^"/, "").replaceFirst(/"$/, "")
+    def shownKind = releaseBuyKey.trim()
+    if (shownKind.isEmpty()) {
+        throw new GradleException(
+            "MOONPAY_PRODUCTION_PUBLIC_KEY is required whenever the resolved task graph can produce a " +
+                "release artifact: without it the app would offer no Buy. Set it in the environment or " +
+                "in local.properties."
+        )
+    }
+    // The app refuses a key with control characters or more than 256 characters when it builds the link.
+    def liveKey = releaseBuyKey ==~ /pk_live_[^\s"\\\p{Cntrl}]+/ && releaseBuyKey.length() <= 256
+    if (!liveKey) {
+        def looksLike = "a placeholder"
+        if (shownKind.startsWith("pk_test_")) {
+            looksLike = "a test key (pk_test_)"
+        } else if (shownKind.startsWith("sk_")) {
+            looksLike = "a secret key (sk_), which must never be in the app"
+        } else if (shownKind.startsWith("pk_live_")) {
+            looksLike = "a live key that is cut short, too long, or has a space, a quote or another character " +
+                "that a key cannot have"
+        }
+        throw new GradleException(
+            "MOONPAY_PRODUCTION_PUBLIC_KEY must be a live publishable key (pk_live_...) whenever the " +
+                "resolved task graph can produce a release artifact. The value given looks like " +
+                looksLike + ". It is not printed here."
+        )
+    }
+}
+
 gradle.taskGraph.whenReady { taskGraph ->
     def appTasks = taskGraph.allTasks.findAll { task -> task.project == project }
     def resolvedIasTasks = appTasks.findAll { task ->
@@ -793,20 +831,8 @@ gradle.taskGraph.whenReady { taskGraph ->
         validateReleaseSigning()
     }
 
-    // The wallet registers MoonPay only when the build has its publishable key (provideBuyTokenIntegration),
-    // so a release built without one would reach users with no Buy at all. This reads the value that the
-    // release variant compiles in, so a blank or empty quoted value counts as missing. Debug builds and the
-    // release unit tests may run without a key.
     if (!releaseArtifactTasks.isEmpty()) {
-        def releaseBuyKey = project(":feature-wallet-impl").android.buildTypes.getByName("release")
-            .buildConfigFields["MOONPAY_PUBLIC_KEY"]?.value?.toString()
-        if (releaseBuyKey == null || releaseBuyKey.replace('"', '').trim().isEmpty()) {
-            throw new GradleException(
-                "MOONPAY_PRODUCTION_PUBLIC_KEY is required whenever the resolved task graph can produce a " +
-                    "release artifact: without it the app would offer no Buy. Set it in the environment or " +
-                    "in local.properties."
-            )
-        }
+        validateReleaseBuyKey()
     }
 }
 
