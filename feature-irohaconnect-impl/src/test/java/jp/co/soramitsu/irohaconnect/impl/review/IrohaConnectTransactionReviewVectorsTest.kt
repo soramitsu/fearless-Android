@@ -103,9 +103,10 @@ class IrohaConnectTransactionReviewVectorsTest {
 
     @Test
     fun shouldRefuseEveryPayloadOfAnotherLedger() {
-        for (to in WebVectors.ledgers) for (from in WebVectors.recorded) {
-            if (from === to) continue
-            assertForeignPayloadsRefused(from, to)
+        for (to in WebVectors.ledgers) {
+            for (from in WebVectors.recorded - to) {
+                assertForeignPayloadsRefused(from, to)
+            }
         }
     }
 

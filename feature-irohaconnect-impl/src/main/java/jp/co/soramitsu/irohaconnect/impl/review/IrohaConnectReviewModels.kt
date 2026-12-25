@@ -95,10 +95,9 @@ private const val MAX_CLOCK_SKEW_MS = 30_000L
 internal fun IrohaConnectTransactionReview.approvalDeadline(now: Long, windowMs: Long): Long? {
     val localDeadline = now + windowMs
     if (kind != IrohaConnectTransactionReview.Kind.BRIDGE) return localDeadline
-    val created = creationTimeMs.toLongOrNull()
-    val lifetime = ttlMs?.toLongOrNull()
-    if (created == null || created !in 1..(now + MAX_CLOCK_SKEW_MS) || lifetime == null || lifetime !in 1..MAX_BRIDGE_TTL_MS) {
-        return null
-    }
+    val created = creationTimeMs.toLongOrNull() ?: 0L
+    val lifetime = ttlMs?.toLongOrNull() ?: 0L
+    val latestCreation = now + MAX_CLOCK_SKEW_MS
+    if (created !in 1..latestCreation || lifetime !in 1..MAX_BRIDGE_TTL_MS) return null
     return minOf(localDeadline, created + lifetime).takeIf { it > now }
 }
