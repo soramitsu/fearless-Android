@@ -31,6 +31,7 @@ procedure.
   `bash scripts/test-android-play-release-guards.sh`,
   `bash scripts/test-android-release-aab-signer.sh`,
   `bash scripts/test-android-unsigned-release-build.sh`,
+  `bash scripts/test-android-release-moonpay-key.sh`,
   `bash scripts/test-android-internal-app-sharing.sh`,
   `bash scripts/test-android-release-source-binding.sh`,
   `bash scripts/test-android-release-source-tree.sh`,

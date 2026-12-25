@@ -66,6 +66,7 @@ This document standardizes how we cut beta and stable releases for Fearless Andr
   - `bash scripts/test-android-play-release-verifier-snapshot.sh`
   - `bash scripts/test-android-release-aab-signer.sh`
   - `bash scripts/test-android-unsigned-release-build.sh`
+  - `bash scripts/test-android-release-moonpay-key.sh`
   - `bash scripts/test-android-internal-app-sharing.sh`
   - `bash scripts/test-android-release-build-log.sh`
   - `bash scripts/test-android-google-drive-web-client.sh`

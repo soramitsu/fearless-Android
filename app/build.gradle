@@ -792,6 +792,22 @@ gradle.taskGraph.whenReady { taskGraph ->
     if (!releaseArtifactTasks.isEmpty() && !unsignedReleaseBuild) {
         validateReleaseSigning()
     }
+
+    // The wallet registers MoonPay only when the build has its publishable key (provideBuyTokenIntegration),
+    // so a release built without one would reach users with no Buy at all. This reads the value that the
+    // release variant compiles in, so a blank or empty quoted value counts as missing. Debug builds and the
+    // release unit tests may run without a key.
+    if (!releaseArtifactTasks.isEmpty()) {
+        def releaseBuyKey = project(":feature-wallet-impl").android.buildTypes.getByName("release")
+            .buildConfigFields["MOONPAY_PUBLIC_KEY"]?.value?.toString()
+        if (releaseBuyKey == null || releaseBuyKey.replace('"', '').trim().isEmpty()) {
+            throw new GradleException(
+                "MOONPAY_PRODUCTION_PUBLIC_KEY is required whenever the resolved task graph can produce a " +
+                    "release artifact: without it the app would offer no Buy. Set it in the environment or " +
+                    "in local.properties."
+            )
+        }
+    }
 }
 
 tasks.register("verifyInternalAppSharingConfiguration") {

@@ -1,3 +1,7 @@
+## MoonPay key in release builds — 25 December 2026
+
+Review the new provider list in `provideBuyTokenIntegration` (MoonPay only when the build has its key) and pin it in the policy script. The build step of `android-release.yml` does not pass `MOONPAY_PRODUCTION_PUBLIC_KEY`, so it now stops there; pass the key if that workflow is used again. Run `bash scripts/test-android-release-moonpay-key.sh` with the other release guard tests.
+
 ## Coinbase in Buy — 24 December 2026
 
 Coinbase needs a Fearless server that requests a `sessionToken` for each purchase with the Coinbase credentials and the user's address. When it exists, add the token to the link in `CoinbaseProvider`, register the provider in `provideBuyTokenIntegration`, pin the new list in the policy script, and check on a device that KSM and ETH reach a quote.

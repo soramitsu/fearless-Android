@@ -2,7 +2,7 @@
 
 A build without a MoonPay key closed itself when the user chose "Copy address and continue" ("Invalid MoonPay public key"). The build reads both keys as optional, and a local debug build has none. `WalletFeatureModule` now registers MoonPay only when the build has its key. Without one the app offers no Buy, as for any provider that is not registered: Buy on Home lists nothing, no token has a Buy button, and the address sheet does not appear.
 
-The policy script pins the provider list, so it refuses this change until the new list has been reviewed and pinned.
+A release artifact needs `MOONPAY_PRODUCTION_PUBLIC_KEY`. `:app:bundleRelease` and the other release artifact tasks stop before any task runs when it is missing or blank. Debug builds and the release unit tests still run without a key. `scripts/test-android-release-moonpay-key.sh` checks this with real task graphs. The policy script pins the provider list, so it refuses this change until the new list has been reviewed and pinned.
 
 ## Android Buy without Ramp — 24 December 2026
 
