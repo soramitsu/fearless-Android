@@ -86,6 +86,22 @@ class IrohaConnectBridgeReviewTest {
     }
 
     @Test
+    fun shouldLimitApprovalToAFreshShortLivedBridgeTransfer() {
+        val review = IrohaConnectTransactionReviewer.review(payload, taira).review
+        val created = review.creationTimeMs.toLong()
+        val window = 120_000L
+        assertEquals(created + window, review.approvalDeadline(created + window - 1, window))
+        assertNull(review.approvalDeadline(created + window, window))
+        assertNull(review.approvalDeadline(created - 30_001, window))
+        assertEquals(created + window - 30_000, review.approvalDeadline(created - 30_000, window))
+        assertEquals(created + window, review.copy(ttlMs = "3600000").approvalDeadline(created, window))
+        for (invalid in listOf(null, "0", "3600001", "18446744073709551615")) {
+            assertNull(review.copy(ttlMs = invalid).approvalDeadline(created, window))
+        }
+        assertNull(review.copy(creationTimeMs = "18446744073709551615").approvalDeadline(created, window))
+    }
+
+    @Test
     fun shouldRefuseEveryRouteButTheOneToTonTestnet() {
         assertRefused(IrohaConnectTransactionErrorCode.UNSUPPORTED_TRANSACTION, payload("otherRoute"), "the site's other route")
         for (network in (0..255) - TON_TESTNET) {

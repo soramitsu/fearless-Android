@@ -1,6 +1,6 @@
 ## MoonPay key in release builds — 25 December 2026
 
-Review the new provider list in `provideBuyTokenIntegration` (MoonPay only when the build has its key) and pin it in the policy script. The build step of `android-release.yml` does not pass `MOONPAY_PRODUCTION_PUBLIC_KEY`, so it now stops there; pass the live key (`pk_live_...`) if that workflow is used again, as every other way of building a release must. Run `bash scripts/test-android-release-moonpay-key.sh` with the other release guard tests.
+The policy script pins the MoonPay-only list and its key check in `provideBuyTokenIntegration`. The build step of `android-release.yml` does not pass `MOONPAY_PRODUCTION_PUBLIC_KEY`, so it now stops there; pass the live key (`pk_live_...`) if that workflow is used again, as every other way of building a release must. Run `bash scripts/test-android-release-moonpay-key.sh` with the other release guard tests.
 
 ## Coinbase in Buy — 24 December 2026
 

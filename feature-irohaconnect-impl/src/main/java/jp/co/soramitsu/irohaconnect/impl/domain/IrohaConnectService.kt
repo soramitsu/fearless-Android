@@ -24,6 +24,7 @@ import jp.co.soramitsu.irohaconnect.impl.review.IrohaConnectTransactionErrorCode
 import jp.co.soramitsu.irohaconnect.impl.review.IrohaConnectTransactionException
 import jp.co.soramitsu.irohaconnect.impl.review.IrohaConnectTransactionExpectation
 import jp.co.soramitsu.irohaconnect.impl.review.IrohaConnectTransactionReviewer
+import jp.co.soramitsu.irohaconnect.impl.review.approvalDeadline
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -247,6 +248,10 @@ class IrohaConnectService(
             if (signed.publicKeyHex != request.account.publicKeyHex) throw IrohaConnectActionException(IrohaConnectActionError.KEY_MISMATCH)
             action {
                 if (pending !== request || session !== current) throw IrohaConnectActionException(IrohaConnectActionError.NOT_AVAILABLE)
+                if (request.expiresAt <= now()) {
+                    expire(request.requestId)
+                    throw IrohaConnectActionException(IrohaConnectActionError.REQUEST_EXPIRED)
+                }
                 sendEncrypted(IrohaConnectWalletPayload.SignResultOk(IrohaConnectWalletSignature(IrohaKeyAlgorithm.ED25519, signed.signature)))
                 clearPending()
                 publishConnected()
@@ -500,18 +505,24 @@ class IrohaConnectService(
             txBytes.fill(0)
         }
         val createdAt = now()
+        val deadline = reviewed.review.approvalDeadline(createdAt, SIGNING_REQUEST_TTL_MS)
+        if (deadline == null) {
+            reviewed.payloadHash.fill(0)
+            refuse("INVALID_TRANSACTION", "The bridge transfer has an invalid lifetime or has expired.", IrohaConnectNoticeCode.TRANSACTION_INVALID)
+            return
+        }
         val requestId = makeRequestId()
         val timer = scope.launch {
-            delay(SIGNING_REQUEST_TTL_MS)
+            delay(deadline - createdAt)
             events.send(Event.RequestExpired(requestId))
         }
-        pending = PendingSignature(requestId, account, createdAt + SIGNING_REQUEST_TTL_MS, reviewed.payloadHash, timer)
+        pending = PendingSignature(requestId, account, deadline, reviewed.payloadHash, timer)
         publish(
             state.value.copy(
                 phase = IrohaConnectPhase.REQUEST_APPROVAL,
                 failure = null,
                 notice = null,
-                request = IrohaConnectSigningRequest(requestId, account.address, createdAt, createdAt + SIGNING_REQUEST_TTL_MS, reviewed.review)
+                request = IrohaConnectSigningRequest(requestId, account.address, createdAt, deadline, reviewed.review)
             )
         )
     }

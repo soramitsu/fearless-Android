@@ -87,3 +87,18 @@ data class IrohaConnectTransactionExpectation(
     val authority: String,
     val signingPublicKeyHex: String
 )
+
+private const val MAX_BRIDGE_TTL_MS = 3_600_000L
+private const val MAX_CLOCK_SKEW_MS = 30_000L
+
+/** Cut off a bridge request at the earlier of the approval timer and the expiry encoded by the dApp. */
+internal fun IrohaConnectTransactionReview.approvalDeadline(now: Long, windowMs: Long): Long? {
+    val localDeadline = now + windowMs
+    if (kind != IrohaConnectTransactionReview.Kind.BRIDGE) return localDeadline
+    val created = creationTimeMs.toLongOrNull()
+    val lifetime = ttlMs?.toLongOrNull()
+    if (created == null || created !in 1..(now + MAX_CLOCK_SKEW_MS) || lifetime == null || lifetime !in 1..MAX_BRIDGE_TTL_MS) {
+        return null
+    }
+    return minOf(localDeadline, created + lifetime).takeIf { it > now }
+}
