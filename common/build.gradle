@@ -164,7 +164,8 @@ dependencies {
     implementation fileTree(dir: 'libs', include: ['*.jar'])
 
     api project(":core-api")
-    implementation project(':runtime-permission')
+    // askPermissionsSafely exposes RuntimePermission in its public return type.
+    api project(':runtime-permission')
 
     implementation libs.kotlin.stdlib.jdk7
 

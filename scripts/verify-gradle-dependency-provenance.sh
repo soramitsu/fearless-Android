@@ -299,8 +299,8 @@ reviewed_policy_digests = {
     # IrohaConnect v1 added only the in-repo :feature-irohaconnect-api and
     # :feature-irohaconnect-impl includes; repositories and policy unchanged.
     path: "2587ddb2e907f290624e8c4cf561458b5d0a59c7945207d472497d3b42061493",
-    Path(sys.argv[2]): "f9cc5ef8c17933f0ea29483a4346bb312d87e9fd669120ac9bc7419e58a0e78d",
-    Path(sys.argv[3]): "46cac72bd782b6467d7bdaf34b3cede2a6da17a333d7f7902cfecc142e837b0b",
+    Path(sys.argv[2]): "a4e38d2557a4a4d75a7cc26035a2d436f55467d30babb6d784e4ed7c7138103b",
+    Path(sys.argv[3]): "486fb94921285ac232c69084a2eed901ae5991652f0d921cc63c6b887741fad7",
 }
 for reviewed_path, expected_digest in reviewed_policy_digests.items():
     try:
@@ -809,9 +809,9 @@ if len(entries) != len(set(entries)):
 
 required_entries = {
     "com.android.tools.build:gradle:8.10.1=classpath",
-    "org.jetbrains.kotlin:compose-compiler-gradle-plugin:2.1.10=classpath",
-    "org.jetbrains.kotlin:kotlin-gradle-plugin:2.1.10=classpath",
-    "org.jetbrains.kotlin:kotlin-serialization:2.1.10=classpath",
+    "org.jetbrains.kotlin:compose-compiler-gradle-plugin:2.4.21=classpath",
+    "org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.21=classpath",
+    "org.jetbrains.kotlin:kotlin-serialization:2.4.21=classpath",
     "org.jacoco:org.jacoco.core:0.8.12=classpath",
     "org.sonarsource.scanner.gradle:sonarqube-gradle-plugin:3.3=classpath",
 }

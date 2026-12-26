@@ -759,22 +759,22 @@ expect_failure \
 
 fixture="$(make_fixture missing-buildscript-compose-compiler-root)"
 sed -i.bak \
-  '/^org[.]jetbrains[.]kotlin:compose-compiler-gradle-plugin:2[.]1[.]10=classpath$/d' \
+  '/^org[.]jetbrains[.]kotlin:compose-compiler-gradle-plugin:2[.]4[.]21=classpath$/d' \
   "$fixture/buildscript-gradle.lockfile"
 rm "$fixture/buildscript-gradle.lockfile.bak"
 expect_failure \
   "missing reviewed Compose compiler classpath root" \
-  "root buildscript lock omits reviewed classpath roots: org.jetbrains.kotlin:compose-compiler-gradle-plugin:2.1.10=classpath" \
+  "root buildscript lock omits reviewed classpath roots: org.jetbrains.kotlin:compose-compiler-gradle-plugin:2.4.21=classpath" \
   "$fixture"
 
 fixture="$(make_fixture missing-buildscript-kotlin-serialization-root)"
 sed -i.bak \
-  '/^org[.]jetbrains[.]kotlin:kotlin-serialization:2[.]1[.]10=classpath$/d' \
+  '/^org[.]jetbrains[.]kotlin:kotlin-serialization:2[.]4[.]21=classpath$/d' \
   "$fixture/buildscript-gradle.lockfile"
 rm "$fixture/buildscript-gradle.lockfile.bak"
 expect_failure \
   "missing reviewed Kotlin serialization classpath root" \
-  "root buildscript lock omits reviewed classpath roots: org.jetbrains.kotlin:kotlin-serialization:2.1.10=classpath" \
+  "root buildscript lock omits reviewed classpath roots: org.jetbrains.kotlin:kotlin-serialization:2.4.21=classpath" \
   "$fixture"
 
 fixture="$(make_fixture buildscript-firebase-plugin-reintroduced)"
@@ -804,8 +804,8 @@ expect_failure \
 fixture="$(make_fixture buildscript-lock-activation-removed)"
 replace_once \
   "$fixture/build.gradle" \
-  $'    configurations.classpath {\n        resolutionStrategy.activateDependencyLocking()\n    }' \
-  $'    configurations.classpath {\n        resolutionStrategy.deactivateDependencyLocking()\n    }'
+  $'    configurations.classpath {\n        resolutionStrategy.activateDependencyLocking()\n' \
+  $'    configurations.classpath {\n        resolutionStrategy.deactivateDependencyLocking()\n'
 expect_failure \
   "root buildscript lock activation removed" \
   "buildscript classpath dependency locking activation must appear exactly once" \

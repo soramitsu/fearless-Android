@@ -30,6 +30,26 @@ buildscript {
 
     configurations.classpath {
         resolutionStrategy.activateDependencyLocking()
+        // Build tools resolve a separate classpath from the APK and staged bridge.
+        def reviewed = [
+            'com.google.guava:guava': '33.7.2-jre',
+            'org.checkerframework:checker-qual': '3.43.0',
+            'org.apache.commons:commons-compress': '1.28.0',
+            'org.bitbucket.b_c:jose4j': '0.9.7',
+            'org.jdom:jdom2': '2.0.6.1'
+        ]
+        resolutionStrategy.eachDependency { details ->
+            def request = details.requested
+            def version = reviewed[request.group + ':' + request.name]
+            if (request.group == 'org.bouncycastle') version = '1.86'
+            if (request.group == 'io.netty' && request.version?.startsWith('4.1.')) {
+                version = '4.1.139.Final'
+            }
+            if (version) {
+                details.useVersion(version)
+                details.because('Use reviewed build-tool versions with published security fixes')
+            }
+        }
     }
 
     ext {
@@ -72,6 +92,18 @@ apply plugin: "detekt-setup"
 apply plugin: "org.sonarqube"
 
 allprojects {
+    // AGP 8.10.1 embeds R8 8.10.24. Keep generated Kotlin metadata on the reviewed 2.2 line.
+    // The isolated Iroha consumer deliberately checks the older 2.1 API.
+    def kotlinLevel = project.path == ':iroha-sdk-bridge-kotlin-smoke' ?
+            org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_1 :
+            org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_2
+    tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+        compilerOptions {
+            languageVersion = kotlinLevel
+            apiVersion = kotlinLevel
+        }
+    }
+
     if (!gradle.ext.fearlessDependencyProvenanceRequired) {
         repositories {
             google()
@@ -190,8 +222,16 @@ allprojects {
 
     configurations.configureEach { configuration ->
         resolutionStrategy {
-            // add dependency substitution rules
+            // Keep compiler and processor classpaths separate from the Android runtime.
             eachDependency { DependencyResolveDetails details ->
+                if (!resolvesStagedIrohaBridge &&
+                        configuration.name ==~ /(?:debug|release|internalAppSharing|staging|develop|pr).*?(?:Compile|Runtime)Classpath/ &&
+                        details.requested.group == 'org.jetbrains.kotlin' &&
+                        details.requested.name in ['kotlin-stdlib', 'kotlin-stdlib-jdk7', 'kotlin-stdlib-jdk8',
+                                'kotlin-stdlib-common', 'kotlin-reflect', 'kotlin-script-runtime',
+                                'kotlin-parcelize-runtime', 'kotlin-android-extensions-runtime']) {
+                    details.useVersion('2.2.10')
+                }
                 if (details.requested.group == 'com.madgag.spongycastle' && details.requested.name in ['bcpkix-jdk15on', 'bcpg-jdk15on']) {
                     // fearless-utils only imports provider/core primitives. Keep the
                     // required provider while excluding unused PKIX/PGP jars; the

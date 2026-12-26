@@ -369,7 +369,7 @@ for marker in \
   "transitive = false" \
   "lockMode = LockMode.STRICT" \
   "33f449700948641c73eeaa4e4a8ab9e39d3d6a642a50b6b7d8c30a9f6aff19ce" \
-  "add5915e6acfc6ab5836e1fd8a5e21c6488536a8c1f21f386eeb3bf280b702d7" \
+  "2af190b300cbb0b35e248ccf5f4a06b6072030aeb3da7a98ec73abe5b4cb371f" \
   "5f2ac1ca8dc8b37a3f4314e716d36969ebf0227a75181d32699d0a8f645b1c21" \
   "dependsOn tasks.named('verifyIrohaBridgeRuntime')"; do
   require_fixed "$BRIDGE_BUILD" "$marker" "bridge build invariant '$marker'"
@@ -450,7 +450,7 @@ done
 
 for marker in \
   'org.hyperledger.iroha.sdk:core-jvm:2.0.0-rc.2.1-fearless-mobile-sdk.3=' \
-  'org.bouncycastle:bcprov-jdk18on:1.78.1=' \
+  'org.bouncycastle:bcprov-jdk18on:1.86=' \
   'org.jetbrains.kotlin:kotlin-stdlib:2.1.10='; do
   require_fixed "$BRIDGE_LOCK" "$marker" "bridge dependency lock '$marker'"
   require_fixed "$SMOKE_LOCK" "$marker" "smoke dependency lock '$marker'"

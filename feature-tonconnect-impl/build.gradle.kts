@@ -23,10 +23,11 @@ android {
     buildFeatures {
         compose = true
     }
+}
 
-
-    kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_21.toString()
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
     }
 }
 
