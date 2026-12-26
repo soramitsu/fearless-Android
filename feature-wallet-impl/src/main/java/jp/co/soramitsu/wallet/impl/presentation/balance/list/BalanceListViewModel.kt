@@ -98,6 +98,7 @@ import jp.co.soramitsu.irohaconnect.api.IrohaConnectLinks
 import jp.co.soramitsu.tonconnect.api.domain.TonConnectInteractor
 import jp.co.soramitsu.tonconnect.api.domain.connectFromLink
 import jp.co.soramitsu.tonconnect.api.model.TonConnectLink
+import jp.co.soramitsu.tonconnect.api.model.TonSwapTestnet
 import jp.co.soramitsu.wallet.api.presentation.WalletRouter as WalletRouterApi
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.balance.NetworkScanStateStore
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.updaters.BalanceUpdateTrigger
@@ -1417,7 +1418,13 @@ class BalanceListViewModel @Inject constructor(
                 ) { payload -> receiveClicked(payload) }
             }
             ActionItemType.BUY -> pickAssetThen(openPicker = router::openSelectAssetForBuy) { payload -> buyOrDetails(payload) }
-            ActionItemType.SWAP -> router.openSwapTokensScreen(chainId = null, assetIdFrom = null, assetIdTo = null)
+            ActionItemType.SWAP -> {
+                if (selectedChainId.value == tonTestnetChainId) {
+                    router.openDappScreen(TonSwapTestnet.dapp)
+                } else {
+                    router.openSwapTokensScreen(chainId = null, assetIdFrom = null, assetIdTo = null)
+                }
+            }
             else -> Unit
         }
     }

@@ -1,3 +1,7 @@
+## TONSWAP on TON Testnet
+
+On a device with a test wallet, open Swap from both TON Testnet Home and a testnet asset. Select Fearless in TONSWAP and check that the approval shows TON Testnet. Reject one transaction and verify that nothing is submitted. Reopen the form and review the pair, amount and network before submitting a test swap. Check the transaction on the testnet explorer. Switch to TON Mainnet and confirm that TONSWAP is absent from the asset actions.
+
 ## MoonPay key in release builds — 25 December 2026
 
 The policy script pins the MoonPay-only list and its key check in `provideBuyTokenIntegration`. The build step of `android-release.yml` does not pass `MOONPAY_PRODUCTION_PUBLIC_KEY`, so it now stops there; pass the live key (`pk_live_...`) if that workflow is used again, as every other way of building a release must. Run `bash scripts/test-android-release-moonpay-key.sh` with the other release guard tests.

@@ -47,6 +47,7 @@ import jp.co.soramitsu.tonconnect.api.model.TonConnectSignRequest
 import jp.co.soramitsu.tonconnect.api.model.TonConnectUrlValidator
 import jp.co.soramitsu.tonconnect.api.model.TonConnectionIdentity
 import jp.co.soramitsu.tonconnect.api.model.TonDappConnection
+import jp.co.soramitsu.tonconnect.api.model.TonSwapTestnet
 import jp.co.soramitsu.tonconnect.api.model.optStringCompat
 import jp.co.soramitsu.tonconnect.api.model.optStringCompatJS
 import jp.co.soramitsu.tonconnect.api.model.post
@@ -133,6 +134,9 @@ class TonConnectInteractorImpl(
             null, tonMainnetChainId -> false
             tonTestnetChainId -> true
             else -> throw BridgeError.Exception(BridgeError.BAD_REQUEST)
+        }
+        if (reply != null && !testnet && TonSwapTestnet.isOrigin(app.url)) {
+            throw BridgeError.Exception(BridgeError.BAD_REQUEST)
         }
 
         val privateKey = Keys.generatePrivateKey()
@@ -333,6 +337,8 @@ class TonConnectInteractorImpl(
         if (connections.isEmpty()) return emptyFlow()
         return flow {
             val subscribed = connections.mapNotNull { connection ->
+                // A pairing made before the network was pinned cannot authorize a mainnet swap.
+                if (!connection.source.isTestnet && TonSwapTestnet.isOrigin(connection.url)) return@mapNotNull null
                 tonConnectRepository.getConnectionKeypair(connection.identity())?.let { keypair ->
                     connection to keypair.publicKey.toHexString(false)
                 }

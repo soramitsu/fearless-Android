@@ -553,6 +553,22 @@ class BalanceListViewModelTests {
     }
 
     @Test
+    fun `hero swap opens TonSwap for explicit TON Testnet without a SORA request`() = runTest {
+        val ton = portfolioAsset("ton", "TON", "-3", isUtility = true)
+        initializePortfolio(
+            listOf(portfolioChain("-3", null, ton, isTestNet = true)),
+            assets = listOf(portfolioRow(ton, free = null, enabled = null)),
+            selectedChainId = "-3"
+        )
+        every { walletRouter.openDappScreen(any()) } just runs
+        portfolioViewModel.onHeroAction(ActionItemType.SWAP)
+        verify(exactly = 1) { walletRouter.openDappScreen(match {
+            it.url == "https://test.tonswap.org/swap" && it.chains == listOf("-3") && it.metaId == null
+        }) }
+        verify(exactly = 0) { walletRouter.openSwapTokensScreen(any(), any(), any()) }
+    }
+
+    @Test
     fun `hero receive keeps explicit TON Testnet and refuses stale mainnet results`() = runTest {
         val ton = portfolioAsset("ton", "TON", "-3", isUtility = true)
         initializePortfolio(

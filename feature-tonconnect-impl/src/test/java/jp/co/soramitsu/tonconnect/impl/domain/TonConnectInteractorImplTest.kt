@@ -36,6 +36,7 @@ import jp.co.soramitsu.tonconnect.api.model.TonDappConnection
 import jp.co.soramitsu.tonconnect.impl.data.TonConnectBridgeEventLedger
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -176,6 +177,30 @@ class TonConnectInteractorImplTest {
         assertEquals(32, saved.captured.clientId.length)
         assertEquals(32, keys.captured.privateKey.size)
         assertArrayEquals(Keys.generatePublicKey(keys.captured.privateKey), keys.captured.publicKey)
+    }
+
+    @Test
+    fun tonSwapRejectsMainnetBeforePersistingAndStoresOnlyApprovedTestnet(): Unit = runBlocking {
+        val swap = app.copy(url = "https://test.tonswap.org/")
+        val request = ConnectRequest(swap.url + "tonconnect-manifest.json", listOf(ConnectRequest.Item.TonAddress))
+        val mainnet = JsonBuilder.connectEventSuccess(publicKey, null, null, false)
+        val failure = runCatching { interactor.respondDappConnectRequest(null, request, mainnet, swap) }.exceptionOrNull()
+        assertEquals(BridgeError.BAD_REQUEST, (failure as BridgeError.Exception).error)
+        coVerify(exactly = 0) { repository.saveConnection(any(), any()) }
+        val approval = JsonBuilder.connectEventSuccess(publicKey, null, null, true)
+        val result = interactor.respondDappConnectRequest(null, request, approval, swap)
+        assertEquals(ConnectionSource.WEB_TESTNET, result?.source)
+        assertEquals(swap.url, result?.url)
+        coVerify(exactly = 1) { repository.saveConnection(any(), any()) }
+    }
+
+    @Test
+    fun legacyTonSwapQrMainnetSessionIsNotSubscribed(): Unit = runBlocking {
+        val old = TonDappConnection(connection("old", ConnectionSource.QR).copy(url = "https://test.tonswap.org/"))
+        every { chains.chainsByIdFlow() } returns flowOf(mapOf(tonMainnetChainId to chain))
+        every { repository.observeConnections(7, ConnectionSource.QR) } returns flowOf(listOf(old))
+        assertTrue(interactor.eventsFlow().toList().isEmpty())
+        coVerify(exactly = 0) { repository.getConnectionKeypair(any()) }
     }
 
     @Test

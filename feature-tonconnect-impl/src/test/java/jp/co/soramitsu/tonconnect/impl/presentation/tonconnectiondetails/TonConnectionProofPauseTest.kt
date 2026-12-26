@@ -117,6 +117,29 @@ class TonConnectionProofPauseTest {
     }
 
     @Test
+    fun tonSwapShowsAndApprovesOnlyTestnetEvenIfTheNetworkCallbackIsInvoked() = runTest(dispatcher) {
+        val swap = app.copy(url = "https://test.tonswap.org/")
+        coEvery { interactor.getChain(true) } returns mockk(relaxed = true) { every { name } returns "TON Testnet" }
+        coEvery { interactor.requestProof(7L, swap, "payload", true) } returns mockk()
+        every { JsonBuilder.connectEventSuccess(any(), any(), any(), true) } returns mockk<JSONObject> {
+            every { this@mockk.toString() } returns "testnet"
+        }
+        val vm = create("payload", swap)
+        val state = vm.state.first { it.appInfo != null }
+        assertEquals("TON Testnet", state.requiredNetworksSelectorState?.subTitle)
+        assertEquals(false, state.canChangeNetwork)
+        assertEquals(true, state.testnet)
+        coVerify(exactly = 0) { interactor.requestProof(any(), any(), any(), any()) }
+        vm.onTestnetChanged(false)
+        runCurrent()
+        vm.onApproveClick()
+        runCurrent()
+        coVerify(exactly = 0) { interactor.getChain(false) }
+        coVerify(exactly = 1) { interactor.requestProof(7L, swap, "payload", true) }
+        verify { router.backWithResult(TonConnectionDetailsFragment.TON_CONNECT_RESULT_KEY to "testnet") }
+    }
+
+    @Test
     fun proofRequestWhileTonSigningIsPausedSaysWhyAndSignsNoProof() = runTest(dispatcher) {
         featureToggles.pauseTonSigning()
         val vm = create(proofPayload = "payload")
@@ -151,7 +174,7 @@ class TonConnectionProofPauseTest {
         verify { router.backWithResult(TonConnectionDetailsFragment.TON_CONNECT_RESULT_KEY to "connected") }
     }
 
-    private fun create(proofPayload: String?) = TonConnectionDetailsViewModel(
+    private fun create(proofPayload: String?, application: AppEntity = app) = TonConnectionDetailsViewModel(
         accountInteractor = accountInteractor,
         tonConnectInteractor = interactor,
         tonConnectRouter = router,
@@ -161,7 +184,7 @@ class TonConnectionProofPauseTest {
         featureToggles = featureToggles,
         savedStateHandle = SavedStateHandle(
             mapOf(
-                TonConnectionDetailsFragment.TON_CONNECTION_APP_KEY to app,
+                TonConnectionDetailsFragment.TON_CONNECTION_APP_KEY to application,
                 TonConnectionDetailsFragment.TON_PROOF_PAYLOAD_KEY to proofPayload
             )
         )

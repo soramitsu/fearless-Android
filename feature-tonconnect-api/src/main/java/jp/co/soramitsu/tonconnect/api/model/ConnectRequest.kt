@@ -1,6 +1,7 @@
 package jp.co.soramitsu.tonconnect.api.model
 
 import android.os.Parcelable
+import jp.co.soramitsu.runtime.multiNetwork.chain.model.tonTestnetChainId
 import kotlinx.parcelize.Parcelize
 import org.json.JSONArray
 import org.json.JSONObject
@@ -41,9 +42,10 @@ data class ConnectRequest(
                 throw TonConnectException.RequestParsingError(json.toString())
             }
 
+            val normalizedUrl = parseManifestUrl(manifestUrl)
             return ConnectRequest(
-                manifestUrl = parseManifestUrl(manifestUrl),
-                items = parseItems(json.getJSONArray("items"))
+                manifestUrl = normalizedUrl,
+                items = parseItems(json.getJSONArray("items"), TonSwapTestnet.isOrigin(normalizedUrl))
             )
         }
 
@@ -55,12 +57,17 @@ data class ConnectRequest(
             }
         }
 
-        private fun parseItems(array: JSONArray): List<Item> {
+        private fun parseItems(array: JSONArray, testnetOnly: Boolean): List<Item> {
             val items = mutableListOf<Item>()
             for (i in 0 until array.length()) {
                 val item = array.getJSONObject(i)
                 when (item.getString("name")) {
-                    "ton_addr" -> items.add(Item.TonAddress)
+                    "ton_addr" -> {
+                        if (testnetOnly && item.has("network") && item.opt("network") != tonTestnetChainId) {
+                            throw TonConnectException.RequestParsingError(null)
+                        }
+                        items.add(Item.TonAddress)
+                    }
                     "ton_proof" -> items.add(Item.TonProof(item.getString("payload")))
                 }
             }

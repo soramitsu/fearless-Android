@@ -25,6 +25,7 @@ import jp.co.soramitsu.tonconnect.api.model.JsonBuilder
 import jp.co.soramitsu.tonconnect.api.model.TonConnectSignRequest
 import jp.co.soramitsu.tonconnect.api.model.TonConnectionIdentity
 import jp.co.soramitsu.tonconnect.api.model.TonDappConnection
+import jp.co.soramitsu.tonconnect.api.model.TonSwapTestnet
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -176,6 +177,32 @@ class DappScreenOperationsTest {
         assertError(model.send(message(), page), BridgeError.BAD_REQUEST)
         coEvery { interactor.prepareSignRequest(any(), any()) } throws IllegalStateException("unexpected")
         assertError(model.send(message(), page), BridgeError.UNKNOWN)
+    }
+
+    @Test
+    fun tonSwapRejectsStaleMainnetAndRestoresOnlyTestnetForAnApprovedSwap() = runTest(dispatcher) {
+        model.cancel()
+        val state = SavedStateHandle(mapOf(DappScreenFragment.PAYLOAD_DAPP_KEY to TonSwapTestnet.dapp))
+        model = DappScreenViewModel(interactor, accounts, router, state, submissionMessages())
+        val swapPage = "https://test.tonswap.org/swap/t3/usdt"
+        val stale = connection.copy(url = "https://test.tonswap.org/")
+        coEvery { interactor.getConnection(swapPage, ConnectionSource.WEB_TESTNET) } returns stale
+        assertEquals("connect_error", model.restoreConnection(swapPage).getString("event"))
+        assertError(model.send(message(), swapPage), BridgeError.UNKNOWN_APP)
+        coVerify(exactly = 0) { router.openTonSignRequestWithResult(any(), any(), any()) }
+        coVerify(exactly = 0) { interactor.sendBlockchainMessage(any(), any()) }
+
+        val test = stale.copy(source = ConnectionSource.WEB_TESTNET)
+        coEvery { interactor.getConnection(swapPage, ConnectionSource.WEB_TESTNET) } returns test
+        coEvery { interactor.getConnection(TonConnectionIdentity(test)) } returns test
+        coEvery { interactor.prepareSignRequest(listOf("{}"), 7, true) } returns signRequest
+        val response = model.restoreConnection(swapPage)
+        assertEquals("-3", response.getJSONObject("payload").getJSONArray("items").getJSONObject(0).getString("network"))
+        assertEquals("boc", model.send(message(), swapPage).getString("result"))
+        coVerify(exactly = 1) { router.openTonSignRequestWithResult(DappModel(TonDappConnection(test)), "sendTransaction", signRequest) }
+        coVerify(exactly = 1) { interactor.getChain(true) }
+        coVerify(exactly = 0) { interactor.getChain(false) }
+        coVerify(exactly = 0) { interactor.getConnection(swapPage, ConnectionSource.WEB) }
     }
 
     @Test

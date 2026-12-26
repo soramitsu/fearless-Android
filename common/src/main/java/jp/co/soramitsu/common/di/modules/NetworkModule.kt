@@ -62,6 +62,7 @@ import jp.co.soramitsu.xnetworking.lib.engines.rest.impl.RestClientImpl
 import kotlinx.serialization.json.Json
 import okhttp3.Cache
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
@@ -85,6 +86,15 @@ private const val TON_API_HOST = "tonapi.io"
 internal fun isTonApiHost(host: String): Boolean {
     val normalizedHost = host.lowercase(Locale.ROOT)
     return normalizedHost == TON_API_HOST || normalizedHost.endsWith(".$TON_API_HOST")
+}
+
+internal fun Request.withTonApiHeaders(apiKey: String): Request {
+    if (!isTonApiHost(url.host)) return this
+    return newBuilder()
+        .addHeader("Accept", "application/json")
+        // TonAPI rejects an empty Bearer header on otherwise public requests.
+        .apply { if (apiKey.isNotBlank()) addHeader("Authorization", "Bearer $apiKey") }
+        .build()
 }
 
 @InstallIn(SingletonComponent::class)
@@ -357,17 +367,7 @@ class NetworkModule {
             // The dApp directory (DAPPS_URL) is read through this client.
             .addInterceptor(RemoteConfigInterceptor(remoteConfigVerifier))
             .addInterceptor { chain ->
-                val request = chain.request()
-
-                if (isTonApiHost(request.url.host)) {
-                    val requestWithHeaders = request.newBuilder()
-                        .addHeader("Authorization", "Bearer ${BuildConfig.FL_ANDROID_TON_API_KEY}")
-                        .addHeader("Accept", "application/json")
-                        .build()
-                    chain.proceed(requestWithHeaders)
-                } else {
-                    chain.proceed(request)
-                }
+                chain.proceed(chain.request().withTonApiHeaders(BuildConfig.FL_ANDROID_TON_API_KEY))
             }
 
         if (BuildConfig.DEBUG) {

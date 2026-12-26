@@ -96,6 +96,28 @@ class TonConnectJsonContractTest {
     }
 
     @Test
+    fun tonSwapUsesOnlyTheHttpsTestnetOriginAndRejectsConflictingNetworks() {
+        assertEquals("https://test.tonswap.org/swap", TonSwapTestnet.dapp.url)
+        assertEquals(listOf("-3"), TonSwapTestnet.dapp.chains)
+        assertNull(TonSwapTestnet.dapp.connectionIdentityOrNull())
+        assertTrue(TonSwapTestnet.isOrigin("https://TEST.tonswap.org:443/tonconnect-manifest.json"))
+        listOf("http://test.tonswap.org", "https://test.tonswap.org:80", "https://tonswap.org",
+            "https://test.tonswap.org.example", "https://test.tonswap.org@example.org", null).forEach {
+            assertFalse(TonSwapTestnet.isOrigin(it))
+        }
+        val request = JSONObject("""{"manifestUrl":"https://test.tonswap.org/tonconnect-manifest.json",
+            "items":[{"name":"ton_addr"}]}""")
+        val address = request.getJSONArray("items").getJSONObject(0)
+        assertEquals(ConnectRequest.Item.TonAddress, ConnectRequest.parse(request).items.single())
+        address.put("network", "-3")
+        assertEquals(ConnectRequest.Item.TonAddress, ConnectRequest.parse(request).items.single())
+        listOf("-239", "", "testnet", JSONObject.NULL).forEach { network ->
+            address.put("network", network)
+            assertThrows(TonConnectException.RequestParsingError::class.java) { ConnectRequest.parse(request) }
+        }
+    }
+
+    @Test
     fun invalidConnectRequestsAreReportedAsParsingErrors() {
         listOf(null, "", " ", "not json", "{}", """{"manifestUrl":"file:///tmp/manifest","items":[]}""").forEach {
             assertThrows(TonConnectException.RequestParsingError::class.java) { ConnectRequest.parse(it) }

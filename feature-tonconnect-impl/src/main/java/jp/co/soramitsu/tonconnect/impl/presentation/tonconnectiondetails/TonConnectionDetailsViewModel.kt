@@ -24,6 +24,7 @@ import jp.co.soramitsu.tonconnect.api.model.AppEntity
 import jp.co.soramitsu.tonconnect.api.model.BridgeError
 import jp.co.soramitsu.tonconnect.api.model.JsonBuilder
 import jp.co.soramitsu.tonconnect.api.model.TONProof
+import jp.co.soramitsu.tonconnect.api.model.TonSwapTestnet
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -51,7 +52,8 @@ class TonConnectionDetailsViewModel @Inject constructor(
     private val proofPayload: String? = savedStateHandle[TonConnectionDetailsFragment.TON_PROOF_PAYLOAD_KEY]
 
     private val selectedWalletId = MutableStateFlow<Long?>(null)
-    private val selectedTestnet = MutableStateFlow(false)
+    private val testnetOnly = TonSwapTestnet.isOrigin(app.url)
+    private val selectedTestnet = MutableStateFlow(testnetOnly)
     private val isApproving = MutableStateFlow(false)
     private val isRejecting = MutableStateFlow(false)
 
@@ -111,7 +113,8 @@ class TonConnectionDetailsViewModel @Inject constructor(
             wallets = walletItems,
             approving = isApproving,
             rejecting = isRejecting,
-            testnet = testnet
+            testnet = testnet,
+            canChangeNetwork = !testnetOnly
         )
     }.stateIn(this, SharingStarted.Eagerly, TonConnectionDetailsViewState.default)
 
@@ -143,7 +146,7 @@ class TonConnectionDetailsViewModel @Inject constructor(
     }
 
     override fun onTestnetChanged(testnet: Boolean) {
-        if (!isApproving.value && !isRejecting.value) selectedTestnet.value = testnet
+        if (!testnetOnly && !isApproving.value && !isRejecting.value) selectedTestnet.value = testnet
     }
 
     override fun onApproveClick() {

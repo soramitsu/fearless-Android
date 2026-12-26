@@ -43,6 +43,8 @@ import jp.co.soramitsu.runtime.multiNetwork.chain.model.getSupportedAddressExplo
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.getSupportedTransactionExplorers
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.soraMainChainId
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.soraTestChainId
+import jp.co.soramitsu.runtime.multiNetwork.chain.model.tonTestnetChainId
+import jp.co.soramitsu.tonconnect.api.model.TonSwapTestnet
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmSendJournal
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.updaters.BalanceUpdateTrigger
 import jp.co.soramitsu.wallet.impl.domain.ChainInteractor
@@ -619,7 +621,7 @@ class BalanceDetailViewModel @Inject constructor(
         if (isBuyEnabled()) {
             actionItems += ActionItemType.BUY
         }
-        if (selectedChainId in listOf(soraMainChainId, soraTestChainId)) {
+        if (selectedChainId in listOf(soraMainChainId, soraTestChainId, tonTestnetChainId)) {
             actionItems += ActionItemType.SWAP
         }
         return actionItems
@@ -715,6 +717,12 @@ class BalanceDetailViewModel @Inject constructor(
     }
 
     private fun onSwapClicked(assetPayload: AssetPayload) {
+        if (assetPayload != this.assetPayload.value || assetPayload.chainId != selectedChainId.value) return
+        if (assetPayload.chainId == tonTestnetChainId) {
+            router.openDappScreen(TonSwapTestnet.dapp)
+            return
+        }
+        if (assetPayload.chainId !in listOf(soraMainChainId, soraTestChainId)) return
         if (featureToggleStore.polkaswapMutationsEnabled) {
             openSwapTokensScreen(assetPayload)
         } else {

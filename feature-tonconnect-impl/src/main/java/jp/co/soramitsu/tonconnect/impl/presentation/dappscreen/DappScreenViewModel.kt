@@ -24,6 +24,7 @@ import jp.co.soramitsu.tonconnect.api.model.JsonBuilder
 import jp.co.soramitsu.tonconnect.api.model.TonConnectUrlValidator
 import jp.co.soramitsu.tonconnect.api.model.TonConnectionIdentity
 import jp.co.soramitsu.tonconnect.api.model.TonDappConnection
+import jp.co.soramitsu.tonconnect.api.model.TonSwapTestnet
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -189,11 +190,16 @@ class DappScreenViewModel @Inject constructor(
         if (pageUrl == null || !isTrustedPage(pageUrl)) return null
         val identity = sessionConnection ?: dapp.connectionIdentityOrNull()
             ?.takeIf { it.source == ConnectionSource.WEB || it.source == ConnectionSource.WEB_TESTNET }
+        // WEB queries include both networks. A fresh TONSWAP page must only restore a testnet session.
+        val testnetOnly = TonSwapTestnet.isOrigin(pageUrl)
+        if (testnetOnly && identity != null && identity.source != ConnectionSource.WEB_TESTNET) return null
+        val source = if (testnetOnly) ConnectionSource.WEB_TESTNET else ConnectionSource.WEB
         val sessionMatch = identity?.let { interactor.getConnection(it) }
             ?.takeIf { connection -> TonConnectUrlValidator.isSameOrigin(connection.url, pageUrl) }
+        val connection = sessionMatch ?: interactor.getConnection(pageUrl, source) ?: return null
         // A stale page must never inherit the other network's session for the same origin.
-        return sessionMatch ?: interactor.getConnection(pageUrl, ConnectionSource.WEB)
-            ?.takeIf { identity == null || identity.source == it.source }
+        if (testnetOnly && connection.source != ConnectionSource.WEB_TESTNET) return null
+        return connection.takeIf { identity == null || identity.source == it.source }
     }
 
     private fun isTrustedPage(pageUrl: String?): Boolean = DappBridgeAccess.isTrustedPage(pageUrl, trustedOrigin)

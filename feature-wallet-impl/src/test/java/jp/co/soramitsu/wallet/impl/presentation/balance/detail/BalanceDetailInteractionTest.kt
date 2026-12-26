@@ -129,6 +129,35 @@ class BalanceDetailInteractionTest {
         assertTrue(actions.disabledItems.isEmpty())
     }
 
+    @Test fun testnetAssetShowsSwapAndOpensOnlyTonSwap() {
+        val ton = WalletTestModels.asset("ton", chainId = "-3", isTestNet = true)
+        chain = WalletTestModels.chain("-3", listOf(ton), Ecosystem.Ton, isTestNet = true)
+        every { wallet.assetFlow(any(), any()) } returns flowOf(WalletTestModels.fundedAsset(ton))
+        val vm = model(initial = AssetPayload("-3", ton.id))
+        await { vm.state.value.actionBarViewState is LoadingState.Loaded }
+        val actions = (vm.state.value.actionBarViewState as LoadingState.Loaded).data
+        assertTrue(ActionItemType.SWAP in actions.actionItems)
+        vm.actionItemClicked(ActionItemType.SWAP, "-3", ton.id)
+        verify(exactly = 1) { router.openDappScreen(match {
+            it.url == "https://test.tonswap.org/swap" && it.chains == listOf("-3")
+        }) }
+        verify(exactly = 0) { router.openSwapTokensScreen(any(), any(), any()) }
+    }
+
+    @Test fun mainnetAssetWithTheSameIdCannotLaunchTonSwapEvenOnAStaleTap() {
+        val ton = WalletTestModels.asset("ton", chainId = "-239")
+        chain = WalletTestModels.chain("-239", listOf(ton), Ecosystem.Ton)
+        every { wallet.assetFlow(any(), any()) } returns flowOf(WalletTestModels.fundedAsset(ton))
+        val vm = model(initial = AssetPayload("-239", ton.id))
+        await { vm.state.value.actionBarViewState is LoadingState.Loaded }
+        val actions = (vm.state.value.actionBarViewState as LoadingState.Loaded).data
+        assertFalse(ActionItemType.SWAP in actions.actionItems)
+        vm.actionItemClicked(ActionItemType.SWAP, "-3", ton.id)
+        vm.actionItemClicked(ActionItemType.SWAP, "-239", ton.id)
+        verify(exactly = 0) { router.openDappScreen(any()) }
+        verify(exactly = 0) { router.openSwapTokensScreen(any(), any(), any()) }
+    }
+
     @Test fun aTokenThatNobodySellsShowsNoBuyAction() {
         coEvery { buy.isBuyEnabled(any(), any()) } returns false
         val vm = model()
@@ -329,11 +358,11 @@ class BalanceDetailInteractionTest {
         coVerify(exactly = 1) { journal.checkStatus(any(), any(), any(), any()) }
     }
 
-    private fun model(journal: EvmSendJournal? = null): BalanceDetailViewModel {
+    private fun model(journal: EvmSendJournal? = null, initial: AssetPayload = payload): BalanceDetailViewModel {
         val chains = mockk<ChainInteractor> { every { getChainsFlow() } returns flowOf(listOf(chain)) }
         val currentAddress = mockk<CurrentAccountAddressUseCase>().also { useCase -> coEvery { useCase(any()) } returns WalletTestModels.ALICE }
         return BalanceDetailViewModel(wallet, router, buy, external, mockk(relaxed = true), chains,
-            HistoryFiltersProvider(), SavedStateHandle(mapOf(KEY_ASSET_PAYLOAD to payload)), resources, clipboard,
+            HistoryFiltersProvider(), SavedStateHandle(mapOf(KEY_ASSET_PAYLOAD to initial)), resources, clipboard,
             mockk(relaxed = true), currentAddress, mockk(relaxed = true), mockk(relaxed = true),
             ProductFeatureToggleStore(InMemoryPreferences(), mockk(relaxed = true)),
             SendPausePolicy({ true }, { true }, { error("No paused networks") }), recovery, journal).also { store.put("detail", it); models += it }

@@ -45,7 +45,8 @@ data class TonConnectionDetailsViewState(
     val wallets: List<WalletNameItemViewState>,
     val approving: Boolean,
     val rejecting: Boolean,
-    val testnet: Boolean = false
+    val testnet: Boolean = false,
+    val canChangeNetwork: Boolean = true
 ) {
 
     companion object {
@@ -99,13 +100,15 @@ fun TonConnectionDetailsContent(state: TonConnectionDetailsViewState, callback: 
 
                 state.requiredNetworksSelectorState?.let {
                     SelectorWithBorder(state = it)
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        H3(text = stringResource(R.string.label_testnet))
-                        FearlessSwitch(isChecked = state.testnet, onCheckedChange = callback::onTestnetChanged)
+                    if (state.canChangeNetwork) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            H3(text = stringResource(R.string.label_testnet))
+                            FearlessSwitch(isChecked = state.testnet, onCheckedChange = callback::onTestnetChanged)
+                        }
                     }
                 }
 

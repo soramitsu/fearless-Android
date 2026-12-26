@@ -73,6 +73,21 @@ class TonConnectionDetailsContentTest {
     }
 
     @Test
+    fun fixedTestnetShowsTheNetworkWithoutAMainnetSwitch() {
+        val state = TonConnectionDetailsViewState.default.copy(
+            appInfo = AppEntity("https://test.tonswap.org/", "TONSWAP Testnet", "", null, null),
+            requiredNetworksSelectorState = SelectorState("Network", "TON Testnet", null),
+            testnet = true,
+            canChangeNetwork = false
+        )
+        compose.setContent { FearlessAppTheme { TonConnectionDetailsContent(state, callback) } }
+        compose.onNodeWithText("TON Testnet").assertIsDisplayed()
+        compose.onNodeWithText("Testnet").assertDoesNotExist()
+        compose.onNodeWithText("Reject").performClick()
+        verify(callback).onRejectClicked()
+    }
+
+    @Test
     fun inFlightDecisionDisablesTheOppositeAction() {
         val state = mutableStateOf(TonConnectionDetailsViewState.default.copy(approving = true))
         compose.setContent { FearlessAppTheme { TonConnectionDetailsContent(state.value, callback) } }
