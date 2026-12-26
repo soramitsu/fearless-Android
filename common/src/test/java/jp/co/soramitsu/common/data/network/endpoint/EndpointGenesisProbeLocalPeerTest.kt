@@ -1,10 +1,16 @@
 package jp.co.soramitsu.common.data.network.endpoint
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.Dns
 import org.junit.Assert.*
@@ -226,11 +232,12 @@ class EndpointGenesisProbeLocalPeerTest {
         }
     }
 
-    @Test fun blockedDnsKeepsBoundedSlotsAndCannotOpenLateSocketsAfterDeadline() = runBlocking {
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun blockedDnsKeepsBoundedSlotsAndCannotOpenLateSocketsAfterDeadline() = runTest {
         val entered = CountDownLatch(2); val release = CountDownLatch(1)
         val runtime = EndpointProbeRuntime(200, object : Dns {
             override fun lookup(hostname: String): List<InetAddress> {
-                entered.countDown(); assertTrue(release.await(3, TimeUnit.SECONDS)); return listOf(InetAddress.getByName("127.0.0.1"))
+                entered.countDown(); assertTrue(release.await(10, TimeUnit.SECONDS)); return listOf(InetAddress.getByName("127.0.0.1"))
             }
         }, cleartextPermitted = { true })
         Peer { socket -> readHttp(socket); http(socket, "200 OK", json(solana).toByteArray()) }.use { peer ->
@@ -238,13 +245,25 @@ class EndpointGenesisProbeLocalPeerTest {
             try {
                 val first = async { EndpointGenesisProbe(runtime).probe(request) }
                 val second = async { EndpointGenesisProbe(runtime).probe(request) }
-                withTimeout(5000) { while (entered.count > 0) delay(5) }
+                // Let both real DNS workers enter before advancing the coroutine deadline.
+                runCurrent()
+                assertTrue("Both DNS workers must be blocked", entered.await(5, TimeUnit.SECONDS))
+                advanceTimeBy(runtime.deadlineMillis - 1)
+                runCurrent()
+                assertFalse(first.isCompleted); assertFalse(second.isCompleted)
+                advanceTimeBy(1)
+                runCurrent()
+                assertTrue(first.isCompleted); assertTrue(second.isCompleted)
                 assertEquals(EndpointProbeOutcome.TIMED_OUT, first.await()); assertEquals(EndpointProbeOutcome.TIMED_OUT, second.await())
                 assertEquals(EndpointProbeOutcome.BUSY, EndpointGenesisProbe(runtime).probe(request))
             } finally { release.countDown() }
-            var retired: ProbeSocketLease? = null
-            repeat(100) { if (retired == null) { retired = runtime.acquire(); if (retired == null) delay(10) } }
-            assertNotNull(retired); retired!!.finished(); assertEquals(0, peer.connections.get())
+            // Worker threads release the leases independently of the test scheduler.
+            withContext(Dispatchers.IO) {
+                var retired: ProbeSocketLease? = null
+                repeat(100) { if (retired == null) { retired = runtime.acquire(); if (retired == null) delay(10) } }
+                assertNotNull(retired); retired!!.finished()
+            }
+            assertEquals(0, peer.connections.get())
         }
     }
 
