@@ -229,8 +229,17 @@ start_hooked_verifier() {
     "$@" >"$hook_log" 2>&1 &
   hook_pid=$!
 
-  local attempt
-  for ((attempt = 0; attempt < 1200; attempt++)); do
+  # Publication hooks run only after the complete artifact verification. Under
+  # load the Java tools alone can take minutes. Bound that setup separately
+  # from the verifier's 60-second deadline for continuing a ready hook.
+  local setup_seconds=60
+  case "$stage" in
+    before-publication|publication-parent-open|publication-partial-ready|publication-linked)
+      setup_seconds=600
+      ;;
+  esac
+  local setup_deadline=$((SECONDS + setup_seconds))
+  while ((SECONDS < setup_deadline)); do
     [[ ! -f "$hook_dir/$stage.ready" ]] || return 0
     if ! kill -0 "$hook_pid" 2>/dev/null; then
       wait "$hook_pid" 2>/dev/null || true
