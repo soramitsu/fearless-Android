@@ -1,5 +1,9 @@
 package jp.co.soramitsu.wallet.impl.presentation.balance.detail
 
+import jp.co.soramitsu.common.compose.theme.fw.FwRestyle
+import jp.co.soramitsu.common.compose.theme.fw.FwSurface
+import jp.co.soramitsu.common.compose.theme.fw.LocalFwColors
+import jp.co.soramitsu.common.compose.theme.fw.FwEmptyState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
@@ -85,7 +89,9 @@ data class BalanceDetailsState(
     val transactionHistory: TransactionHistoryUi.State,
     val filtersEnabled: Boolean,
     val nativePaymentAvailable: Boolean = false,
-    val nativeHistoryExplorer: Boolean = false
+    val nativeHistoryExplorer: Boolean = false,
+    val pendingEvmHashes: List<String> = emptyList(),
+    val checkingEvmPayment: Boolean = false
 )
 
 interface BalanceDetailsScreenInterface {
@@ -98,6 +104,7 @@ interface BalanceDetailsScreenInterface {
     fun tableItemClicked(itemId: Int)
     fun onRefresh()
     fun onNativePaymentClick() {}
+    fun checkEvmPayment(hash: String) {}
     fun onNativeHistoryClick() {}
 }
 
@@ -179,6 +186,17 @@ fun BalanceDetailsScreen(
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp)
                         )
+                        state.pendingEvmHashes.forEach { hash ->
+                            androidx.compose.material.TextButton(
+                                enabled = !state.checkingEvmPayment,
+                                onClick = { callback.checkEvmPayment(hash) },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                jp.co.soramitsu.common.compose.component.B2(
+                                    text = stringResource(R.string.signing_check_transaction) + "\n" + hash
+                                )
+                            }
+                        }
                         if (state.nativePaymentAvailable) {
                             androidx.compose.material.TextButton(onClick = callback::onNativePaymentClick, modifier = Modifier.fillMaxWidth()) {
                                 jp.co.soramitsu.common.compose.component.B2(text = stringResource(R.string.send_recent_payment))
@@ -189,8 +207,11 @@ fun BalanceDetailsScreen(
                             actionItemClicked = callback::actionItemClicked
                         )
                     }
-                }}
-                MarginVertical(margin = 16.dp)
+                }
+                // The scrolling column clips at its end: inside it, the card's light fades out instead of being cut.
+                if (FwRestyle.isEnabled(FwSurface.AssetDetails)) MarginVertical(margin = 28.dp)
+                }
+                if (!FwRestyle.isEnabled(FwSurface.AssetDetails)) MarginVertical(margin = 16.dp)
                 BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxHeight()
@@ -223,7 +244,7 @@ fun BalanceDetailsScreen(
                 } else {
                     nestedScrollConnection.expandPercent
                 }
-            val background = black.copy(alpha = alpha)
+            val background = (if (FwRestyle.isEnabled(FwSurface.AssetDetails)) LocalFwColors.current.surfaceRaised2 else black).copy(alpha = alpha)
             BackgroundCornered(modifier = Modifier.height(height.value)) {
                 Column(
                     modifier = Modifier
@@ -239,6 +260,11 @@ fun BalanceDetailsScreen(
                             textAlign = TextAlign.Start,
                             modifier = Modifier.weight(1f)
                         )
+                        (state.transactionHistory as? TransactionHistoryUi.State.Data)?.loadMore?.let { loadMore ->
+                            androidx.compose.material.TextButton(onClick = loadMore) {
+                                jp.co.soramitsu.common.compose.component.B2(text = stringResource(R.string.common_more))
+                            }
+                        }
                         if (state.filtersEnabled) {
                             Image(
                                 res = R.drawable.ic_filter_list_24,
@@ -359,14 +385,18 @@ private fun TransactionHistory(
             ShimmerTransactionHistory()
         }
 
-        is TransactionHistoryUi.State.Empty -> {
+        is TransactionHistoryUi.State.Empty -> if (FwRestyle.isEnabled(FwSurface.History)) {
+            // Empty history: the dimmed brand sun in a well, and the same message.
+            FwEmptyState(title = history.message?.takeIf { history.explorerOnly } ?: stringResource(id = R.string.transfers_empty))
+        } else {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 MarginVertical(margin = 12.dp)
                 H5(
                     modifier = Modifier.fillMaxWidth(),
-                    text = stringResource(id = R.string.transfers_empty),
+                    // Without history data the list must not read as "no operations": say so; the explorer link is above.
+                    text = history.message?.takeIf { history.explorerOnly } ?: stringResource(id = R.string.transfers_empty),
                     color = gray2,
                     textAlign = TextAlign.Center
                 )

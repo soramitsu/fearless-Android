@@ -9,6 +9,7 @@ import jp.co.soramitsu.common.base.errors.TitledException
 import jp.co.soramitsu.common.base.errors.ValidationException
 import jp.co.soramitsu.common.base.models.ErrorDialogState
 import jp.co.soramitsu.common.compose.component.emptyClick
+import jp.co.soramitsu.common.submission.SubmissionMessage
 import jp.co.soramitsu.common.utils.Event
 import jp.co.soramitsu.common.utils.asLiveData
 import jp.co.soramitsu.common.validation.ProgressConsumer
@@ -41,6 +42,11 @@ open class BaseViewModel : ViewModel(), CoroutineScope {
 
     fun showMessage(text: String) {
         _messageLiveData.value = Event(text)
+    }
+
+    /** Says that [transactionHash] was sent with a [text] that does not name it. */
+    fun showMessage(text: String, transactionHash: String) {
+        _messageLiveData.value = SubmissionMessage(text, transactionHash)
     }
 
     fun showError(title: String, text: String) {

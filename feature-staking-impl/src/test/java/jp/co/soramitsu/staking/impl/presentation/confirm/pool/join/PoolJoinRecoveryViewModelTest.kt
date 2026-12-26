@@ -91,7 +91,9 @@ class PoolJoinRecoveryViewModelTest {
     }
     @After fun cleanup() {
         owned?.let { vm -> val job = vm.viewModelScope.coroutineContext.job; vm.viewModelScope.cancel(); runBlocking { withTimeout(10_000) { job.join() } } }
-        verifyNoInteractions(extrinsics)
+        // Recovery never signs or sends; it only tells the account's gate which outcome it proved.
+        runBlocking { verify(extrinsics, atLeast(0)).settled(any(), any(), any(), any()) }
+        verifyNoMoreInteractions(extrinsics)
         Thread.setDefaultUncaughtExceptionHandler(previousHandler)
         Dispatchers.resetMain()
         assertEquals(emptyList<Throwable>(), failures.toList())
@@ -209,6 +211,7 @@ class PoolJoinRecoveryViewModelTest {
         whenever(reader.search(any(), any(), anyOrNull(), any(), anyOrNull())).thenReturn(included(payment))
         val vm = loaded(); vm.onCheckPending()
         await { vm.viewState.value.finalized }
+        verify(extrinsics, timeout(5_000)).settled(eq(chain), argThat { contentEquals(account) }, eq(payment.transactionHash), eq(true))
         assertEquals(R.string.pool_join_recovery_return, vm.viewState.value.returnLabelRes)
         assertNull(journal.read(scope))
         assertEquals(payment, journal.readFinalized(scope, payment.attemptId)?.payment)
@@ -241,6 +244,7 @@ class PoolJoinRecoveryViewModelTest {
         assertFalse(vm.viewState.value.canReturn)
         vm.onReturnToPool()
         verifyNoInteractions(router)
+        verify(extrinsics, never()).settled(any(), any(), any(), any())
     }
 
     @Test fun `leaving during pending lookup cannot publish its late result`() {

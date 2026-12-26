@@ -34,9 +34,12 @@ class TonLocalChainsRegistryTest {
         val testnet = chains.firstObject { it["chainId"].asString == "-3" }
 
         assertEquals(
-            UniversalWalletRegistry.TON_INDEXER_BASE_URL,
+            "https://testnet.tonapi.io",
             testnet["externalApi"].asJsonObject["history"].asJsonObject["url"].asString
         )
+        assertEquals("https://testnet.tonviewer.com/{type}/{value}",
+            testnet["externalApi"].asJsonObject["explorers"].asJsonArray.single().asJsonObject["url"].asString)
+        assertFalse(testnet["assets"].asJsonArray.single().asJsonObject.has("priceId"))
     }
 
     private fun localChainsFile(): File {

@@ -1,5 +1,6 @@
 package jp.co.soramitsu.staking.impl.presentation.staking.rewardDestination.confirm
 
+import jp.co.soramitsu.staking.impl.presentation.common.StakingSeal
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.SavedStateHandle
@@ -12,6 +13,7 @@ import jp.co.soramitsu.common.mixin.api.Validatable
 import jp.co.soramitsu.common.resources.ResourceManager
 import jp.co.soramitsu.common.utils.inBackground
 import jp.co.soramitsu.common.utils.requireException
+import jp.co.soramitsu.common.utils.requireValue
 import jp.co.soramitsu.common.validation.ValidationExecutor
 import jp.co.soramitsu.common.validation.progressConsumer
 import jp.co.soramitsu.feature_staking_impl.R
@@ -162,12 +164,12 @@ class ConfirmRewardDestinationViewModel @Inject constructor(
         stashState: StakingState.Stash,
         rewardDestination: RewardDestination
     ) = launch {
-        val setupResult = rewardDestinationInteractor.changeRewardDestination(stashState, rewardDestination)
+        val setupResult = StakingSeal.submit { rewardDestinationInteractor.changeRewardDestination(stashState, rewardDestination) }
 
         _showNextProgress.value = false
 
         if (setupResult.isSuccess) {
-            showMessage(resourceManager.getString(R.string.common_transaction_submitted))
+            showMessage(resourceManager.getString(R.string.common_transaction_submitted), setupResult.requireValue())
 
             router.returnToMain()
         } else {

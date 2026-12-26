@@ -8,9 +8,9 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.LongSupplier;
 import java.util.regex.Pattern;
-import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters;
 import org.bouncycastle.crypto.params.Ed25519PublicKeyParameters;
 import org.bouncycastle.crypto.signers.Ed25519Signer;
+import org.bouncycastle.math.ec.rfc8032.Ed25519;
 import org.hyperledger.iroha.sdk.address.AccountAddress;
 import org.hyperledger.iroha.sdk.address.AssetDefinitionIdEncoder;
 import org.hyperledger.iroha.sdk.address.SingleKeyPayload;
@@ -30,9 +30,8 @@ import org.hyperledger.iroha.sdk.tx.norito.SignedTransactionEncoder;
  * Narrow Java-only adapter around the pinned upstream Iroha transaction codec.
  *
  * <p>This staged bridge supports Taira only. Nexus remains intentionally disabled. The supplied
- * private seed is consumed and zeroed on every return path; callers must not reuse it. Bouncy
- * Castle retains an internal private-key copy without a destruction API, so this cleanup is
- * best-effort and the bridge must remain disabled in production pending acceptance of that risk.
+ * private seed is consumed and zeroed on every return path. The synchronous signer borrows one
+ * wipeable snapshot. Provider scratch space and JVM copies still require a lifecycle review.
  */
 public final class IrohaTransferBridge {
 
@@ -72,14 +71,14 @@ public final class IrohaTransferBridge {
             Objects.requireNonNull(request, "request");
             require(privateKeySeed != null, "private key seed is required");
             require(privateKeySeed.length == ED25519_KEY_BYTES, "private key seed must be 32 bytes");
-            require(!isAllZero(privateKeySeed), "all-zero Ed25519 private key seed is forbidden");
+            workingSeed = Arrays.copyOf(privateKeySeed, privateKeySeed.length);
+            Arrays.fill(privateKeySeed, (byte) 0);
+            require(!isAllZero(workingSeed), "all-zero Ed25519 private key seed is forbidden");
             Map<String, String> requestMetadata = request.getTransactionMetadata();
             validateRequest(request, requestMetadata);
 
-            workingSeed = Arrays.copyOf(privateKeySeed, privateKeySeed.length);
-            Ed25519PrivateKeyParameters privateKey = new Ed25519PrivateKeyParameters(workingSeed, 0);
-            Ed25519PublicKeyParameters publicKey = privateKey.generatePublicKey();
-            expectedPublicKey = publicKey.getEncoded();
+            expectedPublicKey = new byte[ED25519_KEY_BYTES];
+            Ed25519.generatePublicKey(workingSeed, 0, expectedPublicKey, 0);
             byte[] requestedPublicKey = request.getSigningPublicKey();
             try {
                 require(
@@ -111,9 +110,13 @@ public final class IrohaTransferBridge {
                     Collections.emptyMap()
             );
 
-            Signer signer = new PrehashedEd25519Signer(privateKey, publicKey);
-            SignedTransaction signed = new TransactionBuilder(new NoritoJavaCodecAdapter())
-                    .encodeAndSign(payload, signer);
+            SignedTransaction signed;
+            try {
+                Signer signer = new PrehashedEd25519Signer(workingSeed, expectedPublicKey);
+                signed = new TransactionBuilder(new NoritoJavaCodecAdapter()).encodeAndSign(payload, signer);
+            } finally {
+                Arrays.fill(workingSeed, (byte) 0);
+            }
             byte[] versioned = SignedTransactionEncoder.encodeVersioned(signed);
             require(versioned.length > 1 && versioned[0] == 0x01, "invalid versioned transaction");
 
@@ -377,21 +380,16 @@ public final class IrohaTransferBridge {
 
     private static final class PrehashedEd25519Signer implements Signer {
 
-        private final Ed25519PrivateKeyParameters privateKey;
+        private final byte[] seed;
         private final Ed25519PublicKeyParameters publicKey;
         private final byte[] subjectPublicKeyInfo;
 
-        private PrehashedEd25519Signer(
-                Ed25519PrivateKeyParameters privateKey,
-                Ed25519PublicKeyParameters publicKey
-        ) {
-            this.privateKey = privateKey;
-            this.publicKey = publicKey;
-            byte[] rawPublicKey = publicKey.getEncoded();
+        private PrehashedEd25519Signer(byte[] workingSeed, byte[] rawPublicKey) {
+            this.seed = workingSeed;
+            this.publicKey = new Ed25519PublicKeyParameters(rawPublicKey, 0);
             this.subjectPublicKeyInfo = new byte[ED25519_SPKI_PREFIX.length + rawPublicKey.length];
             System.arraycopy(ED25519_SPKI_PREFIX, 0, subjectPublicKeyInfo, 0, ED25519_SPKI_PREFIX.length);
             System.arraycopy(rawPublicKey, 0, subjectPublicKeyInfo, ED25519_SPKI_PREFIX.length, rawPublicKey.length);
-            Arrays.fill(rawPublicKey, (byte) 0);
         }
 
         @Override
@@ -402,14 +400,8 @@ public final class IrohaTransferBridge {
 
             byte[] prehash = IrohaHash.prehash(message);
             try {
-                Ed25519Signer signer = new Ed25519Signer();
-                signer.init(true, privateKey);
-                signer.update(prehash, 0, prehash.length);
-                byte[] signature = signer.generateSignature();
-                if (signature.length != ED25519_SIGNATURE_BYTES) {
-                    Arrays.fill(signature, (byte) 0);
-                    throw new SigningException("unexpected Ed25519 signature length");
-                }
+                byte[] signature = new byte[ED25519_SIGNATURE_BYTES];
+                Ed25519.sign(seed, 0, prehash, 0, prehash.length, signature, 0);
 
                 Ed25519Signer verifier = new Ed25519Signer();
                 verifier.init(false, publicKey);

@@ -43,14 +43,31 @@ class SolanaRpcPreflightTest {
         assertTrue(status.isConfirmed)
         assertEquals(null, status.errorJson)
         assertTrue(calls.last()["params"].asJsonArray[1].asJsonObject["searchTransactionHistory"].asBoolean)
-        assertEquals(165, calls[1]["params"].asJsonArray[1].asJsonObject["dataSlice"].asJsonObject["length"].asInt)
+        assertEquals(171, calls[1]["params"].asJsonArray[1].asJsonObject["dataSlice"].asJsonObject["length"].asInt)
         assertEquals(listOf(1L,3L,5L,7L,9L,11L), calls.map { it["id"].asLong })
+    }
+
+    @Test
+    fun `account slice distinguishes a Token-2022 immutable owner from truncated extra extensions`() {
+        fun parse(size: Int, space: Int): SolanaRpcAccountInfo? {
+            val data = java.util.Base64.getEncoder().encodeToString(ByteArray(size))
+            val program = SolanaTransferTransactionBuilder.TOKEN_2022_PROGRAM_ADDRESS
+            val row = """{"owner":"$program","lamports":10,"executable":false,"data":["$data","base64"],"space":$space}"""
+            return SolanaRpcAccountParser.account(JsonParser.parseString(row))
+        }
+        assertTrue(parse(170, 170) != null)
+        assertTrue(parse(171, 500) != null)
+        for ((size, space) in listOf(165 to 170, 170 to 174, 172 to 172, 82 to 83)) {
+            org.junit.Assert.assertThrows(IllegalArgumentException::class.java) { parse(size, space) }
+        }
     }
 
     @Test
     fun `processed signatures never settle while confirmed legacy or finalized observations do`() {
         assertFalse(SolanaRpcSignatureStatus(1, "processed", 0, null).isConfirmed)
-        assertFalse(SolanaRpcSignatureStatus(1, null, null, null).isConfirmed)
+        // A node without confirmationStatus reports a rooted transaction with confirmations null.
+        assertTrue(SolanaRpcSignatureStatus(1, null, null, null).isConfirmed)
+        assertTrue(SolanaRpcSignatureStatus(1, "finalized", null, null).isConfirmed)
         assertTrue(SolanaRpcSignatureStatus(1, "confirmed", 1, null).isConfirmed)
         assertTrue(SolanaRpcSignatureStatus(1, null, 2, null).isConfirmed)
     }
@@ -71,6 +88,24 @@ class SolanaRpcPreflightTest {
             result = """{"context":{"slot":12},"value":$number}"""
             try { client.balance(WALLET); error("Expected invalid RPC balance") }
             catch (error: SolanaRpcException) { assertEquals(SolanaRpcException.Code.INVALID_BALANCE_RESPONSE, error.code) }
+        }
+    }
+
+    @Test
+    fun `a status without its confirmations or err key is malformed and never read as rooted`() = runTest {
+        var status = """{"slot":11,"confirmations":null,"err":null}"""
+        val client = RetrofitSolanaRpcClient(object : SolanaRpcApi {
+            override suspend fun postJsonRpc(url: String, body: JsonObject): JsonObject {
+                val value = if (body["method"].asString == "getGenesisHash") "\"${UniversalWalletRegistry.SOLANA_MAINNET_GENESIS_HASH}\""
+                    else """{"context":{"slot":12},"value":[$status]}"""
+                return JsonParser.parseString("""{"jsonrpc":"2.0","id":${body["id"]},"result":$value}""").asJsonObject
+            }
+        }, "http://127.0.0.1:8899")
+        assertTrue(client.signatureStatus("1".repeat(64))!!.isConfirmed)
+        for (missing in listOf("""{"slot":11,"err":null}""", """{"slot":11,"confirmations":null}""")) {
+            status = missing
+            try { client.signatureStatus("1".repeat(64)); error("Expected a malformed status") }
+            catch (error: SolanaRpcException) { assertEquals(SolanaRpcException.Code.INVALID_SIGNATURE_STATUS_RESPONSE, error.code) }
         }
     }
 

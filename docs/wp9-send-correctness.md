@@ -28,7 +28,7 @@ The Bitcoin service now scans the same receive/change branches used for balance 
 
 The Solana service now uses the RPC-only planner for native SOL and standard SPL. Quotes contain complete legacy message bytes, bounded compute-unit priority policy, exact network fee, separate ATA creation rent, source allocations across token accounts, and blockhash expiry. Preflight checks wallet/mint/program/ownership/rent and supports full u64 SPL amounts. Send rechecks the exact quote, signs it, simulates with signature checking and without blockhash replacement, then retains those signed bytes before submission. The three native/SPL messages match pinned official web3.js 1.98.4 and SPL Token 0.4.14 fixtures, including two-source full-u64 transfers and both ATA states.
 
-`WalletSendJournal` durably saves public signed bytes before network I/O, verifies exact read-back, and rejects corrupt or uncertain storage. A wallet/network mutex spans checking, signing, retention and submission. An ambiguous pending payment blocks a different intent. Retry uses only the retained bytes; confirmed/failed chain evidence may settle it, while an absent signature or blockhash expiry alone does not prove a previous payment never landed. A restart may retry existing bytes but cannot silently reconstruct an uncached review.
+`WalletSendJournal` durably saves public signed bytes before network I/O, verifies exact read-back, and rejects corrupt or uncertain storage. A mutex per wallet and network, and inside it one per account and network, spans checking, signing, retention and submission. A pending payment holds its account in every wallet with the same key. An ambiguous pending payment blocks a different intent. Retry uses only the retained bytes; confirmed/failed chain evidence may settle it, while an absent signature or blockhash expiry alone does not prove a previous payment never landed. A restart may retry existing bytes but cannot silently reconstruct an uncached review.
 
 Confirmation uses one cached quote ID and the displayed fee. It no longer recalculates on the Send tap or adds the unrelated 0.01 fee correction to BTC/SOL. Native Max, BTC sat/vB and separate Solana account creation are connected to that review. The central Room selection transaction increments a process-local revision before and after selection; A→B→A therefore invalidates old work even if observation conflates B. Canceled quote requests cannot publish late results.
 
@@ -82,3 +82,39 @@ The UI tests drive production components with fixed public states and callbacks.
 
 1. Independent final integration review and integrated historical/device acceptance.
 2. Broader locale/physical-device and governed release qualification. This lane has performed no funded public-network canary, full imported-wallet navigation acceptance or signed release.
+
+## Shared Solana contract alignment
+
+The Solana send behaviour now matches the contract shared with iOS and the browser extension;
+`docs/solana-send.md` lists each rule with its tests. Changes to the statements above:
+
+- Endpoints are ordered as an optional `https` build provider (`FL_ANDROID_SOLANA_RPC_URL`,
+  mainnet only), the selected node, `api.mainnet-beta.solana.com`, `solana-rpc.publicnode.com`,
+  `public.rpc.solanavibestation.com` (requests spaced 700 ms for its rate limit),
+  then other configured nodes. A user-selected mainnet node is followed by the public nodes;
+  devnet and private clusters stay isolated. Balance loads use the same list.
+- Any HTTP 4xx except 408/429 moves a read or a broadcast to the next endpoint. A broadcast's
+  JSON-RPC error is final only when a node gives it before relaying (-32002, -32003, -32600,
+  -32602, -32700), hands over for -32601, -32004, -32005, -32014 and -32016, and otherwise
+  means the bytes may have been relayed: later endpoints only relay them.
+- A failed token-account read keeps SOL current and leaves token rows at their last amounts.
+- Token-2022 sends are refused with a dedicated message before the quote is built.
+- An existing plain System account at an off-curve address may receive SOL.
+- Broadcast failures are classified as not sent, refused or ambiguous. A first submission that
+  is not sent or refused is released immediately. Endpoints are asked for the outcome at once,
+  15 seconds each. A pending payment is released only when every endpoint that answers proves
+  expiry on its own: finalized progress from one `getEpochInfo` past the blockhash's last valid
+  height, then a signature lookup from a slot at least that recent with no trace. Any confirmed
+  status settles it; any unconfirmed trace, lagging lookup or endpoint not yet past the height
+  keeps it pending, except that with three or more answers an endpoint more than 1,000 finalized
+  slots behind the lower median abstains (its trace still counts).
+- A release ends the call that found it, so the user confirms again before a new payment is
+  signed. The history row closes before the record is removed: as failed when at least two
+  distinct hosts each proved the expiry within six hours of signing (spellings of one host count
+  once), and as Unknown with a message to check the balance and explorer when the payment is older
+  (the recovery dialog keeps its explorer button). While a single host proved it and the payment
+  is younger than that, it stays pending: another payment is refused and its bytes are not
+  broadcast again.
+- The send screen validates Solana and Bitcoin recipients in their own formats and leaves
+  balance, fee and rent rules to the quote.
+- Without history-service data, the history list says so under the explorer link (Solscan).

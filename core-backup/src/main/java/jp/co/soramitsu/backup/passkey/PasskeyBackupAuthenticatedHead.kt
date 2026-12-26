@@ -13,9 +13,15 @@ class PasskeyBackupHeadDescriptor(
 ) {
     init {
         require(headRevision > 0 && headRevision - 1 == parentHeadRevision) { "Invalid backup head revision" }
+        // The owner authority stores revisions and key epochs as JavaScript safe integers, so it never commits a
+        // head above 2^53 - 1.
+        require(headRevision <= MAX_SAFE_INTEGER && keyEpoch <= MAX_SAFE_INTEGER) { "Invalid backup head range" }
+        // The authority commits the first head at key epoch 1 and raises the epoch by at most one per commit, so no
+        // head's key epoch exceeds its revision.
+        require(keyEpoch <= headRevision) { "Backup head history mismatch" }
         PasskeyBackupGenerationFormat.requireSha256(bundleSha256)
         GoogleDriveGenerationResponse.requireFileId(driveFileId)
-        // The FPBKGEN1 context validator owns generation, parent, epoch and account rules.
+        // The FPBKGEN2 context validator owns generation, parent, epoch and account rules.
         expectedContext(PLACEHOLDER_OWNER, PLACEHOLDER_NAMESPACE)
     }
 
@@ -26,9 +32,10 @@ class PasskeyBackupHeadDescriptor(
 
     override fun toString(): String = "PasskeyBackupHeadDescriptor(redacted)"
 
-    private companion object {
-        const val PLACEHOLDER_OWNER = "owner:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-        const val PLACEHOLDER_NAMESPACE = "backup:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    companion object {
+        const val MAX_SAFE_INTEGER = 9_007_199_254_740_991L
+        private const val PLACEHOLDER_OWNER = "owner:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        private const val PLACEHOLDER_NAMESPACE = "backup:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
     }
 }
 
@@ -59,10 +66,23 @@ class PasskeyBackupAuthenticatedHead(
         }
         when {
             head == null -> require(previous == null) { "Previous backup without current head" }
-            previous == null -> require(head.headRevision == 1L) { "Missing previous backup head" }
+            // The authority commits the first generation only at key epoch 1.
+            previous == null -> {
+                require(head.headRevision == 1L) { "Missing previous backup head" }
+                require(head.keyEpoch == 1L) { "Backup head history mismatch" }
+            }
+            // The authority commits a child only at the same key epoch or one above it, and never
+            // with a bundle digest it has already recorded: not the parent's, not the grandparent's
+            // (the previous head's parent), and no head is its own parent. A pair it could not have
+            // committed is not a real history. Both epochs are at least 1, so the subtraction
+            // cannot overflow.
             else -> require(
                 head.headRevision > 1 && previous.headRevision == head.parentHeadRevision &&
-                    head.parentHeadSha256 == previous.bundleSha256 && previous.keyEpoch <= head.keyEpoch &&
+                    head.parentHeadSha256 == previous.bundleSha256 &&
+                    head.keyEpoch - previous.keyEpoch in 0L..1L &&
+                    previous.bundleSha256 != head.bundleSha256 &&
+                    previous.parentHeadSha256 != head.bundleSha256 &&
+                    previous.parentHeadSha256 != previous.bundleSha256 &&
                     previous.generationId != head.generationId && previous.driveFileId != head.driveFileId
             ) { "Backup head history mismatch" }
         }

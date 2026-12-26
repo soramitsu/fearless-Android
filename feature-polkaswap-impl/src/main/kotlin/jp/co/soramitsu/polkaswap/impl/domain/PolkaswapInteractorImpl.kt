@@ -15,6 +15,7 @@ import jp.co.soramitsu.core.utils.utilityAsset
 import jp.co.soramitsu.polkaswap.api.data.PolkaswapRepository
 import jp.co.soramitsu.polkaswap.api.domain.InsufficientLiquidityException
 import jp.co.soramitsu.polkaswap.api.domain.PolkaswapInteractor
+import jp.co.soramitsu.polkaswap.api.domain.SwapScope
 import jp.co.soramitsu.polkaswap.api.domain.models.SwapDetails
 import jp.co.soramitsu.polkaswap.api.models.Market
 import jp.co.soramitsu.polkaswap.api.models.WithDesired
@@ -277,9 +278,10 @@ class PolkaswapInteractorImpl @Inject constructor(
         limit: BigInteger,
         filter: String,
         markets: List<String>,
-        desired: WithDesired
+        desired: WithDesired,
+        review: SwapScope
     ): Result<String> = withContext(coroutineContext) {
-        polkaswapRepository.swap(polkaswapChainId, dexId, inputAssetId, outputAssetId, amount, limit, filter, markets, desired)
+        polkaswapRepository.swap(review.chainId, dexId, inputAssetId, outputAssetId, amount, limit, filter, markets, desired, review)
     }
 
     override suspend fun calcFakeFee(): BigDecimal = withContext(coroutineContext) {

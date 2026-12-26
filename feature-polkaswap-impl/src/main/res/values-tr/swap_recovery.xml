@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="swap_status_unknown">Takas gönderilmiş olabilir. Yeni bir takas başlatmadan önce durumu kontrol edin.</string>
+    <string name="swap_status_submitted">Düğüm takası kabul etti. Kesinleşmiş bir blokta onay bekleniyor.</string>
+    <string name="swap_status_included">İşlem kesinleşmiş bir blokta yer alıyor. Takasın başarılı olup olmadığını bakiyenizden veya geçmişten kontrol edin.</string>
+    <string name="swap_status_succeeded">SORA takasın başarılı olduğunu doğruladı.</string>
+    <string name="swap_status_failed">SORA üzerinde takas başarısız oldu. Ağ ücreti alınmış olabilir.</string>
+    <string name="swap_status_expired">Takas kesinleşmiş bir bloğa girmeden zaman aşımına uğradı. Yeni bir takası inceleyebilirsiniz.</string>
+    <string name="swap_status_unavailable">Takas kontrol edilemedi. Seçili SORA hesabını ve bağlantınızı kontrol edip yeniden deneyin.</string>
+    <string name="swap_status_pending">Henüz kesin bir sonuç yok. Aramaya devam etmek için yeniden kontrol edin.</string>
+</resources>

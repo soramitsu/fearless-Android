@@ -1,7 +1,5 @@
 package jp.co.soramitsu.wallet.impl.presentation
 
-import android.graphics.drawable.Drawable
-import it.airgap.beaconsdk.blockchain.substrate.data.SubstrateSignerPayload
 import java.math.BigDecimal
 import jp.co.soramitsu.common.AlertViewState
 import jp.co.soramitsu.common.model.WalletEcosystem
@@ -15,13 +13,10 @@ import jp.co.soramitsu.tonconnect.api.model.AppEntity
 import jp.co.soramitsu.tonconnect.api.model.DappModel
 import jp.co.soramitsu.wallet.api.domain.model.XcmChainType
 import jp.co.soramitsu.wallet.api.presentation.AssetSelectPurpose
-import jp.co.soramitsu.wallet.impl.domain.beacon.SignStatus
 import jp.co.soramitsu.wallet.impl.domain.interfaces.TransactionFilter
 import jp.co.soramitsu.wallet.impl.domain.model.PhishingType
-import jp.co.soramitsu.wallet.impl.domain.model.QrContentCBDC
 import jp.co.soramitsu.wallet.impl.presentation.balance.detail.frozen.FrozenAssetPayload
 import jp.co.soramitsu.wallet.impl.presentation.balance.walletselector.light.WalletSelectionMode
-import jp.co.soramitsu.wallet.impl.presentation.beacon.main.DAppMetadataModel
 import jp.co.soramitsu.wallet.impl.presentation.cross_chain.CrossChainTransferDraft
 import jp.co.soramitsu.wallet.impl.presentation.model.OperationParcelizeModel
 import jp.co.soramitsu.wallet.impl.presentation.send.TransferDraft
@@ -37,6 +32,9 @@ interface WalletRouter : SecureRouter, WalletRouterApi {
 
     fun openAssetDetails(assetPayload: AssetPayload)
 
+    /** Opens the IrohaConnect session screen for a scanned `iroha://connect` or `irohaconnect://connect` link. */
+    fun openIrohaConnect(link: String?)
+
     fun openAssetDetailsAndPopUpToBalancesList(assetPayload: AssetPayload)
 
     /**
@@ -50,7 +48,6 @@ interface WalletRouter : SecureRouter, WalletRouterApi {
 
     fun openSend(assetPayload: AssetPayload?, initialSendToAddress: String? = null, currencyId: String? = null, amount: BigDecimal? = null)
     fun openLockedAmountSend(assetPayload: AssetPayload?, initialSendToAddress: String? = null, currencyId: String? = null, amount: BigDecimal?)
-    fun openCBDCSend(cbdcQrInfo: QrContentCBDC)
 
     fun openCrossChainSend(assetPayload: AssetPayload?)
 
@@ -122,11 +119,14 @@ interface WalletRouter : SecureRouter, WalletRouterApi {
 
     fun openReceive(assetPayload: AssetPayload)
 
-    fun openSignBeaconTransaction(payload: SubstrateSignerPayload, dAppMetadata: DAppMetadataModel)
+    /**
+     * Asset picker for the wallet-level Receive, which has no asset yet; the choice comes
+     * back as [jp.co.soramitsu.wallet.api.presentation.WalletRouter.KEY_CHAIN_ID] and KEY_ASSET_ID.
+     */
+    fun openSelectAssetForReceive(chainId: ChainId? = null) = Unit
 
-    val beaconSignStatus: Flow<SignStatus>
-
-    fun setBeaconSignStatus(status: SignStatus)
+    /** The same picker for the wallet-level Buy: it lists only the assets a buy provider sells. */
+    fun openSelectAssetForBuy() = Unit
 
     fun openNodes(chainId: ChainId)
     fun openClaimRewards(chainId: ChainId)
@@ -141,10 +141,6 @@ interface WalletRouter : SecureRouter, WalletRouterApi {
     fun openExportJsonPassword(metaId: Long, chainId: ChainId): DelayedNavigation
 
     fun openOnboardingNavGraph(chainId: ChainId, metaId: Long, isImport: Boolean)
-
-    fun openSuccessFragment(avatar: Drawable)
-
-    fun openTransactionRawData(rawData: String)
 
     fun openSelectWallet()
 
@@ -204,8 +200,6 @@ interface WalletRouter : SecureRouter, WalletRouterApi {
     fun openWalletEmergencyExport()
 
     fun openServiceScreen()
-
-    fun openScoreDetailsScreen(metaId: Long)
 
     fun openCreateSubstrateOrEvmAccountScreen()
     fun openCreateTonAccountScreen()

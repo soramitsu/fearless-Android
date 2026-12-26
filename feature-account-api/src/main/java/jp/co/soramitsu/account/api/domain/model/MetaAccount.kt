@@ -298,15 +298,9 @@ private val SOLANA_DEVNET_CHAIN_IDS = setOf(
     UniversalWalletRegistry.solanaDevnet.chainId
 )
 
-private val TAIRA_CHAIN_IDS = setOf(
-    UniversalWalletRegistry.taira.id,
-    UniversalWalletRegistry.taira.chainId
-)
+private val TAIRA_CHAIN_IDS = UniversalWalletRegistry.taira.chainIds
 
-private val NEXUS_CHAIN_IDS = setOf(
-    UniversalWalletRegistry.nexus.id,
-    UniversalWalletRegistry.nexus.chainId
-)
+private val NEXUS_CHAIN_IDS = UniversalWalletRegistry.nexus.chainIds
 
 private val BITCOIN_CHAIN_IDS = BITCOIN_MAINNET_CHAIN_IDS + BITCOIN_TESTNET_CHAIN_IDS
 private val SOLANA_CHAIN_IDS = SOLANA_MAINNET_CHAIN_IDS + SOLANA_DEVNET_CHAIN_IDS
@@ -358,7 +352,6 @@ private fun Chain.universalWalletChainIds(): Set<ChainId> {
         isUniversalWalletSolana() -> SOLANA_MAINNET_CHAIN_IDS
         isUniversalWalletIroha() && id in TAIRA_CHAIN_IDS -> TAIRA_CHAIN_IDS
         isUniversalWalletIroha() && id in NEXUS_CHAIN_IDS -> NEXUS_CHAIN_IDS
-        isUniversalWalletIroha() && isTestNet -> TAIRA_CHAIN_IDS
         else -> emptySet()
     }
 }

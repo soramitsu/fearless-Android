@@ -14,7 +14,22 @@ class BitcoinReceiveDiscovery(
         baseUrl: String? = null,
         gapLimit: Int? = null,
         maxLookahead: Int = DEFAULT_MAX_LOOKAHEAD,
-        change: Int = RECEIVE_BRANCH
+        change: Int = RECEIVE_BRANCH,
+        requireCurrent: () -> Unit = {}
+    ): BitcoinReceiveDiscoveryResult = discoverBranch(
+        mnemonic, passphrase, network, baseUrl, gapLimit, maxLookahead, change, wrapped = false, requireCurrent
+    )
+
+    private suspend fun discoverBranch(
+        mnemonic: String,
+        passphrase: String,
+        network: BitcoinKeyDerivation.Network,
+        baseUrl: String?,
+        gapLimit: Int?,
+        maxLookahead: Int,
+        change: Int,
+        wrapped: Boolean,
+        requireCurrent: () -> Unit
     ): BitcoinReceiveDiscoveryResult {
         val resolvedGapLimit = gapLimit ?: defaultGapLimit(network)
         validateParams(mnemonic, resolvedGapLimit, maxLookahead)
@@ -26,18 +41,26 @@ class BitcoinReceiveDiscovery(
         var lastUsedIndex: Int? = null
 
         while (consecutiveUnused < resolvedGapLimit && index < maxLookahead) {
+            requireCurrent()
             val path = BitcoinKeyDerivation.getReceivePath(
                 network = network,
                 index = index.toLong(),
-                change = change.toLong()
+                change = change.toLong(),
+                wrapped = wrapped
             )
-            val address = BitcoinKeyDerivation.deriveKey(
+            val key = BitcoinKeyDerivation.deriveKey(
                 mnemonic = mnemonic,
                 passphrase = passphrase,
                 derivationPath = path,
-                network = network
-            ).address
+                network = network,
+                includeWrapped = wrapped
+            )
+            val address = key.address
+            key.privateKey.fill(0)
+            key.chainCode.fill(0)
+            requireCurrent()
             val stats = client.address(address, indexerNetwork, baseUrl)
+            requireCurrent()
             val validatedBalance = validatedBalance(stats, expectedAddress = address)
             val txCount = transactionCount(stats)
             val used = txCount > 0
@@ -70,17 +93,7 @@ class BitcoinReceiveDiscovery(
         }
 
         val nextReceiveIndex = (lastUsedIndex ?: -1) + 1
-        val nextReceivePath = BitcoinKeyDerivation.getReceivePath(
-            network = network,
-            index = nextReceiveIndex.toLong(),
-            change = change.toLong()
-        )
-        val nextReceiveAddress = BitcoinKeyDerivation.deriveKey(
-            mnemonic = mnemonic,
-            passphrase = passphrase,
-            derivationPath = nextReceivePath,
-            network = network
-        ).address
+        val nextReceiveAddress = addresses[nextReceiveIndex].address
 
         return BitcoinReceiveDiscoveryResult(
             addresses = addresses,
@@ -98,27 +111,20 @@ class BitcoinReceiveDiscovery(
         network: BitcoinKeyDerivation.Network = BitcoinKeyDerivation.Network.Mainnet,
         baseUrl: String? = null,
         gapLimit: Int? = null,
-        maxLookahead: Int = DEFAULT_MAX_LOOKAHEAD
+        maxLookahead: Int = DEFAULT_MAX_LOOKAHEAD,
+        includeWrapped: Boolean = false,
+        requireCurrent: () -> Unit = {}
     ): BitcoinAccountDiscoveryResult {
+        suspend fun branch(change: Int, wrapped: Boolean) = discoverBranch(
+            mnemonic, passphrase, network, baseUrl, gapLimit, maxLookahead, change, wrapped, requireCurrent
+        )
+
+        // Independent gap limits avoid skipping a funded recovery branch after unused native addresses.
         return BitcoinAccountDiscoveryResult(
-            receive = discover(
-                mnemonic,
-                passphrase,
-                network,
-                baseUrl,
-                gapLimit,
-                maxLookahead,
-                change = RECEIVE_BRANCH
-            ),
-            change = discover(
-                mnemonic,
-                passphrase,
-                network,
-                baseUrl,
-                gapLimit,
-                maxLookahead,
-                change = CHANGE_BRANCH
-            )
+            receive = branch(RECEIVE_BRANCH, wrapped = false),
+            change = branch(CHANGE_BRANCH, wrapped = false),
+            wrappedReceive = if (includeWrapped) branch(RECEIVE_BRANCH, wrapped = true) else null,
+            wrappedChange = if (includeWrapped) branch(CHANGE_BRANCH, wrapped = true) else null
         )
     }
 
@@ -224,10 +230,13 @@ data class BitcoinReceiveDiscoveredAddress(
 
 data class BitcoinAccountDiscoveryResult(
     val receive: BitcoinReceiveDiscoveryResult,
-    val change: BitcoinReceiveDiscoveryResult
+    val change: BitcoinReceiveDiscoveryResult,
+    val wrappedReceive: BitcoinReceiveDiscoveryResult? = null,
+    val wrappedChange: BitcoinReceiveDiscoveryResult? = null
 ) {
-    val addresses: List<BitcoinReceiveDiscoveredAddress> = receive.addresses + change.addresses
-    val usedAddresses: List<BitcoinReceiveDiscoveredAddress> = receive.usedAddresses + change.usedAddresses
+    private val branches = listOfNotNull(receive, change, wrappedReceive, wrappedChange)
+    val addresses: List<BitcoinReceiveDiscoveredAddress> = branches.flatMap { it.addresses }
+    val usedAddresses: List<BitcoinReceiveDiscoveredAddress> = branches.flatMap { it.usedAddresses }
 }
 
 data class BitcoinReceiveDiscoveryResult(

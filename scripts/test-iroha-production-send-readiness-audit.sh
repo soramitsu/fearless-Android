@@ -121,6 +121,11 @@ perl -0pi -e \
   "$fixture/feature-wallet-impl/src/main/java/jp/co/soramitsu/wallet/impl/di/WalletFeatureModule.kt"
 expect_failure "production DI signer injection" "$fixture" "production DI construction must use the audited unavailable-signer default"
 
+fixture="$(new_fixture production-di-wrapped-injection)"
+sed -i.bak 's/wrappedAccounts = wrappedAccounts,/irohaTransferSigner = ReviewedIrohaTransferSigner,/' \
+  "$fixture/feature-wallet-impl/src/main/java/jp/co/soramitsu/wallet/impl/di/WalletFeatureModule.kt"
+expect_failure "production DI signer substituted for Bitcoin discovery" "$fixture" "production DI construction must use the audited unavailable-signer default"
+
 fixture="$(new_fixture production-di-send-controls-removed)"
 node - "$fixture/feature-wallet-impl/src/main/java/jp/co/soramitsu/wallet/impl/di/WalletFeatureModule.kt" <<'NODE'
 const fs = require('node:fs');
@@ -152,6 +157,22 @@ const end = text.indexOf('\n    )', start);
 fs.writeFileSync(path, text.slice(0, start) + text.slice(start, end).replace('enabledByDefault = false', 'enabledByDefault = true') + text.slice(end));
 NODE
 expect_failure "Nexus enabled" "$fixture" "Nexus registry default"
+
+fixture="$(new_fixture mcp-endpoint-in-main)"
+mkdir -p "$fixture/feature-wallet-impl/src/main/java/jp/co/soramitsu/wallet/impl/data/historySource"
+printf 'package history\n\nconst val HISTORY_PATH = "/v1/mcp"\n' > \
+  "$fixture/feature-wallet-impl/src/main/java/jp/co/soramitsu/wallet/impl/data/historySource/IrohaHistorySource.kt"
+expect_failure "MCP endpoint in Kotlin main sources" "$fixture" "must call Torii REST routes directly"
+
+fixture="$(new_fixture mcp-tool-call-in-main)"
+printf 'class Tools { static final String METHOD = "tools/call"; }\n' > \
+  "$fixture/iroha-sdk-bridge/src/main/java/jp/co/soramitsu/iroha/bridge/Tools.java"
+expect_failure "MCP tool call in Java main sources" "$fixture" "must call Torii REST routes directly"
+
+fixture="$(new_fixture mcp-endpoint-in-tests-only)"
+printf 'const val RETIRED_PATH = "/v1/mcp"\n' > \
+  "$fixture/feature-wallet-impl/src/test/java/jp/co/soramitsu/wallet/impl/data/repository/tranfser/Retired.kt"
+run_audit "$fixture" >/dev/null
 
 fixture="$(new_fixture sdk-dependency)"
 printf 'dependencies { implementation("org.hyperledger.iroha.sdk:client-android:0.1") }\n' > "$fixture/feature-wallet-impl/iroha.gradle"
@@ -200,6 +221,21 @@ import org.hyperledger.iroha.sdk.tx.SignedTransactionHasher;' \
 rm -f "$fixture/iroha-sdk-bridge/src/main/java/jp/co/soramitsu/iroha/bridge/IrohaTransferBridge.java.bak"
 expect_failure "production bridge imports defective SDK hasher" "$fixture" \
   "must not import the pinned defective SignedTransactionHasher"
+
+fixture="$(new_fixture retained-private-seed)"
+printf 'import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters;\n' > \
+  "$fixture/iroha-sdk-bridge/src/main/java/jp/co/soramitsu/iroha/bridge/RetainedSeed.java"
+expect_failure "private seed wrapper" "$fixture" "provider-owned private seed copy"
+
+fixture="$(new_fixture working-seed-wipe-removed)"
+sed -i.bak '/Arrays.fill(workingSeed/d' \
+  "$fixture/iroha-sdk-bridge/src/main/java/jp/co/soramitsu/iroha/bridge/IrohaTransferBridge.java"
+expect_failure "working seed cleanup removed" "$fixture" "bridge source invariant"
+
+fixture="$(new_fixture signature-self-check-removed)"
+sed -i.bak '/if (!verifier.verifySignature(signature))/d' \
+  "$fixture/iroha-sdk-bridge/src/main/java/jp/co/soramitsu/iroha/bridge/IrohaTransferBridge.java"
+expect_failure "signature self-verification removed" "$fixture" "bridge source invariant"
 
 fixture="$(new_fixture compact-boundary-test-removed)"
 sed -i.bak \

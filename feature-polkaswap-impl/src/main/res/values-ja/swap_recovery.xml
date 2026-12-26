@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="swap_status_unknown">スワップが送信された可能性があります。次のスワップを始める前に状態を確認してください。</string>
+    <string name="swap_status_submitted">ノードがスワップを受け付けました。ブロックの確定を待っています。</string>
+    <string name="swap_status_included">確定ブロックに取引が含まれています。スワップが成功したか、残高または履歴で確認してください。</string>
+    <string name="swap_status_succeeded">SORA でスワップの成功が確認されました。</string>
+    <string name="swap_status_failed">SORA でスワップに失敗しました。ネットワーク手数料が発生している可能性があります。</string>
+    <string name="swap_status_expired">スワップは確定ブロックに含まれずに期限切れとなりました。新しいスワップを確認できます。</string>
+    <string name="swap_status_unavailable">状態を確認できません。選択した SORA アカウントと接続を確認し、再試行してください。</string>
+    <string name="swap_status_pending">結果はまだ確定していません。再度確認して検索を続けてください。</string>
+</resources>

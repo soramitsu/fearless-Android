@@ -8,6 +8,11 @@ import jp.co.soramitsu.common.data.network.ton.EmulateMessageToWalletRequest
 import jp.co.soramitsu.common.data.network.ton.EmulateMessageToWalletRequestParamsInner
 import jp.co.soramitsu.common.data.network.ton.SendBlockchainMessageRequest
 import jp.co.soramitsu.common.data.network.ton.totalFees
+import jp.co.soramitsu.common.submission.PriorSendUnresolved
+import jp.co.soramitsu.common.submission.PriorSendUnverified
+import jp.co.soramitsu.common.submission.PriorSendWentThrough
+import jp.co.soramitsu.common.submission.SendGateDecision
+import jp.co.soramitsu.common.submission.SendOutcomeUnknown
 import jp.co.soramitsu.common.utils.TON_BASE_FORWARD_AMOUNT
 import jp.co.soramitsu.common.utils.base64
 import jp.co.soramitsu.common.utils.putTransferParams
@@ -19,15 +24,19 @@ import jp.co.soramitsu.core.models.ChainAssetType
 import jp.co.soramitsu.core.utils.utilityAsset
 import jp.co.soramitsu.coredb.model.cache.CachedNumericState
 import jp.co.soramitsu.coredb.dao.AssetDao
+import jp.co.soramitsu.fearless_utils.encrypt.ton.TonEd25519
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
 import jp.co.soramitsu.runtime.multiNetwork.chain.remote.TonRemoteSource
 import jp.co.soramitsu.runtime.multiNetwork.chain.ton.TonWalletContract
 import jp.co.soramitsu.runtime.multiNetwork.chain.ton.V4R2WalletContract
 import jp.co.soramitsu.runtime.multiNetwork.chain.ton.getCommentForwardPayload
+import jp.co.soramitsu.runtime.multiNetwork.chain.ton.isValidTonAddress
 import jp.co.soramitsu.runtime.multiNetwork.chain.ton.isBounce
 import jp.co.soramitsu.runtime.multiNetwork.chain.ton.newWalletQueryId
 import jp.co.soramitsu.runtime.multiNetwork.chain.ton.storeMaybeRef
 import jp.co.soramitsu.runtime.multiNetwork.chain.ton.unicodeToPunycode
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.TonPendingSend
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.TonSendJournal
 import jp.co.soramitsu.wallet.impl.domain.model.TonTransferParams
 import jp.co.soramitsu.wallet.impl.domain.model.Transfer
 import jp.co.soramitsu.wallet.impl.domain.model.amountFromPlanks
@@ -39,7 +48,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
-import org.ton.api.pk.PrivateKeyEd25519
 import org.ton.bitstring.BitString
 import org.ton.block.AddrNone
 import org.ton.block.AddrStd
@@ -56,7 +64,6 @@ import org.ton.cell.CellBuilder
 import org.ton.cell.buildCell
 import org.ton.contract.wallet.MessageData
 import org.ton.contract.wallet.WalletTransfer
-import org.ton.crypto.Ed25519
 import org.ton.tlb.CellRef
 import org.ton.tlb.constructor.AnyTlbConstructor
 import org.ton.tlb.storeRef
@@ -71,7 +78,9 @@ class TonTransferService(
     private val keyPairRepository: KeypairProvider,
     private val accountRepository: AccountRepository,
     private val tonRemoteSource: TonRemoteSource,
-    private val assetDao: AssetDao
+    private val assetDao: AssetDao,
+    /** Keeps the wallet's last message until its outcome is known; without it a message is sent unrecorded. */
+    private val sendJournal: TonSendJournal? = null
 ) : TransferService {
 
     @SuppressLint("LogNotTimber")
@@ -102,7 +111,8 @@ class TonTransferService(
 
         val seqnoDeferred = async { tonRemoteSource.getSeqno(chain, senderAccountId) }
 
-        val fakePrivateKey = PrivateKeyEd25519(ByteArray(Ed25519.KEY_SIZE_BYTES))
+        // Fee estimation signs with an all-zero key.
+        val fakePrivateKey = ByteArray(TonEd25519.KEY_SIZE_BYTES)
 
         val customPayloadStateInit = when (transfer.chainAsset.type) {
             ChainAssetType.Normal -> {
@@ -124,7 +134,7 @@ class TonTransferService(
             customPayloadStateInit
         }
 
-        val fakeRecipientAddress = V4R2WalletContract(fakePrivateKey.publicKey()).address.toWalletAddress(chain.isTestNet)
+        val fakeRecipientAddress = V4R2WalletContract(TonEd25519.publicKey(fakePrivateKey)).address.toWalletAddress(chain.isTestNet)
 
         val transferUnsignedBody = createUnsignedBody(
             transfer.copy(recipient = fakeRecipientAddress),
@@ -152,7 +162,7 @@ class TonTransferService(
             Maybe.of(either)
         }
         val transferUnsignedBodyMessage = transferUnsignedBody.hash().toByteArray()
-        val signature = BitString(fakePrivateKey.sign(transferUnsignedBodyMessage))
+        val signature = BitString(TonEd25519.sign(fakePrivateKey, transferUnsignedBodyMessage))
 
         val transferBody = CellBuilder.createCell {
             storeBits(signature)
@@ -204,6 +214,12 @@ class TonTransferService(
         }
     }
 
+    /**
+     * One unresolved message per wallet and network ([decideTonSend]): the message is kept before a node sees it; a
+     * failed broadcast is in doubt ([SendOutcomeUnknown]); while it can still be processed only that message goes out
+     * again, and afterwards the user is told once that it was processed ([PriorSendWentThrough]) or that nothing proves
+     * what became of it ([PriorSendUnverified]).
+     */
     override suspend fun transfer(transfer: Transfer): String = withContext(Dispatchers.Default) {
         val selectedMetaAccount = async { accountRepository.getSelectedMetaAccount() }
         val metaAccount = selectedMetaAccount.await()
@@ -211,13 +227,70 @@ class TonTransferService(
         val senderAccountId = tonPublicKey.tonAccountId(chain.isTestNet)
 
         requireMatchingSender(transfer, tonPublicKey, senderAccountId)
+        require(transfer.recipient.isValidTonAddress(chain.isTestNet)) { "Invalid TON recipient for this network" }
 
+        val journal = sendJournal ?: return@withContext signTransfer(transfer, tonPublicKey, senderAccountId).let { signed ->
+            tonRemoteSource.sendBlockchainMessage(chain, SendBlockchainMessageRequest(signed.boc))
+            signed.hash
+        }
+        journal.withSender(chain.id, senderAccountId) {
+            val intent = TonSendJournal.intentOf(
+                WALLET_INTENT, chain.id, transfer.chainAsset.id, transfer.recipient.trim(), transfer.amountInPlanks.toString(),
+                (transfer.additionalParams as? TonTransferParams)?.comment.orEmpty()
+            )
+            val (decision, record, seqno) = journal.admit(chain.id, senderAccountId, intent, { nodeNow(senderAccountId) }) {
+                tonRemoteSource.getSeqno(chain, senderAccountId)
+            }
+            when (decision.action) {
+                SendGateDecision.Action.ALREADY_SENT -> throw PriorSendWentThrough(requireNotNull(decision.hash))
+                SendGateDecision.Action.OUTCOME_UNKNOWN -> throw PriorSendUnverified(requireNotNull(decision.hash))
+                // A TON record is never cancelled: that is an EVM decision.
+                SendGateDecision.Action.REFUSE, SendGateDecision.Action.CANCELLED -> throw PriorSendUnresolved()
+                SendGateDecision.Action.RESEND_SAME -> broadcast(journal, requireNotNull(record))
+                SendGateDecision.Action.SEND -> {
+                    val signed = signTransfer(transfer, tonPublicKey, senderAccountId, seqno)
+                    journal.keep(chain.id, senderAccountId, intent, signed)
+                    broadcast(journal, signed)
+                }
+            }
+        }
+    }
+
+    /** Anything but a node's acceptance leaves the message in doubt: it may still be processed. */
+    private suspend fun broadcast(journal: TonSendJournal, message: TonPendingSend): String {
+        try {
+            tonRemoteSource.sendBlockchainMessage(chain, SendBlockchainMessageRequest(message.boc))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            throw SendOutcomeUnknown(message.hash)
+        }
+        journal.accepted(message.boc)
+        return message.hash
+    }
+
+    private suspend fun nodeNow(senderAccountId: String): Long =
+        runCatching { tonRemoteSource.getRawTime(chain, senderAccountId).toLong() }
+            .onFailure { if (it is CancellationException) throw it }.getOrNull()
+            ?: (System.currentTimeMillis() / MILLIS_PER_SECOND)
+
+    /**
+     * Signs [transfer] with [admittedSeqno], the reading that let it go, or the wallet's current seqno when nothing was
+     * recorded; the intent of the returned record is left empty.
+     */
+    private suspend fun signTransfer(
+        transfer: Transfer,
+        tonPublicKey: ByteArray,
+        senderAccountId: String,
+        admittedSeqno: Int? = null
+    ): TonPendingSend = coroutineScope {
         val senderSmartContract = V4R2WalletContract(tonPublicKey)
-        val seqnoDeferred = async { tonRemoteSource.getSeqno(chain, senderAccountId) }
+        val seqnoDeferred = async { admittedSeqno ?: tonRemoteSource.getSeqno(chain, senderAccountId) }
+        val validUntil = nodeNow(senderAccountId) + VALID_FOR_SECONDS
 
         val keypair =
             keyPairRepository.getKeypairFor(chain, tonPublicKey)
-        val privateKey = PrivateKeyEd25519.of(keypair.privateKey)
+        val privateKey = TonEd25519.privateKeyOf(keypair.privateKey)
 
         val seqno = seqnoDeferred.await()
 
@@ -239,7 +312,7 @@ class TonTransferService(
             customPayloadStateInit
         }
 
-        val transferUnsignedBody = createUnsignedBody(transfer, stateInit, seqno, senderSmartContract, senderAccountId)
+        val transferUnsignedBody = createUnsignedBody(transfer, stateInit, seqno, senderSmartContract, senderAccountId, validUntil)
 
         val info = ExtInMsgInfo(
             src = AddrNone,
@@ -260,7 +333,11 @@ class TonTransferService(
             Maybe.of(either)
         }
 
-        val signature = BitString(privateKey.sign(transferUnsignedBody.hash().toByteArray()))
+        val signature = try {
+            BitString(TonEd25519.sign(privateKey, transferUnsignedBody.hash().toByteArray()))
+        } finally {
+            privateKey.fill(0)
+        }
         val transferBody = CellBuilder.createCell {
             storeBits(signature)
             storeBits(transferUnsignedBody.bits)
@@ -278,17 +355,20 @@ class TonTransferService(
             storeTlb(Message.tlbCodec(AnyTlbConstructor), message)
         }
         val transferMessageCellBase64 = transferMessageCell.base64()
-        val request = SendBlockchainMessageRequest(transferMessageCellBase64)
-
-        tonRemoteSource.sendBlockchainMessage(chain, request)
-
-        val hash = transferMessageCell.hash()
-
-        val hashHex = hash.toHex()
-        return@withContext hashHex
+        val hashHex = transferMessageCell.hash().toHex().lowercase()
+        return@coroutineScope TonPendingSend(
+            intent = "",
+            boc = transferMessageCellBase64,
+            hash = hashHex,
+            seqno = seqno,
+            validUntil = validUntil
+        )
     }
 
     private fun requireMatchingSender(transfer: Transfer, tonPublicKey: ByteArray, senderAccountId: String) {
+        require(transfer.chainAsset.chainId == chain.id && transfer.chainAsset.isTestNet == chain.isTestNet) {
+            "TON asset does not match the selected network"
+        }
         val sender = transfer.sender.trim()
         val matchesSelectedAccount =
             sender == tonPublicKey.v4r2tonAddress(chain.isTestNet) ||
@@ -305,19 +385,15 @@ class TonTransferService(
         stateInit: StateInit?,
         seqno: Int,
         senderSmartContract: V4R2WalletContract,
-        senderAccountId: String
+        senderAccountId: String,
+        signedValidUntil: Long? = null
     ): Cell = coroutineScope {
-        val validUntilDeferred = async {
-            val time = runCatching { tonRemoteSource.getRawTime(chain, senderAccountId) }
-                .onFailure { if (it is CancellationException) throw it }.getOrNull()
-                ?: (System.currentTimeMillis() / 1000).toInt()
-            time + (5 * 30L)
-        }
+        val validUntilDeferred = async { signedValidUntil ?: (nodeNow(senderAccountId) + VALID_FOR_SECONDS) }
 
         val normalizedRecipientAccountId = if (transfer.recipient.endsWith(".ton")) {
             transfer.recipient.lowercase().trim().unicodeToPunycode()
         } else if(transfer.recipient.isEmpty()) {
-            PrivateKeyEd25519().publicKey().key.toByteArray().v4r2tonAddress(chain.isTestNet)
+            TonEd25519.publicKey(TonEd25519.generatePrivateKey()).v4r2tonAddress(chain.isTestNet)
         } else {
             transfer.recipient
         }
@@ -344,7 +420,7 @@ class TonTransferService(
                 this.destination = AddrStd.parse(jettonWalletAddress.address)
             } else if(transfer.chainAsset.type == ChainAssetType.Normal) {
                 this.coins = Coins.ofNano(transfer.amountInPlanks)
-                this.destination = AddrStd(recipientAccountDataDeferred.await().address)
+                this.destination = AddrStd(normalizedRecipientAccountId)
             }
         }
 
@@ -392,5 +468,9 @@ class TonTransferService(
         }
     }
 }
+
+private const val WALLET_INTENT = "wallet"
+private const val VALID_FOR_SECONDS = 5 * 30L
+private const val MILLIS_PER_SECOND = 1000L
 
 class NotInitializedTonAccountException: Throwable()

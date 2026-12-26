@@ -148,18 +148,7 @@ class PreferencesImpl(
         }
         val editor = sharedPreferences.edit()
         if (archiveKey != null) {
-            when (val value = expected.rawValue) {
-                is String -> editor.putString(archiveKey, value)
-                is Int -> editor.putInt(archiveKey, value)
-                is Long -> editor.putLong(archiveKey, value)
-                is Float -> editor.putFloat(archiveKey, value)
-                is Boolean -> editor.putBoolean(archiveKey, value)
-                is Set<*> -> {
-                    require(value.all { it is String })
-                    editor.putStringSet(archiveKey, value.map { it as String }.toSet())
-                }
-                else -> error("The retained PIN has an unsupported preference type")
-            }
+            editor.putValue(archiveKey, checkNotNull(expected.rawValue) { "The retained PIN has no value" })
         }
         check(editor.putString(PinPreferenceSnapshot.PIN_KEY, newCiphertext).commit()) {
             "PIN replacement was not durable"
@@ -224,6 +213,36 @@ class PreferencesImpl(
         keysToRemove.forEach { key -> editor.remove(key) }
 
         return editor.commit()
+    }
+
+    override fun replaceValuesDurably(
+        valuesToPut: Map<String, Any>,
+        keysToRemove: Set<String>
+    ): Boolean {
+        require(valuesToPut.keys.intersect(keysToRemove).isEmpty()) {
+            "A durable preference replacement cannot put and remove the same key"
+        }
+
+        val editor = sharedPreferences.edit()
+        valuesToPut.forEach { (key, value) -> editor.putValue(key, value) }
+        keysToRemove.forEach { key -> editor.remove(key) }
+
+        return editor.commit()
+    }
+
+    private fun SharedPreferences.Editor.putValue(key: String, value: Any) {
+        when (value) {
+            is String -> putString(key, value)
+            is Int -> putInt(key, value)
+            is Long -> putLong(key, value)
+            is Float -> putFloat(key, value)
+            is Boolean -> putBoolean(key, value)
+            is Set<*> -> {
+                require(value.all { it is String }) { "A preference set holds strings only" }
+                putStringSet(key, value.map { it as String }.toSet())
+            }
+            else -> throw IllegalArgumentException("A preference has an unsupported type")
+        }
     }
 
     override fun stringFlow(field: String, initialValueProducer: (suspend () -> String)?): Flow<String?> =
@@ -339,28 +358,26 @@ class PreferencesImpl(
         field: String,
         initialValue: Boolean
     ): Flow<Boolean> = callbackFlow {
-        if (contains(field)) {
-            send(getBoolean(field, initialValue))
-        } else {
-            putBoolean(field, initialValue)
-
-            send(initialValue)
-        }
-
+        val observationLock = Any()
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == field) {
-                trySend(getBoolean(field, initialValue))
+            if (key == field || key == null) {
+                synchronized(observationLock) {
+                    trySend(getBoolean(field, initialValue))
+                }
             }
         }
 
-        listeners.add(listener)
-        sharedPreferences.registerOnSharedPreferenceChangeListener(listener)
-
-        awaitClose {
-            listeners.remove(listener)
+        try {
+            sharedPreferences.registerOnSharedPreferenceChangeListener(listener)
+            // Observe only after registration, without initializing over a concurrent choice.
+            synchronized(observationLock) {
+                trySend(getBoolean(field, initialValue))
+            }
+            awaitClose()
+        } finally {
             sharedPreferences.unregisterOnSharedPreferenceChangeListener(listener)
         }
-    }
+    }.buffer(Channel.CONFLATED)
 }
 
 var Preferences.appConfig: AppConfigRemote

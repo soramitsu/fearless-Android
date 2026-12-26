@@ -10,7 +10,7 @@ import java.util.Collections
  * staged cohorts bind this digest and cannot silently adopt a different chain interpretation.
  */
 internal object PortableWalletReceivingChainPolicy {
-    const val SOURCE_SHA256 = "cc5dfee038722318ee4389eb182bad8b3b458aabe4feffbaf4d2e5c5d8ca1470"
+    const val SOURCE_SHA256 = "285dc18d98aa5ca4675c0108bef86b91806d97cdd1f242c07628b8ab35705a68"
     const val SHA256 = "25216fc234b88a9e3daa73e45b98cec21c607d785ec4d8403a371e9a1d1b4520"
     private const val DOMAIN = "FPWCHN01\n"
 

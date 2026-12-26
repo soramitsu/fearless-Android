@@ -1,6 +1,8 @@
 package jp.co.soramitsu.wallet.impl.data.repository
 
+import jp.co.soramitsu.common.submission.SendOutcomeUnknown
 import jp.co.soramitsu.runtime.ext.isUniversalWalletBitcoin
+import jp.co.soramitsu.runtime.ext.isUniversalWalletIroha
 import jp.co.soramitsu.runtime.ext.isUniversalWalletSolana
 import com.opencsv.CSVReaderHeaderAware
 import jp.co.soramitsu.account.api.domain.interfaces.AccountRepository
@@ -56,6 +58,8 @@ import jp.co.soramitsu.wallet.impl.data.mappers.toDomainAssets
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EthereumRemoteSource
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.SubstrateRemoteSource
 import jp.co.soramitsu.wallet.impl.data.network.phishing.PhishingApi
+import jp.co.soramitsu.wallet.impl.data.repository.tranfser.EthereumTransferService
+import jp.co.soramitsu.wallet.impl.data.repository.tranfser.SubstrateTransferService
 import jp.co.soramitsu.wallet.impl.data.repository.tranfser.TransferServiceProvider
 import jp.co.soramitsu.wallet.impl.domain.interfaces.WalletConstants
 import jp.co.soramitsu.wallet.impl.domain.interfaces.WalletRepository
@@ -67,6 +71,7 @@ import jp.co.soramitsu.wallet.impl.domain.model.amountFromPlanks
 import jp.co.soramitsu.wallet.impl.domain.model.planksFromAmount
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -209,7 +214,7 @@ class WalletRepositoryImpl(
         additional: (suspend ExtrinsicBuilder.() -> Unit)?,
         batchAll: Boolean
     ): BigDecimal {
-        return transferServiceProvider.provide(chain).getTransferFee(transfer)
+        return transferServiceProvider.provide(chain, additional, batchAll).getTransferFee(transfer)
     }
 
     override suspend fun performTransfer(
@@ -219,23 +224,47 @@ class WalletRepositoryImpl(
         additional: (suspend ExtrinsicBuilder.() -> Unit)?,
         batchAll: Boolean
     ): String {
-        val transferService = transferServiceProvider.provide(chain)
-        val operationHash = transferService.transfer(transfer)
+        val reviewedAccountId = accountId.copyOf()
+        require(transfer.chainAsset.chainId == chain.id) { "Transfer asset belongs to another chain" }
+        val transferService = transferServiceProvider.provide(chain, additional, batchAll)
+        if (transferService is SubstrateTransferService || transferService is EthereumTransferService) {
+            // These services sign for transfer.sender with whichever wallet holds its key, so it must be the
+            // account the caller reviewed. The other services check the sender against the selected wallet.
+            require(chain.accountIdOf(transfer.sender).contentEquals(reviewedAccountId)) {
+                "Transfer sender is not the reviewed account"
+            }
+        }
+        var uncertain: SendOutcomeUnknown? = null
+        val operationHash = try {
+            transferService.transfer(transfer)
+        } catch (error: SendOutcomeUnknown) {
+            // A Substrate transfer in doubt keeps a pending history row under its hash, as an EVM one does.
+            if (transferService !is EthereumTransferService && transferService !is SubstrateTransferService) throw error
+            uncertain = error
+            error.transactionHash
+        }
 
-        val accountAddress = chain.addressOf(accountId)
-        val utilityAsset = chain.assets.firstOrNull { it.isUtility }
+        if (chain.ecosystem == Ecosystem.Ton) return operationHash
 
-        if(chain.ecosystem == Ecosystem.Ton) return operationHash
-
-        val operation = createOperation(
-            operationHash,
-            transfer,
-            accountAddress,
-            OperationLocal.Source.APP,
-            utilityAsset
-        )
-
-        operationDao.insert(operation)
+        // Preserve an unknown outcome even if history cannot be written. Rediscovering a pending
+        // hash from an earlier draft must never replace an existing (possibly settled) row.
+        try {
+            withContext(NonCancellable) {
+                if (uncertain != null && operationDao.getOperation(operationHash) != null) return@withContext
+                val operation = createOperation(
+                    operationHash,
+                    transfer,
+                    chain.addressOf(reviewedAccountId),
+                    OperationLocal.Source.APP,
+                    chain.assets.firstOrNull { it.isUtility },
+                    settledIroha = chain.isUniversalWalletIroha()
+                )
+                operationDao.insert(operation)
+            }
+        } catch (_: Exception) {
+            // Only the local history row is lost. The durable EVM journal and Substrate record are independent.
+        }
+        uncertain?.let { throw it }
         return operationHash
     }
 
@@ -247,7 +276,7 @@ class WalletRepositoryImpl(
         additional: (suspend ExtrinsicBuilder.() -> Unit)?,
         batchAll: Boolean
     ): TransferValidityStatus {
-        if (chain.isUniversalWalletBitcoin() || chain.isUniversalWalletSolana()) {
+        if (chain.isUniversalWalletBitcoin() || chain.isUniversalWalletSolana() || chain.isUniversalWalletIroha()) {
             // The protocol service revalidates the displayed quote and current RPC/UTXO state before signing.
             // Substrate balance/ED lookups are neither meaningful nor authoritative for these chains.
             return jp.co.soramitsu.wallet.impl.domain.model.TransferValidityLevel.Ok
@@ -378,7 +407,8 @@ class WalletRepositoryImpl(
         transfer: Transfer,
         senderAddress: String,
         source: OperationLocal.Source,
-        utilityAsset: CoreAsset?
+        utilityAsset: CoreAsset?,
+        settledIroha: Boolean
     ) =
         OperationLocal.manualTransfer(
             hash = hash,
@@ -388,8 +418,9 @@ class WalletRepositoryImpl(
             amount = transfer.amountInPlanks,
             senderAddress = senderAddress,
             receiverAddress = transfer.recipient,
-            fee = transfer.estimateFee?.let { utilityAsset?.planksFromAmount(it) },
-            status = OperationLocal.Status.PENDING,
+            // A matching state result confirms a Torii payment. Its cap is not a settled fee.
+            fee = if (settledIroha) null else transfer.estimateFee?.let { utilityAsset?.planksFromAmount(it) },
+            status = if (settledIroha) OperationLocal.Status.COMPLETED else OperationLocal.Status.PENDING,
             source = source
         )
 

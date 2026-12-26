@@ -59,6 +59,11 @@
         android:name="jp.co.soramitsu.account.impl.presentation.importing.ImportAccountFragment"
         android:label="Verify wallet backup" />
 
+    <fragment
+        android:id="@+id/walletFileFragment"
+        android:name="jp.co.soramitsu.account.impl.presentation.filebackup.WalletFileFragment"
+        android:label="@string/wallet_file_create_action" />
+
     <!-- Starts locked. A restored destination or argument grants no access. -->
     <fragment
         android:id="@+id/savedEndpointsFragment"

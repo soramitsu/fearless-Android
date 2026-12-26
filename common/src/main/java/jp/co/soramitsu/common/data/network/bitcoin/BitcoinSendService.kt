@@ -11,7 +11,10 @@ class BitcoinSendService(
         broadcaster = BitcoinTransactionBroadcaster(client)
     )
 
-    suspend fun prepare(request: BitcoinSendRequest): BitcoinPreparedSendTransaction {
+    suspend fun prepare(
+        request: BitcoinSendRequest,
+        requireCurrent: suspend () -> Unit = {}
+    ): BitcoinPreparedSendTransaction {
         val plan = planner.plan(
             amountSats = request.amountSats,
             sources = request.sources,
@@ -22,19 +25,34 @@ class BitcoinSendService(
             includeUnconfirmed = request.includeUnconfirmed,
             maxInputs = request.maxInputs,
             network = request.network,
-            baseUrl = request.baseUrl
+            baseUrl = request.baseUrl,
+            includeWrapped = request.includeWrapped,
+            requiredCoins = request.requiredCoins,
+            requireCurrent = requireCurrent
         )
-        return prepareConfirmedPlan(request, plan)
+        return prepareConfirmedPlan(request, plan, requireCurrent)
     }
 
-    /** Signs only the reviewed plan after checking that its exact inputs remain unspent. */
-    suspend fun prepareConfirmedPlan(request: BitcoinSendRequest, plan: BitcoinSendPlan): BitcoinPreparedSendTransaction {
+    /**
+     * Signs only the reviewed plan after checking that its exact inputs remain unspent and that it spends one coin of
+     * each set the request requires now, which can be more than when it was planned.
+     */
+    suspend fun prepareConfirmedPlan(
+        request: BitcoinSendRequest,
+        plan: BitcoinSendPlan,
+        requireCurrent: suspend () -> Unit = {}
+    ): BitcoinPreparedSendTransaction {
         if (request.network != plan.network || request.amountSats != plan.amountSats ||
-            BitcoinIndexerRoutes.normalizeAddress(request.recipientAddress, request.network) != plan.recipientAddress ||
+            BitcoinPaymentAddress.decode(request.recipientAddress, request.network).address != plan.recipientAddress ||
+            request.includeWrapped != plan.includeWrapped ||
             request.includeUnconfirmed != plan.includeUnconfirmed) {
             throw BitcoinSendServiceException(BitcoinSendServiceException.Code.PLANNED_TRANSACTION_MISMATCH)
         }
-        planner.requireInputsUnchanged(plan, request.baseUrl)
+        planner.requireInputsUnchanged(plan, request.baseUrl, requireCurrent)
+        requireCurrent()
+        if (request.requiredCoins.any { coins -> plan.selectedUtxos.none { it.coin in coins } }) {
+            throw BitcoinSendPlannerException(BitcoinSendPlannerException.Code.REVIEWED_INPUT_CHANGED)
+        }
         val transaction = BitcoinTransactionBuilder.buildP2wpkhTransaction(
             mnemonic = request.mnemonic,
             passphrase = request.passphrase,
@@ -42,9 +60,11 @@ class BitcoinSendService(
             outputs = listOf(BitcoinPaymentOutput(plan.recipientAddress, plan.amountSats)),
             changeAddress = plan.changeAddress,
             feeSats = plan.feeSats,
-            network = request.network.toKeyDerivationNetwork()
+            network = request.network.toKeyDerivationNetwork(),
+            includeWrapped = request.includeWrapped
         )
 
+        requireCurrent()
         if (transaction.feeSats != plan.feeSats || transaction.changeSats != plan.changeSats) {
             throw BitcoinSendServiceException(BitcoinSendServiceException.Code.PLANNED_TRANSACTION_MISMATCH)
         }
@@ -55,8 +75,9 @@ class BitcoinSendService(
         )
     }
 
-    suspend fun send(request: BitcoinSendRequest): BitcoinSentTransaction {
-        val prepared = prepare(request)
+    suspend fun send(request: BitcoinSendRequest, requireCurrent: suspend () -> Unit = {}): BitcoinSentTransaction {
+        val prepared = prepare(request, requireCurrent)
+        requireCurrent()
         return broadcastPrepared(prepared, request.network, request.baseUrl)
     }
 
@@ -101,7 +122,10 @@ data class BitcoinSendRequest(
     val includeUnconfirmed: Boolean = false,
     val maxInputs: Int = BitcoinUtxoSelector.DEFAULT_MAX_INPUTS,
     val network: BitcoinIndexerRoutes.Network = BitcoinIndexerRoutes.Network.Mainnet,
-    val baseUrl: String? = null
+    val baseUrl: String? = null,
+    val includeWrapped: Boolean = false,
+    /** The payment must spend at least one coin of each set. */
+    val requiredCoins: List<Set<BitcoinCoin>> = emptyList()
 )
 
 data class BitcoinPreparedSendTransaction(

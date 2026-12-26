@@ -8,7 +8,12 @@ import jp.co.soramitsu.common.compose.component.ButtonViewState
 import jp.co.soramitsu.common.compose.component.TitleValueViewState
 import jp.co.soramitsu.common.compose.models.ImageModel
 import jp.co.soramitsu.common.compose.models.Loadable
+import jp.co.soramitsu.common.feedback.FeedbackCue
+import jp.co.soramitsu.common.feedback.TransferFeedback
 import jp.co.soramitsu.common.resources.ResourceManager
+import jp.co.soramitsu.common.submission.PriorSendUnresolved
+import jp.co.soramitsu.common.submission.PriorSendWentThrough
+import jp.co.soramitsu.common.submission.sendGateMessage
 import jp.co.soramitsu.common.utils.applyFiatRate
 import jp.co.soramitsu.common.utils.combine
 import jp.co.soramitsu.common.utils.formatCryptoDetail
@@ -16,11 +21,13 @@ import jp.co.soramitsu.common.utils.formatFiat
 import jp.co.soramitsu.common.utils.formatting.shortenAddress
 import jp.co.soramitsu.common.utils.requireValue
 import jp.co.soramitsu.common.utils.zipWithPrevious
+import jp.co.soramitsu.core.models.Ecosystem
 import jp.co.soramitsu.core.utils.utilityAsset
 import jp.co.soramitsu.feature_nft_impl.R
 import jp.co.soramitsu.nft.domain.NFTTransferInteractor
 import jp.co.soramitsu.nft.impl.domain.usecase.transfer.ValidateNFTTransferUseCase
 import jp.co.soramitsu.nft.impl.navigation.InternalNFTRouter
+import jp.co.soramitsu.nft.impl.navigation.NavAction
 import jp.co.soramitsu.nft.impl.presentation.CoroutinesStore
 import jp.co.soramitsu.nft.impl.presentation.confirmsend.contract.ConfirmNFTSendCallback
 import jp.co.soramitsu.nft.impl.presentation.confirmsend.contract.ConfirmNFTSendScreenState
@@ -28,6 +35,7 @@ import jp.co.soramitsu.nft.navigation.NFTNavGraphRoute
 import jp.co.soramitsu.runtime.multiNetwork.chain.ChainsRepository
 import jp.co.soramitsu.wallet.api.domain.fromValidationResult
 import jp.co.soramitsu.wallet.impl.domain.interfaces.WalletInteractor
+import jp.co.soramitsu.wallet.impl.presentation.send.EvmCancelPrompt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -56,7 +64,8 @@ class ConfirmNFTSendPresenter @Inject constructor(
     private val chainsRepository: ChainsRepository,
     private val nftTransferInteractor: NFTTransferInteractor,
     private val validateNFTTransferUseCase: ValidateNFTTransferUseCase,
-    private val internalNFTRouter: InternalNFTRouter
+    private val internalNFTRouter: InternalNFTRouter,
+    private val evmCancel: EvmCancelPrompt? = null
 ) : ConfirmNFTSendCallback {
 
     private val screenArgsFlow = internalNFTRouter.createNavGraphRoutesFlow()
@@ -64,6 +73,10 @@ class ConfirmNFTSendPresenter @Inject constructor(
         .shareIn(coroutinesStore.uiScope, SharingStarted.Eagerly, 1)
 
     private val isLoadingFlow = MutableStateFlow(false)
+
+    // Set once an earlier send of the sender is reported as gone through; this transfer is never sent from here.
+    @Volatile
+    private var earlierSendWentThrough = false
 
     @OptIn(ExperimentalCoroutinesApi::class)
     fun createScreenStateFlow(coroutineScope: CoroutineScope): StateFlow<ConfirmNFTSendScreenState> {
@@ -149,6 +162,7 @@ class ConfirmNFTSendPresenter @Inject constructor(
     }
 
     override fun onConfirmClick() {
+        if (earlierSendWentThrough) return
         val destination = screenArgsFlow.replayCache.lastOrNull() ?: return
 
         isLoadingFlow.value = true
@@ -159,8 +173,8 @@ class ConfirmNFTSendPresenter @Inject constructor(
             val utilityAssetId = chain.utilityAsset?.id ?: return@launch
             val utilityAsset = walletInteractor.getCurrentAsset(chain.id, utilityAssetId)
 
-            val selectedAccountAddress =
-                accountInteractor.selectedMetaAccount().address(chain) ?: return@launch
+            val selectedAccount = accountInteractor.selectedMetaAccount()
+            val selectedAccountAddress = selectedAccount.address(chain) ?: return@launch
 
             val tokenBalance = nftTransferInteractor.balance(destination.token).getOrElse { BigInteger.ZERO }
 
@@ -200,16 +214,30 @@ class ConfirmNFTSendPresenter @Inject constructor(
                 canReceiverAcceptToken = destination.isReceiverKnown
             ).fold(
                 onSuccess = {
+                    TransferFeedback.cue(FeedbackCue.Sent)
                     internalNFTRouter.openSuccessScreen(it, destination.token.chainId)
                 },
-                onFailure = {
-                    it.message?.let { internalNFTRouter.openErrorsScreen(message = it) }
+                onFailure = { error ->
+                    if (error is PriorSendWentThrough) earlierSendWentThrough = true
+                    val prompt = evmCancel?.takeIf { error is PriorSendUnresolved && chain.ecosystem == Ecosystem.Ethereum }
+                    if (prompt != null) {
+                        // The refusal offers to cancel the earlier payment of this wallet's account on this network.
+                        val account = EvmCancelPrompt.Account(chain, selectedAccount.id, selectedAccountAddress)
+                        openDialog(prompt.refusal(coroutinesStore.uiScope, account, ::openDialog))
+                    } else {
+                        // An earlier send of the sender decides what is shown: its hash, or a fixed message naming nothing else.
+                        (resourceManager.sendGateMessage(error) ?: error.message)?.let { internalNFTRouter.openErrorsScreen(message = it) }
+                    }
                 }
             )
         }.invokeOnCompletion {
             isLoadingFlow.value = false
         }
     }
+
+    private fun openDialog(dialog: EvmCancelPrompt.Dialog) = internalNFTRouter.openDialog(
+        NavAction.ShowDialog(dialog.title, dialog.message, dialog.positive, dialog.negative, dialog.onPositive)
+    )
 
     private fun showError(throwable: Throwable) {
         when (throwable) {

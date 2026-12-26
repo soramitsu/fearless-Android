@@ -20,16 +20,17 @@ object SolanaPaymentMessageBuilder {
 
     /** Encodes full-u64 token amounts from up to 16 owned accounts into one exact destination ATA. */
     fun token(sender: String, recipientWallet: String, mint: String, debits: List<SolanaTokenDebit>, decimals: Int,
-        createAssociatedAccount: Boolean, blockhash: String, priority: SolanaPriorityFee): SolanaPaymentMessage {
+        createAssociatedAccount: Boolean, blockhash: String, priority: SolanaPriorityFee,
+        tokenProgram: SolanaTokenProgram = SolanaTokenProgram.SplToken): SolanaPaymentMessage {
         require(decimals in 0..255 && debits.size in 1..16 && debits.map { it.account }.distinct().size == debits.size)
         require(debits.all { it.amount.signum() > 0 && it.amount <= MAX_U64 } && debits.fold(BigInteger.ZERO) { total, debit -> total + debit.amount } <= MAX_U64)
-        val destination = SolanaTransferTransactionBuilder.deriveAssociatedTokenAccountAddress(recipientWallet, mint)
+        val destination = SolanaTransferTransactionBuilder.deriveAssociatedTokenAccountAddress(recipientWallet, mint, tokenProgram)
         val instructions = priorityInstructions(priority).toMutableList()
         if (createAssociatedAccount) instructions += Instruction(SolanaTransferTransactionBuilder.ASSOCIATED_TOKEN_PROGRAM_ADDRESS,
             listOf(Key(sender, true), Key(destination, true), Key(recipientWallet), Key(mint),
-                Key(SolanaTransferTransactionBuilder.SYSTEM_PROGRAM_ADDRESS), Key(SolanaTransferTransactionBuilder.SPL_TOKEN_PROGRAM_ADDRESS)), byteArrayOf(1))
+                Key(SolanaTransferTransactionBuilder.SYSTEM_PROGRAM_ADDRESS), Key(tokenProgram.programAddress)), byteArrayOf(1))
         debits.forEach { debit ->
-            instructions += Instruction(SolanaTransferTransactionBuilder.SPL_TOKEN_PROGRAM_ADDRESS,
+            instructions += Instruction(tokenProgram.programAddress,
                 listOf(Key(debit.account, true), Key(mint), Key(destination, true), Key(sender)),
                 byteArrayOf(12) + u64(debit.amount) + byteArrayOf(decimals.toByte()))
         }

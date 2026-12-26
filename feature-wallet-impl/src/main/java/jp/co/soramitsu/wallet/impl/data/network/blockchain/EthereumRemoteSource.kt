@@ -1,22 +1,25 @@
 package jp.co.soramitsu.wallet.impl.data.network.blockchain
 
 import java.math.BigInteger
-import jp.co.soramitsu.account.api.domain.model.MetaAccount
-import jp.co.soramitsu.account.api.domain.model.address
-import jp.co.soramitsu.common.data.network.runtime.binding.SimpleBalanceData
+import jp.co.soramitsu.common.submission.PriorSendCancelled
+import jp.co.soramitsu.common.submission.PriorSendUnresolved
+import jp.co.soramitsu.common.submission.PriorSendUnverified
+import jp.co.soramitsu.common.submission.PriorSendWentThrough
+import jp.co.soramitsu.common.submission.SendGateDecision
 import jp.co.soramitsu.common.utils.failure
 import jp.co.soramitsu.common.utils.requireValue
 import jp.co.soramitsu.core.models.Asset
+import jp.co.soramitsu.core.utils.utilityAsset
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.ChainId
 import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumChainConnection
 import jp.co.soramitsu.runtime.multiNetwork.connection.EthereumConnectionPool
+import jp.co.soramitsu.fearless_utils.extensions.requireHexPrefix
 import jp.co.soramitsu.fearless_utils.extensions.toHexString
 import jp.co.soramitsu.fearless_utils.runtime.AccountId
 import jp.co.soramitsu.wallet.impl.data.network.model.response.NewHeadsNotificationExtended
 import jp.co.soramitsu.wallet.impl.domain.model.Transfer
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -25,6 +28,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.reactive.asFlow
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import org.web3j.abi.DefaultFunctionReturnDecoder
 import org.web3j.abi.FunctionEncoder
@@ -34,8 +38,12 @@ import org.web3j.abi.datatypes.Function
 import org.web3j.abi.datatypes.generated.Int256
 import org.web3j.abi.datatypes.generated.Uint80
 import org.web3j.crypto.Credentials
+import org.web3j.crypto.ECKeyPair
+import org.web3j.crypto.Keys
 import org.web3j.crypto.RawTransaction
 import org.web3j.crypto.TransactionEncoder
+import org.web3j.crypto.transaction.type.Transaction1559
+import org.web3j.protocol.Web3j
 import org.web3j.protocol.Web3jService
 import org.web3j.protocol.core.DefaultBlockParameterName
 import org.web3j.protocol.core.Ethereum
@@ -47,11 +55,21 @@ import org.web3j.protocol.http.HttpService
 import org.web3j.protocol.websocket.WebSocketService
 import org.web3j.utils.Numeric
 
-class EthereumRemoteSource(private val ethereumConnectionPool: EthereumConnectionPool) {
-    companion object {
-        private const val ETHEREUM_BALANCES_UPDATE_DELAY = 30_000L
+private const val CONNECTION_WAIT_MILLIS = 15_000L
+
+/** The pool publishes a connection before its node is ready. Bound both waits, never a broadcast. */
+suspend fun EthereumConnectionPool.awaitTransactionNode(chainId: ChainId): Pair<Web3j, Web3jService>? =
+    withTimeoutOrNull(CONNECTION_WAIT_MILLIS) {
+        val connection = await(chainId)
+        val client = connection.awaitWeb3j()
+        val service = connection.service ?: return@withTimeoutOrNull null
+        client to service
     }
 
+class EthereumRemoteSource(
+    private val ethereumConnectionPool: EthereumConnectionPool,
+    private val sendJournal: EvmSendJournal? = null
+) {
     suspend fun getTotalBalance(
         chainAsset: Asset,
         chain: Chain,
@@ -67,77 +85,77 @@ class EthereumRemoteSource(private val ethereumConnectionPool: EthereumConnectio
         }
     }
 
+    /**
+     * Signs and sends [transfer]. [privateKey] stays owned by the caller, which wipes it afterwards:
+     * it is never turned into a string, and Web3j's own copy of it, which cannot be wiped, exists
+     * only while the sender is checked and while the transaction is signed.
+     */
     suspend fun performTransfer(
         chain: Chain,
         transfer: Transfer,
-        privateKey: String
+        privateKey: ByteArray
     ): Result<String> =
         withContext(Dispatchers.IO) {
+            val journal = requireNotNull(sendJournal)
+            if (chain.id != transfer.chainAsset.chainId) return@withContext Result.failure("Payment network changed")
+            // One unresolved send per sender and network: only the same payment, with its nonce, may follow it.
+            val gate = journal.admit(transfer)
+            val replacementNonce = when (gate.action) {
+                SendGateDecision.Action.ALREADY_SENT -> return@withContext Result.failure(PriorSendWentThrough(requireNotNull(gate.hash)))
+                SendGateDecision.Action.OUTCOME_UNKNOWN -> return@withContext Result.failure(PriorSendUnverified(requireNotNull(gate.hash)))
+                // The user's cancel was included instead of the earlier payment: reported once, this one is not sent.
+                SendGateDecision.Action.CANCELLED -> return@withContext Result.failure(PriorSendCancelled())
+                // The same payment keeps its own uncertain display; any other one is refused with a fixed message.
+                SendGateDecision.Action.REFUSE ->
+                    return@withContext Result.failure(journal.pending(transfer)?.let(::EvmBroadcastUnknown) ?: PriorSendUnresolved())
+                SendGateDecision.Action.RESEND_SAME -> requireNotNull(gate.nonce)
+                SendGateDecision.Action.SEND -> null
+            }
+            // A status record without its nonce, from a version before the gate: only a status check ends its hold.
+            if (replacementNonce == null) journal.pending(transfer)?.let { return@withContext Result.failure(EvmBroadcastUnknown(it)) }
             val connection = ethereumConnectionPool.await(chain.id)
                 ?: return@withContext Result.failure("There is no connection created for chain ${chain.name}, ${chain.id}")
 
             val web3 = connection.web3j ?: return@withContext Result.failure("There is no connection established for chain ${chain.name}, ${chain.id}")
-            val cred = Credentials.create(privateKey)
+            if (!Numeric.prependHexPrefix(Keys.getAddress(ECKeyPair.create(privateKey))).equals(transfer.sender, true)) {
+                return@withContext Result.failure("Payment sender changed")
+            }
 
             val builder = EthereumTransactionBuilder(connection)
             val rawTransaction =
-                builder.build(transfer).onFailure { return@withContext Result.failure(it) }
+                builder.build(transfer, replacementNonce).onFailure { return@withContext Result.failure(it) }
                     .requireValue()
 
-            val signed = TransactionEncoder.signMessage(rawTransaction, cred)
+            // A token can use a different precision from the network currency used to pay for gas.
+            val precision = chain.utilityAsset?.precision ?: return@withContext Result.failure(EvmFeeChanged())
+            val reviewed = transfer.estimateFee?.movePointRight(precision)
+            val price = (rawTransaction.transaction as? Transaction1559)?.maxFeePerGas ?: rawTransaction.gasPrice
+            if (reviewed == null || price.signum() < 0 || rawTransaction.gasLimit.signum() <= 0 ||
+                (rawTransaction.gasLimit * price).toBigDecimal() > reviewed
+            ) return@withContext Result.failure(EvmFeeChanged())
 
+            val evmChainId = transfer.chainAsset.chainId.requireHexPrefix().drop(2).toLong()
             val transactionHash = kotlin.runCatching {
-                web3.ethSendRawTransaction(signed.toHexString(true)).send().resultOrThrow()
+                journal.submit(transfer, web3, rawTransaction.nonce) {
+                    signEvmTransfer(rawTransaction, evmChainId, Credentials.create(ECKeyPair.create(privateKey))).toHexString(true)
+                }
             }
-                .getOrElse { return@withContext Result.failure("Error ethSendRawTransaction for chain ${chain.name}, ${chain.id}, error: ${it.message ?: it}") }
+                .getOrElse {
+                    if (it is EvmBroadcastUnknown || it is PriorSendUnresolved) return@withContext Result.failure(it)
+                    if (it is kotlinx.coroutines.CancellationException) throw it
+                    return@withContext Result.failure("Error ethSendRawTransaction for chain ${chain.name}, ${chain.id}, error: ${it.message ?: it}")
+                }
 
             return@withContext Result.success(transactionHash)
         }
-
-
-    private val ethereumBalancesSubscriptionJob: MutableMap<ChainId, Job?> = mutableMapOf()
-
-    suspend fun subscribeEthereumBalance(
-        chain: Chain,
-        account: MetaAccount
-    ): Result<Flow<Result<Pair<Asset, SimpleBalanceData>>>> {
-        val connection = ethereumConnectionPool.await(chain.id)
-        val web3 = connection?.web3j
-            ?: return Result.failure("There is no connection created for chain ${chain.name}, ${chain.id}")
-
-        ethereumBalancesSubscriptionJob[chain.id]?.cancel()
-        ethereumBalancesSubscriptionJob[chain.id] = Job()
-        val flow = withContext(Dispatchers.Default + ethereumBalancesSubscriptionJob[chain.id]!!) {
-            flow {
-
-                while (ethereumBalancesSubscriptionJob[chain.id]?.isActive == true) {
-                    val address = account.address(chain)
-                    if (address == null) {
-                        emit(Result.failure("Can't find address for chain ${chain.name} : ${chain.id}, metaAccount: ${account.name}"))
-                        continue
-                    }
-
-                    chain.assets.forEach { asset ->
-                        val balance =
-                            kotlin.runCatching { web3.fetchEthBalance(asset, address) }.getOrElse {
-                                emit(Result.failure("Can't fetchEthBalance for ${asset.name}, ${chain.name}, address: $address"))
-                                return@forEach
-                            }
-                        emit(Result.success(asset to SimpleBalanceData(balance)))
-                    }
-                    delay(ETHEREUM_BALANCES_UPDATE_DELAY)
-                }
-            }
-        }
-        return Result.success(flow)
-    }
 
     suspend fun fetchEthBalance(
         asset: Asset,
         address: String
     ): BigInteger {
         val connection = ethereumConnectionPool.await(asset.chainId)
-        val web3 = connection?.web3j
+        // A connection opened for this read has no client yet. A network no node answers for still fails.
+        val web3 = withTimeoutOrNull(CONNECTION_WAIT_MILLIS) { connection.awaitWeb3j() }
             ?: throw RuntimeException("There is no connection created for chain ${asset.chainId}")
 
         return web3.fetchEthBalance(asset, address)
@@ -231,15 +249,16 @@ class EthereumRemoteSource(private val ethereumConnectionPool: EthereumConnectio
 
         return connection.subscribeBaseFeePerGas()
             .map { baseFeePerGas ->
-                val call = transactionBuilder.buildFeeEstimationCall(transfer)
-
-                val gasLimit = kotlin.runCatching {
-                    val response = web3j.ethEstimateGas(call).send()
-                    if (response.hasError()) {
-                        throw GasServiceException("Failed to ethEstimateGas on chain ${chain.name}: ${response.error}")
-                    }
-                    response.amountUsed
-                }.getOrNull()
+                // The gas of the transfer as reviewed. While the entered amount is above the balance
+                // the node refuses that estimate; show the amount-free one then, as before: the amount
+                // check reports the shortfall, and the send is estimated again with its amount. A request
+                // that fails is not a refusal: the fee fails and is retried instead of showing less.
+                val gasLimit = try {
+                    web3j.estimateGasOrRefusal(transactionBuilder.buildFeeEstimationCall(transfer))
+                } catch (failure: Exception) {
+                    throw GasServiceException("Failed to ethEstimateGas on chain ${chain.name}: ${failure.message}")
+                }
+                    ?: web3j.estimateGasOrNull(transactionBuilder.buildAmountFreeFeeEstimationCall(transfer))
                     ?: throw GasServiceException("Failed to ethEstimateGas on chain ${chain.name}. Response is null")
 
                 val priorityFee = withContext(Dispatchers.IO) {
@@ -266,68 +285,78 @@ class EthereumRemoteSource(private val ethereumConnectionPool: EthereumConnectio
             .flowOn(Dispatchers.IO)
     }
 
+    /** The gas the node estimates for [call], or null when it refuses or cannot be reached. */
+    private fun Ethereum.estimateGasOrNull(call: Transaction?): BigInteger? = runCatching {
+        estimateGasOrRefusal(call)
+    }.getOrNull()
+
+    /** The gas the node estimates for [call], or null when the node answers with an error. A failed request throws. */
+    private fun Ethereum.estimateGasOrRefusal(call: Transaction?): BigInteger? {
+        val response = ethEstimateGas(requireNotNull(call) { "There is no fee estimation call for this transfer" }).send()
+        return if (response.hasError()) null else response.amountUsed
+    }
+
+    /** Signs [raw] as [signRawTransaction] does and broadcasts it. The caller owns [privateKey] and wipes it. */
     suspend fun sendRawTransaction(
         chainId: ChainId,
         raw: RawTransaction,
-        privateKey: String
+        privateKey: ByteArray
     ): Result<String> = withContext(Dispatchers.IO) {
-        val connection = ethereumConnectionPool.await(chainId)
-            ?: return@withContext Result.failure("There is no connection created for chain with id = $chainId")
-        val web3 = connection.web3j
+        val (web3, _) = ethereumConnectionPool.awaitTransactionNode(chainId)
             ?: return@withContext Result.failure("There is no connection established for chain with id = $chainId")
 
         val transactionHash = kotlin.runCatching {
             val signedTransaction = signRawTransaction(chainId, raw, privateKey).getOrThrow()
-            web3.ethSendRawTransaction(signedTransaction).send().resultOrThrow()
+            web3.broadcastEvmTransaction(chainId, signedTransaction)
         }
-            .getOrElse { return@withContext Result.failure("Error ethSendRawTransaction for chain with id = $chainId, error: ${it.message ?: it}") }
+            .getOrElse {
+                if (it is EvmBroadcastUnknown) return@withContext Result.failure(it)
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                return@withContext Result.failure("Error ethSendRawTransaction for chain with id = $chainId, error: ${it.message ?: it}")
+            }
 
         return@withContext Result.success(transactionHash)
     }
 
+    /**
+     * Signs [raw] with [privateKey]. The caller owns the key and wipes it after this returns. The
+     * key is never turned into a string, and Web3j's own copy of it, which cannot be wiped, exists
+     * only while the sender address is derived and while the transaction is signed, not during
+     * the network reads that complete the transaction.
+     */
     suspend fun signRawTransaction(
         chainId: ChainId,
         raw: RawTransaction,
-        privateKey: String
+        privateKey: ByteArray
     ): Result<String> = withContext(Dispatchers.IO) {
-        val connection = ethereumConnectionPool.await(chainId)
-            ?: return@withContext Result.failure("There is no connection created for chain with id = $chainId")
+        val sender = Numeric.prependHexPrefix(Keys.getAddress(ECKeyPair.create(privateKey)))
+        prepareRawTransaction(chainId, raw, sender).mapCatching { prepared ->
+            signEvmTransfer(prepared, chainId.toLong(), Credentials.create(ECKeyPair.create(privateKey))).toHexString(true)
+        }
+    }
 
-        val web3 = connection.web3j
+    /** Fills missing transaction fields using only the public sender. A complete envelope needs no RPCs. */
+    suspend fun prepareRawTransaction(
+        chainId: ChainId,
+        raw: RawTransaction,
+        senderAddress: String,
+        resolveNonce: Boolean = true
+    ): Result<RawTransaction> = withContext(Dispatchers.IO) {
+        val typed = raw.transaction as? Transaction1559
+        if (typed != null && typed.chainId != chainId.toLong()) {
+            return@withContext Result.failure("The transaction is for another chain")
+        }
+        val hasPrice = if (typed == null) raw.gasPrice != null else typed.maxFeePerGas != null && typed.maxPriorityFeePerGas != null
+        if ((!resolveNonce || raw.nonce != null) && raw.gasLimit != null && hasPrice) return@withContext Result.success(raw)
+
+        val (web3, service) = ethereumConnectionPool.awaitTransactionNode(chainId)
             ?: return@withContext Result.failure("There is no connection established for chain with id = $chainId")
-        connection.service
-            ?: return@withContext Result.failure("There is no connection established for chain with id = $chainId")
-
-        val cred = Credentials.create(privateKey)
-
-        val senderAddress = cred.address
-
-        val nonce = raw.nonce ?: kotlin.runCatching {
+        // A fee preview must not reserve the same pending nonce for several parallel requests.
+        val nonce = if (!resolveNonce || raw.nonce != null) raw.nonce else kotlin.runCatching {
             web3.ethGetTransactionCount(senderAddress, DefaultBlockParameterName.PENDING)
                 .send().transactionCount
         }
             .getOrElse { return@withContext Result.failure("Error ethGetTransactionCount for chain with id = $chainId, error: $it") }
-
-        val gasPrice = raw.gasPrice ?: run {
-            val baseFeePerGas = runCatching {
-                web3.ethGetBlockByNumber(DefaultBlockParameterName.LATEST, false)
-                    .send()
-                    .resultOrThrow()
-                    .baseFeePerGas
-                    .let { Numeric.decodeQuantity(it) }
-            }
-                .getOrElse { return@withContext Result.failure("Error ethGetBlockByNumber for chain with id = $chainId, error: $it") }
-
-            val maxPriorityFeePerGas = runCatching {
-                connection.service!!.ethMaxPriorityFeePerGas()
-                    .send()
-                    .resultOrThrow()
-                    .let { Numeric.decodeQuantity(it) }
-            }
-                .getOrElse { return@withContext Result.failure("Error ethMaxPriorityFeePerGas for chain with id = $chainId, error: $it") }
-
-            baseFeePerGas + maxPriorityFeePerGas
-        }
 
         val gasLimit = raw.gasLimit ?: kotlin.runCatching {
             val txForGasLimitEstimate = Transaction.createFunctionCallTransaction(
@@ -346,19 +375,51 @@ class EthereumRemoteSource(private val ethereumConnectionPool: EthereumConnectio
         }
             .getOrElse { return@withContext Result.failure("Error ethEstimateGas for chain with id = $chainId, error: $it") }
 
-        val actualRawTransaction = RawTransaction.createTransaction(
-            nonce,
-            gasPrice,
-            gasLimit,
-            raw.to,
-            raw.value,
-            raw.data.orEmpty()
-        )
+        runCatching { raw.withNetworkFields(web3, service, nonce, gasLimit) }
+    }
 
-        val signed = TransactionEncoder.signMessage(actualRawTransaction, chainId.toLong(), cred)
-        return@withContext Result.success(signed.toHexString(true))
+    /** Resolve only omitted fields. A type 2 request cannot be converted to legacy or exceed its fee cap. */
+    private fun RawTransaction.withNetworkFields(
+        web3: Ethereum,
+        service: Web3jService,
+        nonce: BigInteger?,
+        gasLimit: BigInteger
+    ): RawTransaction {
+        val base by lazy {
+            runCatching {
+                val block = web3.ethGetBlockByNumber(DefaultBlockParameterName.LATEST, false).send().resultOrThrow()
+                Numeric.decodeQuantity(block.baseFeePerGas)
+            }.getOrNull()
+        }
+        val priority by lazy {
+            runCatching { Numeric.decodeQuantity(service.ethMaxPriorityFeePerGas().send().resultOrThrow()) }.getOrNull()
+        }
+        val suggestedPrice by lazy { Numeric.decodeQuantity(web3.ethGasPrice().send().resultOrThrow()) }
+
+        val dynamic = transaction as? Transaction1559
+        if (dynamic == null) {
+            // Some nodes expose only eth_gasPrice. Never replace a gas price the dApp supplied.
+            val price = gasPrice ?: base?.let { fee -> priority?.plus(fee) } ?: suggestedPrice
+            return RawTransaction.createTransaction(nonce, price, gasLimit, to, value ?: BigInteger.ZERO, data.orEmpty())
+        }
+
+        val tip = dynamic.maxPriorityFeePerGas ?: run {
+            val suggested = priority ?: (suggestedPrice - requireNotNull(base)).max(BigInteger.ZERO)
+            dynamic.maxFeePerGas?.min(suggested) ?: suggested
+        }
+        val cap = dynamic.maxFeePerGas ?: (requireNotNull(base) { "Missing EIP-1559 base fee" } + tip)
+        require(tip <= cap) { "The priority fee exceeds the maximum fee" }
+        return RawTransaction.createTransaction(dynamic.chainId, nonce, gasLimit, to, value ?: BigInteger.ZERO, data.orEmpty(), tip, cap)
     }
 }
+
+/**
+ * Signs a wallet transfer so that it is valid only on [chainId]. EIP-1559 transactions carry the
+ * id in their payload; legacy ones, built when a node does not report EIP-1559 fees, get EIP-155
+ * replay protection instead of a chain-less signature another EVM network would also accept.
+ */
+internal fun signEvmTransfer(rawTransaction: RawTransaction, chainId: Long, credentials: Credentials): ByteArray =
+    TransactionEncoder.signMessage(rawTransaction, chainId, credentials)
 
 class GasServiceException(message: String) : RuntimeException(message)
 

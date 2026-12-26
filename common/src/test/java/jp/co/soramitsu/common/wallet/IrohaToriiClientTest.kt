@@ -2,25 +2,33 @@ package jp.co.soramitsu.common.wallet
 
 import jp.co.soramitsu.common.data.network.iroha.IrohaAccountAssetListResponse
 import jp.co.soramitsu.common.data.network.iroha.IrohaAccountAssetListItem
+import jp.co.soramitsu.common.data.network.iroha.IrohaAccountCapabilities
+import jp.co.soramitsu.common.data.network.iroha.IrohaAccountDetails
+import jp.co.soramitsu.common.data.network.iroha.IrohaAccountHistoryPage
 import jp.co.soramitsu.common.data.network.iroha.IrohaAccountListItem
 import jp.co.soramitsu.common.data.network.iroha.IrohaAccountListResponse
 import jp.co.soramitsu.common.data.network.iroha.IrohaAssetDefinitionListResponse
-import jp.co.soramitsu.common.data.network.iroha.IrohaMcpJsonRpcError
-import jp.co.soramitsu.common.data.network.iroha.IrohaMcpJsonRpcRequest
-import jp.co.soramitsu.common.data.network.iroha.IrohaMcpJsonRpcResponse
+import jp.co.soramitsu.common.data.network.iroha.IrohaNodeCapabilities
 import jp.co.soramitsu.common.data.network.iroha.IrohaPipelineTransactionStatus
 import jp.co.soramitsu.common.data.network.iroha.IrohaPipelineTransactionStatusResponse
 import jp.co.soramitsu.common.data.network.iroha.IrohaToriiApi
+import jp.co.soramitsu.common.data.network.iroha.IrohaToriiClient
 import jp.co.soramitsu.common.data.network.iroha.IrohaToriiRoutes
 import jp.co.soramitsu.common.data.network.iroha.IrohaTransactionSubmissionPayload
 import jp.co.soramitsu.common.data.network.iroha.IrohaTransactionSubmissionReceipt
 import jp.co.soramitsu.common.data.network.iroha.RetrofitIrohaToriiClient
 import jp.co.soramitsu.common.model.UniversalWalletRegistry
+import jp.co.soramitsu.common.utils.IrohaAddressCodec
 import jp.co.soramitsu.common.utils.IrohaAddressCodec.IrohaAddressException
 import kotlinx.coroutines.runBlocking
+import okhttp3.Headers
+import okhttp3.Protocol
+import okhttp3.Request
 import okhttp3.RequestBody
+import retrofit2.Response
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
@@ -31,31 +39,28 @@ class IrohaToriiClientTest {
         val api = FakeIrohaToriiApi()
         val client = RetrofitIrohaToriiClient(api)
 
-        client.accounts(limit = 50, offset = 10, countMode = IrohaToriiRoutes.CountMode.Exact)
+        client.accounts(limit = 50, cursor = "page_2")
         assertEquals(
-            "https://taira.sora.org/v1/accounts?limit=50&offset=10&count_mode=exact",
+            "https://taira.sora.org/v1/accounts?limit=50&cursor=page_2",
             api.lastUrl
         )
 
         client.accountAssets(
             accountId = ACCOUNT,
             limit = 25,
-            countMode = IrohaToriiRoutes.CountMode.Bounded,
-            asset = "xor#sora",
-            scope = "global"
+            cursor = "assets_page-2"
         )
         assertEquals(
-            "https://taira.sora.org/v1/accounts/$ENCODED_ACCOUNT/assets?limit=25&count_mode=bounded&asset=xor%23sora&scope=global",
+            "https://taira.sora.org/v1/accounts/$ENCODED_ACCOUNT/assets?limit=25&cursor=assets_page-2",
             api.lastUrl
         )
 
         client.assetDefinitionsPage(
             limit = 500,
-            offset = 500,
-            countMode = IrohaToriiRoutes.CountMode.Bounded
+            cursor = "definitions_page-2"
         )
         assertEquals(
-            "https://taira.sora.org/v1/assets/definitions?limit=500&offset=500&count_mode=bounded",
+            "https://taira.sora.org/v1/assets/definitions?limit=500&cursor=definitions_page-2",
             api.lastUrl
         )
 
@@ -64,41 +69,50 @@ class IrohaToriiClientTest {
             "https://taira.sora.org/v1/pipeline/transactions/status?hash=$HASH&scope=global",
             api.lastUrl
         )
+
+        client.accountHistory(
+            accountId = ACCOUNT,
+            limit = 100,
+            cursor = "AQ-0aPCF_x",
+            filter = IrohaToriiRoutes.transferHistoryFilter(listOf("xor#sora"))
+        )
+        assertEquals(
+            "https://taira.sora.org/v1/accounts/$ENCODED_ACCOUNT/history?limit=100&cursor=AQ-0aPCF_x" +
+                "&filter=asset_definition_id%20in%20%5B%22xor%23sora%22%5D%20and%20type%20%3D%20%22TRANSFER%22",
+            api.lastUrl
+        )
     }
 
     @Test
-    fun `delegates mcp and transaction writes with explicit transport contracts`() = runBlocking {
+    fun `delegates transaction writes with explicit transport contracts`() = runBlocking {
         val api = FakeIrohaToriiApi()
         val client = RetrofitIrohaToriiClient(api)
 
         client.submitTransaction(byteArrayOf(1, 2, 3))
         assertEquals("https://taira.sora.org/v1/pipeline/transactions", api.lastUrl)
         assertEquals("application/x-norito", api.lastRequestBody?.contentType().toString())
-
-        client.mcpJsonRpc(IrohaToriiRoutes.mcpJsonRpcRequest("tools/list", "1"))
-        assertEquals("https://taira.sora.org/v1/mcp", api.lastUrl)
-        assertEquals("tools/list", api.lastJsonRpcRequest?.method)
     }
 
     @Test
-    fun `routes nexus through registry torii url while allowing runtime override`() {
+    fun `routes nexus history through registry torii url while allowing runtime override`() {
         val api = FakeIrohaToriiApi()
         val client = RetrofitIrohaToriiClient(api)
 
         assertFalse(UniversalWalletRegistry.nexus.enabledByDefault)
 
         runBlocking {
-            client.mcpCapabilities(network = UniversalWalletRegistry.nexus)
+            client.accountHistory(NEXUS_ACCOUNT, limit = 1, network = UniversalWalletRegistry.nexus)
         }
-        assertEquals("https://minamoto.sora.org/v1/mcp", api.lastUrl)
+        assertEquals("https://minamoto.sora.org/v1/accounts/$ENCODED_NEXUS_ACCOUNT/history?limit=1", api.lastUrl)
 
         runBlocking {
-            client.mcpCapabilities(
-                network = UniversalWalletRegistry.nexus,
-                baseUrl = "https://nexus.example"
+            client.accountHistory(
+                accountId = NEXUS_ACCOUNT,
+                baseUrl = "https://nexus.example",
+                network = UniversalWalletRegistry.nexus
             )
         }
-        assertEquals("https://nexus.example/v1/mcp", api.lastUrl)
+        assertEquals("https://nexus.example/v1/accounts/$ENCODED_NEXUS_ACCOUNT/history", api.lastUrl)
     }
 
     @Test
@@ -111,8 +125,19 @@ class IrohaToriiClientTest {
                 client.account(NEXUS_ACCOUNT)
             }
         }
+        assertThrows(IrohaAddressException::class.java) {
+            runBlocking {
+                client.accountHistory(NEXUS_ACCOUNT)
+            }
+        }
+        assertThrows(IrohaAddressException::class.java) {
+            runBlocking {
+                client.accountHistory(ACCOUNT, network = UniversalWalletRegistry.nexus)
+            }
+        }
         assertEquals(null, api.lastUrl)
 
+        api.accountId = NEXUS_ACCOUNT
         runBlocking {
             client.account(
                 accountId = NEXUS_ACCOUNT,
@@ -124,43 +149,198 @@ class IrohaToriiClientTest {
     }
 
     @Test
-    fun `rejects unbound or ambiguous mcp responses`() {
-        val request = IrohaToriiRoutes.mcpJsonRpcRequest("tools/list", "expected")
-        val result = mapOf("tools" to emptyList<String>())
-        val error = IrohaMcpJsonRpcError(-32000, "unavailable")
-        val invalid = listOf(
-            IrohaMcpJsonRpcResponse(jsonrpc = "1.0", id = request.id, result = result),
-            IrohaMcpJsonRpcResponse(id = "stale", result = result),
-            IrohaMcpJsonRpcResponse(result = result),
-            IrohaMcpJsonRpcResponse(id = request.id),
-            IrohaMcpJsonRpcResponse(id = request.id, result = result, error = error)
-        )
-        invalid.forEach { response ->
-            val client = RetrofitIrohaToriiClient(FakeIrohaToriiApi().apply { mcpResponse = response })
-            assertThrows(IllegalStateException::class.java) { runBlocking { client.mcpJsonRpc(request) } }
+    fun `a wrong genesis or network prefix fails before transmitting a wallet address`() {
+        val api = FakeIrohaToriiApi()
+        val client = RetrofitIrohaToriiClient(api)
+        val taira = UniversalWalletRegistry.taira
+        val minamoto = UniversalWalletRegistry.nexus
+        for (reply in listOf(
+            IrohaAccountCapabilities(taira.networkId, minamoto.chainDiscriminant),
+            IrohaAccountCapabilities(minamoto.networkId, taira.chainDiscriminant)
+        )) {
+            api.capabilities = reply
+            assertThrows(IllegalStateException::class.java) {
+                runBlocking { client.accountAssets(NEXUS_ACCOUNT, network = minamoto) }
+            }
+            assertEquals("https://minamoto.sora.org/v1/accounts/capabilities", api.lastUrl)
         }
     }
 
     @Test
-    fun `preserves bound mcp result and server error responses`() = runBlocking {
-        val request = IrohaToriiRoutes.mcpJsonRpcRequest("tools/list", "expected")
-        val valid = listOf(
-            IrohaMcpJsonRpcResponse(id = request.id, result = mapOf("tools" to emptyList<String>())),
-            IrohaMcpJsonRpcResponse(id = request.id, error = IrohaMcpJsonRpcError(-32000, "unavailable"))
-        )
-        valid.forEach { response ->
-            val client = RetrofitIrohaToriiClient(FakeIrohaToriiApi().apply { mcpResponse = response })
-            assertEquals(response, client.mcpJsonRpc(request))
+    fun `a data model the wallet does not expect fails before transmitting a wallet address`() {
+        val api = FakeIrohaToriiApi()
+        val client = RetrofitIrohaToriiClient(api)
+        for (network in UniversalWalletRegistry.irohaNetworks) {
+            val account = if (network == UniversalWalletRegistry.taira) ACCOUNT else NEXUS_ACCOUNT
+            val origin = requireNotNull(network.toriiBaseUrl)
+            for (reported in listOf(null, 0, 3, 9 - network.dataModel.version, 6)) {
+                api.dataModel = { reported }
+                assertThrows(IllegalStateException::class.java) {
+                    runBlocking { client.accountAssets(account, network = network) }
+                }
+                assertEquals("$origin/v1/node/capabilities", api.lastUrl)
+            }
         }
     }
 
+    @Test
+    fun `an address of the network's other data model is refused before fetch`() {
+        val api = FakeIrohaToriiApi()
+        val client = RetrofitIrohaToriiClient(api)
+        val key = "8dea60946dd00558e61254c7aadeccabd1e39d5b9a12a45b678e22209f19426f"
+        for (network in UniversalWalletRegistry.irohaNetworks) {
+            val address = IrohaAddressCodec.encode(key, network.chainDiscriminant, network.otherDataModel)
+            assertThrows(IrohaAddressException::class.java) {
+                runBlocking { client.accountAssets(address, network = network) }
+            }
+        }
+        assertNull(api.lastUrl)
+    }
+
+    @Test
+    fun `node capabilities are read from the field the node reports`() {
+        val gson = com.google.gson.Gson()
+        assertEquals(5, gson.fromJson("""{"data_model_version":5,"abi_version":1}""", IrohaNodeCapabilities::class.java).dataModelVersion)
+        assertNull(gson.fromJson("""{"dataModelVersion":5}""", IrohaNodeCapabilities::class.java).dataModelVersion)
+    }
+
+    @Test
+    fun `paged endpoints require complete routing and JSON before accepting a response`() = runBlocking {
+        val api = FakeIrohaToriiApi()
+        val client = RetrofitIrohaToriiClient(api)
+        val direct = api.routing
+        val complete = direct.withCompleteFanout()
+        api.routing = complete
+        client.accountAssets(ACCOUNT)
+        val invalid = listOf(
+            direct.newBuilder().removeAll("x-iroha-route-lane-id").build(),
+            direct.newBuilder().set("x-iroha-route-dataspace-id", "1").build(),
+            direct.newBuilder().set("x-iroha-routed-by", "cache").build(),
+            direct.newBuilder().set("Content-Type", "text/plain").build(),
+            direct.newBuilder().add("x-iroha-route-lane-id", "0").build(),
+            complete.newBuilder().set("x-iroha-fanout-routes-succeeded", "1").build(),
+            complete.newBuilder().removeAll("x-iroha-fanout-routes-failed").build(),
+            complete.newBuilder().set("x-iroha-fanout-routes-not-found", "1").build(),
+            complete.newBuilder().set("x-iroha-fanout-routes-denied", "00").build(),
+            complete.newBuilder().set("x-iroha-fanout-routes-unavailable", "1").build()
+        )
+        for (bad in invalid) {
+            api.routing = bad
+            assertAllPagesRejected(client)
+        }
+    }
+
+    @Test
+    fun `even a complete route must not publish a ranged or pending page`() {
+        val api = FakeIrohaToriiApi()
+        val client = RetrofitIrohaToriiClient(api)
+        val direct = api.routing
+        for (headers in listOf(direct, direct.withCompleteFanout())) {
+            api.routing = headers
+            for (status in listOf(202, 206)) {
+                api.pageStatus = status
+                assertAllPagesRejected(client)
+            }
+
+            api.pageStatus = 200
+            val ranged = headers.newBuilder().add("content-range", "bytes 0-99/200").build()
+            for (invalid in listOf(
+                ranged,
+                headers.newBuilder().add("Content-Range", "").build(),
+                ranged.newBuilder().add("Content-Range", "bytes 100-199/200").build()
+            )) {
+                api.routing = invalid
+                assertAllPagesRejected(client)
+            }
+            api.routing = headers
+            runBlocking { client.accountAssets(ACCOUNT) }
+        }
+    }
+
+    private fun Headers.withCompleteFanout(): Headers = newBuilder()
+        .add("x-iroha-fanout-routes-attempted", "2")
+        .add("x-iroha-fanout-routes-succeeded", "2")
+        .add("x-iroha-fanout-routes-failed", "0")
+        .add("x-iroha-fanout-routes-denied", "0")
+        .add("x-iroha-fanout-routes-unavailable", "0")
+        .add("x-iroha-fanout-routes-not-found", "0")
+        .build()
+
+    private fun assertAllPagesRejected(client: IrohaToriiClient) {
+        assertThrows(java.io.IOException::class.java) { runBlocking { client.account(ACCOUNT) } }
+        assertThrows(java.io.IOException::class.java) { runBlocking { client.accounts() } }
+        assertThrows(java.io.IOException::class.java) { runBlocking { client.accountAssets(ACCOUNT) } }
+        assertThrows(java.io.IOException::class.java) { runBlocking { client.accountHistory(ACCOUNT) } }
+        assertThrows(java.io.IOException::class.java) { runBlocking { client.assetDefinitions() } }
+        assertThrows(java.io.IOException::class.java) { runBlocking { client.assetDefinitionsPage() } }
+    }
+
+    @Test
+    fun `single account replies require an unambiguous account id and exact ownership`() {
+        val gson = com.google.gson.Gson()
+        fun decode(value: String) = gson.fromJson(value, IrohaAccountDetails::class.java).account
+        val detail = decode("""{"account_id":"$ACCOUNT","primary_alias":"example","has_primary_alias":true}""")
+        assertEquals(ACCOUNT, detail.id)
+        assertEquals("example", detail.primaryAlias)
+        assertEquals(true, detail.hasPrimaryAlias)
+        for (bad in listOf(
+            """{"id":"$ACCOUNT"}""",
+            """{"account_id":"$ACCOUNT","id":"$ACCOUNT"}""",
+            """{"account_id":"$ACCOUNT","account_id":"$ACCOUNT"}""",
+            """{"account_id":true}""",
+            """{"account_id":null}""",
+            """{"account_id":"$ACCOUNT","primary_alias":1}""",
+            """{"account_id":"$ACCOUNT","has_primary_alias":"true"}"""
+        )) {
+            assertThrows(com.google.gson.JsonParseException::class.java) { decode(bad) }
+        }
+        val api = FakeIrohaToriiApi()
+        val client = RetrofitIrohaToriiClient(api)
+        assertEquals(ACCOUNT, runBlocking { client.account(ACCOUNT) }.id)
+        api.accountId = NEXUS_ACCOUNT
+        assertThrows(java.io.IOException::class.java) { runBlocking { client.account(ACCOUNT) } }
+    }
+
     private class FakeIrohaToriiApi : IrohaToriiApi {
-        var mcpResponse: IrohaMcpJsonRpcResponse? = null
+        var accountId = ACCOUNT
+        var pageStatus = 200
+        var routing = Headers.Builder()
+            .add("Content-Type", "application/json; charset=utf-8")
+            .add("x-iroha-route-lane-id", "0")
+            .add("x-iroha-route-dataspace-id", "0")
+            .add("x-iroha-routed-by", "local")
+            .build()
+        var capabilities: IrohaAccountCapabilities? = null
+
+        private fun <T> page(url: String, body: T): Response<T> {
+            val raw = okhttp3.Response.Builder()
+                .request(Request.Builder().url(url).build())
+                .protocol(Protocol.HTTP_1_1)
+                .code(pageStatus)
+                .message("Test")
+                .headers(routing)
+                .build()
+            return Response.success(body, raw)
+        }
+
+        override suspend fun accountCapabilities(url: String): IrohaAccountCapabilities {
+            lastUrl = url
+            val network = if (url.startsWith("https://taira.sora.org/")) UniversalWalletRegistry.taira else UniversalWalletRegistry.nexus
+            return capabilities ?: IrohaAccountCapabilities(network.networkId, network.chainDiscriminant)
+        }
+
+        var dataModel: (String) -> Int? = { url ->
+            (if (url.startsWith("https://taira.sora.org/")) UniversalWalletRegistry.taira else UniversalWalletRegistry.nexus).dataModel.version
+        }
+
+        override suspend fun nodeCapabilities(url: String): IrohaNodeCapabilities {
+            lastUrl = url
+            return IrohaNodeCapabilities(dataModel(url))
+        }
+
         var lastUrl: String? = null
             private set
         var lastRequestBody: RequestBody? = null
-            private set
-        var lastJsonRpcRequest: IrohaMcpJsonRpcRequest? = null
             private set
 
         override suspend fun health(url: String): String {
@@ -168,23 +348,21 @@ class IrohaToriiClientTest {
             return "ok"
         }
 
-        override suspend fun accounts(url: String): IrohaAccountListResponse {
+        override suspend fun accounts(url: String): Response<IrohaAccountListResponse> {
             lastUrl = url
-            return IrohaAccountListResponse(
-                items = listOf(IrohaAccountListItem(id = ACCOUNT)),
-                hasMore = false,
-                countMode = "bounded"
-            )
+            return page(url, IrohaAccountListResponse(
+                items = listOf(IrohaAccountListItem(id = ACCOUNT))
+            ))
         }
 
-        override suspend fun account(url: String): IrohaAccountListItem {
+        override suspend fun account(url: String): Response<IrohaAccountDetails> {
             lastUrl = url
-            return IrohaAccountListItem(id = ACCOUNT)
+            return page(url, IrohaAccountDetails(IrohaAccountListItem(id = accountId)))
         }
 
-        override suspend fun accountAssets(url: String): IrohaAccountAssetListResponse {
+        override suspend fun accountAssets(url: String): Response<IrohaAccountAssetListResponse> {
             lastUrl = url
-            return IrohaAccountAssetListResponse(
+            return page(url, IrohaAccountAssetListResponse(
                 items = listOf(
                     IrohaAccountAssetListItem(
                         accountId = ACCOUNT,
@@ -192,19 +370,20 @@ class IrohaToriiClientTest {
                         quantity = "1",
                         scope = "global"
                     )
-                ),
-                hasMore = false,
-                countMode = "bounded"
-            )
+                )
+            ))
         }
 
-        override suspend fun assetDefinitions(url: String): IrohaAssetDefinitionListResponse {
+        override suspend fun accountHistory(url: String): Response<IrohaAccountHistoryPage> {
             lastUrl = url
-            return IrohaAssetDefinitionListResponse(
-                items = emptyList(),
-                hasMore = false,
-                countMode = "bounded"
-            )
+            return page(url, IrohaAccountHistoryPage())
+        }
+
+        override suspend fun assetDefinitions(url: String): Response<IrohaAssetDefinitionListResponse> {
+            lastUrl = url
+            return page(url, IrohaAssetDefinitionListResponse(
+                items = emptyList()
+            ))
         }
 
         override suspend fun transactionStatus(url: String): IrohaPipelineTransactionStatusResponse {
@@ -231,20 +410,6 @@ class IrohaToriiClientTest {
                     submittedAtHeight = 1L
                 )
             )
-        }
-
-        override suspend fun mcpCapabilities(url: String): Map<String, Any?> {
-            lastUrl = url
-            return mapOf("ok" to true)
-        }
-
-        override suspend fun mcpJsonRpc(
-            url: String,
-            body: IrohaMcpJsonRpcRequest
-        ): IrohaMcpJsonRpcResponse {
-            lastUrl = url
-            lastJsonRpcRequest = body
-            return mcpResponse ?: IrohaMcpJsonRpcResponse(id = body.id, result = mapOf("ok" to true))
         }
     }
 

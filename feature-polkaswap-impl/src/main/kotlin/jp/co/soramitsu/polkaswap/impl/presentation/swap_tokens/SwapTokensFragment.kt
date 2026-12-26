@@ -20,6 +20,7 @@ import jp.co.soramitsu.common.compose.component.BottomSheetScreen
 import jp.co.soramitsu.common.presentation.ErrorDialog
 import jp.co.soramitsu.common.presentation.InfoDialog
 import jp.co.soramitsu.feature_polkaswap_impl.R
+import jp.co.soramitsu.polkaswap.impl.presentation.SwapRecoveryContent
 
 @AndroidEntryPoint
 class SwapTokensFragment : BaseComposeFragment<SwapTokensViewModel>() {
@@ -47,12 +48,19 @@ class SwapTokensFragment : BaseComposeFragment<SwapTokensViewModel>() {
         modalBottomSheetState: ModalBottomSheetState
     ) {
         BottomSheetScreen {
-            val state by viewModel.state.collectAsState()
-            SwapTokensContent(
-                state = state,
-                callbacks = viewModel
-            )
+            SwapRecoveryContent(viewModel.recovery, viewModel::onBackClick) {
+                val state by viewModel.state.collectAsState()
+                SwapTokensContent(
+                    state = state,
+                    callbacks = viewModel
+                )
+            }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.recovery.refresh()
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {

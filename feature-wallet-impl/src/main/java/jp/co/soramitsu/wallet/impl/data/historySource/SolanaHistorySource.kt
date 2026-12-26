@@ -3,6 +3,7 @@ package jp.co.soramitsu.wallet.impl.data.historySource
 import java.math.BigInteger
 import jp.co.soramitsu.common.data.model.CursorPage
 import jp.co.soramitsu.common.data.network.solana.SolanaIndexerRoutes
+import jp.co.soramitsu.common.data.network.solana.SolanaPublicKeyCodec
 import jp.co.soramitsu.common.data.network.solana.SolanaTransactionHistoryException
 import jp.co.soramitsu.common.data.network.solana.SolanaTransactionHistorySync
 import jp.co.soramitsu.common.model.UniversalWalletIndexedOperationType
@@ -14,7 +15,10 @@ import jp.co.soramitsu.core.models.Asset
 import jp.co.soramitsu.fearless_utils.runtime.AccountId
 import jp.co.soramitsu.runtime.ext.universalWalletSolanaIndexerNetwork
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
+import jp.co.soramitsu.wallet.impl.data.network.subquery.ExplorerOnlyHistoryException
+import jp.co.soramitsu.wallet.impl.data.repository.tranfser.NativeSendRpcEndpoints
 import jp.co.soramitsu.wallet.impl.domain.interfaces.TransactionFilter
+import kotlinx.coroutines.CancellationException
 import jp.co.soramitsu.wallet.impl.domain.model.Operation
 
 class SolanaHistorySource(
@@ -39,31 +43,38 @@ class SolanaHistorySource(
         val historyAsset = chainAsset.solanaHistoryAsset(network) ?: return CursorPage(null, emptyList())
         val limit = pageSize.coerceAtMost(SolanaIndexerRoutes.MAX_LIMIT)
 
-        return runCatching {
-            val page = historySync.history(
+        val page = try {
+            historySync.history(
                 wallet = accountAddress,
                 assetId = historyAsset.assetId,
                 isNative = historyAsset.isNative,
                 network = network,
                 baseUrl = historyUrl,
                 before = cursor,
-                limit = limit
+                limit = limit,
+                decimals = chainAsset.precision,
+                rpcEndpoints = { NativeSendRpcEndpoints.resolve(chain) }
             )
-            val operations = page.transactions.mapNotNull { transaction ->
-                transaction.toTransferOperation(accountAddress, chainAsset)
-            }
-
-            CursorPage(
-                nextCursor = page.pageInfo.nextCursor,
-                items = operations
-            )
-        }.getOrElse { error ->
-            when (error) {
-                is SolanaTransactionHistoryException,
-                is SolanaIndexerRoutes.SolanaIndexerRouteException -> CursorPage(null, emptyList())
-                else -> CursorPage(null, emptyList())
-            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: SolanaTransactionHistoryException) {
+            // A malformed local address has nothing to show anywhere; any other failure is the service's.
+            if (error.code == SolanaTransactionHistoryException.Code.INVALID_INPUT) return CursorPage(null, emptyList())
+            throw ExplorerOnlyHistoryException()
+        } catch (_: SolanaIndexerRoutes.SolanaIndexerRouteException) {
+            return CursorPage(null, emptyList())
+        } catch (_: Exception) {
+            // Keep cached operations and the explorer link when no provider can verify this page.
+            throw ExplorerOnlyHistoryException()
         }
+        val operations = page.transactions.mapNotNull { transaction ->
+            transaction.toTransferOperation(accountAddress, chainAsset)
+        }
+
+        return CursorPage(
+            nextCursor = page.pageInfo.nextCursor,
+            items = operations
+        )
     }
 
     private fun UniversalWalletIndexedTransaction.toTransferOperation(
@@ -110,9 +121,9 @@ class SolanaHistorySource(
             return SolanaHistoryAsset(network.nativeAsset.id, isNative = true)
         }
 
-        val mint = listOfNotNull(id, currencyId)
-            .firstOrNull { it.isNotBlank() && it != network.nativeAsset.id }
-            ?: return null
+        if (isNative == true) return null
+        val mint = setOfNotNull(id, currencyId)
+            .singleOrNull { runCatching { SolanaPublicKeyCodec.decode(it) }.isSuccess } ?: return null
 
         return SolanaHistoryAsset(mint, isNative = false)
     }

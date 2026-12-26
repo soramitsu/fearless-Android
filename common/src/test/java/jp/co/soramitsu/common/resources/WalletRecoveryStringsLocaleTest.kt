@@ -47,6 +47,38 @@ class WalletRecoveryStringsLocaleTest {
     }
 
     @Test
+    fun `the PIN texts are translated in every shipped locale`() {
+        val english = strings(File(RES, "values/wallet_pin_recovery.xml"))
+        assertTrue("pin_attempt_not_saved" in english)
+        localeDirectories().filter { it.name != "values" }.forEach { directory ->
+            val localized = strings(File(directory, "wallet_pin_recovery.xml"))
+            assertEquals(directory.name, english.keys, localized.keys)
+            english.forEach { (key, text) ->
+                assertFalse("${directory.name} misses $key", localized.getValue(key).isBlank())
+                assertFalse("${directory.name} $key is still English", localized.getValue(key) == text)
+            }
+        }
+    }
+
+    @Test
+    fun `the earlier extension address choice is translated in every shipped locale`() {
+        val english = strings(File(RES, "values/strings.xml"))
+        val keys = english.keys.filter { it.startsWith("substrate_password_choice_") }
+        assertEquals(5, keys.size)
+
+        localeDirectories().forEach { directory ->
+            val localized = strings(File(directory, "strings.xml"))
+            keys.forEach { key ->
+                val value = localized[key]
+                assertTrue("${directory.name} misses $key", !value.isNullOrBlank())
+                if (directory.name != "values") {
+                    assertFalse("${directory.name} $key is still English", value == english.getValue(key))
+                }
+            }
+        }
+    }
+
+    @Test
     fun `recovery copy no longer makes support the only option`() {
         val english = strings(File(RES, "values/strings.xml"))
         listOf("wallet_startup_recovery_required_message", "wallet_recovery_required_message").forEach {

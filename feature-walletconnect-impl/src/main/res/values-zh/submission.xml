@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="signing_retry_response">重新发送响应</string>
+    <string name="signing_response_pending">网络已接受此交易。重试只会向应用发送交易哈希，不会签署新交易。\n\n%1$s</string>
+</resources>

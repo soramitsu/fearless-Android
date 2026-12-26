@@ -14,9 +14,9 @@ private const val IROHA_PUBLIC_KEY_SIZE = 32
 internal fun offlineNexusAccount(wallet: MetaAccount): AccountInChain? {
     val nexus = UniversalWalletRegistry.nexus
     val taira = UniversalWalletRegistry.taira
-    val nexusAccounts = wallet.chainAccounts.filterKeys { it.lowercase() in setOf(nexus.id, nexus.chainId) }.values.toList()
+    val nexusAccounts = wallet.chainAccounts.filterKeys { it.lowercase() in nexus.chainIds }.values.toList()
     val accounts = nexusAccounts.ifEmpty {
-        wallet.chainAccounts.filterKeys { it.lowercase() in setOf(taira.id, taira.chainId) }.values.toList()
+        wallet.chainAccounts.filterKeys { it.lowercase() in taira.chainIds }.values.toList()
     }
     val source = accounts.firstOrNull() ?: return null
     val invalidIdentity = accounts.any {
@@ -32,7 +32,7 @@ internal fun offlineNexusAccount(wallet: MetaAccount): AccountInChain? {
         id = nexus.id,
         paraId = null,
         rank = null,
-        name = "SORA Nexus",
+        name = UniversalWalletRegistry.nexusRegistryEntry.displayName,
         minSupportedVersion = null,
         assets = emptyList(),
         nodes = emptyList(),
@@ -56,7 +56,7 @@ internal fun offlineNexusAccount(wallet: MetaAccount): AccountInChain? {
     return AccountInChain(
         chain = chain,
         projection = AccountInChain.Projection(address, source.publicKey.copyOf()),
-        from = if (nexusAccounts.isEmpty()) AccountInChain.From.META_ACCOUNT else AccountInChain.From.CHAIN_ACCOUNT,
+        from = AccountInChain.From.META_ACCOUNT,
         name = null,
         hasAccount = true,
         markedAsNotNeed = false,

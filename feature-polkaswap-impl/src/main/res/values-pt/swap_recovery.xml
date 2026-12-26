@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="swap_status_unknown">A troca pode ter sido enviada. Verifique o estado antes de iniciar outra troca.</string>
+    <string name="swap_status_submitted">O nó aceitou a troca. A aguardar confirmação num bloco finalizado.</string>
+    <string name="swap_status_included">A transação está num bloco finalizado. Consulte o saldo ou o histórico para confirmar se a troca foi bem-sucedida.</string>
+    <string name="swap_status_succeeded">A SORA confirmou que a troca foi bem-sucedida.</string>
+    <string name="swap_status_failed">A troca falhou na SORA. A taxa de rede pode ter sido cobrada.</string>
+    <string name="swap_status_expired">A troca expirou sem entrar num bloco finalizado. Pode rever uma nova troca.</string>
+    <string name="swap_status_unavailable">Não foi possível verificar a troca. Confirme a conta SORA selecionada e a ligação e tente novamente.</string>
+    <string name="swap_status_pending">Ainda não há um resultado final. Verifique novamente para continuar a pesquisa.</string>
+</resources>

@@ -88,15 +88,15 @@ class SetupStakingInteractor(
         amountInPlanks: BigInteger,
         delegationCount: Int,
         accountAddress: String
-    ) = withContext(Dispatchers.Default) {
-        val (chain, chainAsset) = stakingSharedState.assetWithChain.first()
+    ): Result<String> = withContext(Dispatchers.Default) {
+        val (chain, _) = stakingSharedState.assetWithChain.first()
 
         val accountId = chain.accountIdOf(accountAddress)
 
         runCatching {
             extrinsicService.submitExtrinsic(chain, accountId) {
                 delegate(selectedCollator.address.fromHex(), amountInPlanks, selectedCollator.delegationCount, delegationCount.toBigInteger())
-            }
+            }.getOrThrow()
         }
     }
 
@@ -104,14 +104,14 @@ class SetupStakingInteractor(
         controllerAddress: String,
         validatorAccountIds: List<String>,
         bondPayload: BondPayload?
-    ) = withContext(Dispatchers.Default) {
+    ): Result<String> = withContext(Dispatchers.Default) {
         val (chain, chainAsset) = stakingSharedState.assetWithChain.first()
         val accountId = chain.accountIdOf(controllerAddress)
 
         runCatching {
             extrinsicService.submitExtrinsic(chain, accountId) {
                 formExtrinsic(chain, chainAsset, controllerAddress, validatorAccountIds, bondPayload)
-            }
+            }.getOrThrow()
         }
     }
 

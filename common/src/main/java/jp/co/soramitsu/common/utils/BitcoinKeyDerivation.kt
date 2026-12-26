@@ -60,8 +60,11 @@ object BitcoinKeyDerivation {
         mnemonic: String,
         passphrase: String = "",
         derivationPath: String,
-        network: Network = Network.Mainnet
+        network: Network = Network.Mainnet,
+        includeWrapped: Boolean = false
     ): BitcoinDerivedKey {
+        val wrapped = derivationPath.startsWith("m/49'/")
+        if (wrapped) require(includeWrapped && isSpendingPath(derivationPath, network, wrapped = true))
         val normalizedMnemonic = normalizeMnemonic(mnemonic)
         val node = derivePrivateKey(bip39Seed(normalizedMnemonic, passphrase), derivationPath)
         val publicKey = publicKeyFromPrivateKey(node.privateKey)
@@ -72,7 +75,7 @@ object BitcoinKeyDerivation {
             privateKey = node.privateKey,
             chainCode = node.chainCode,
             publicKey = publicKey,
-            address = addressFromPublicKey(publicKey, network)
+            address = if (wrapped) wrappedAddress(publicKey, network) else addressFromPublicKey(publicKey, network)
         )
     }
 
@@ -112,7 +115,21 @@ object BitcoinKeyDerivation {
         return bech32Encode(hrp(network), listOf(0) + convertBits(hash160(publicKey).toList(), 8, 5, true))
     }
 
-    fun getReceivePath(network: Network = Network.Mainnet, index: Long = 0, change: Long = 0): String {
+    private fun wrappedAddress(publicKey: ByteArray, network: Network): String {
+        val version = if (network == Network.Mainnet) 0x05 else 0xc4
+        val redeemScript = byteArrayOf(0x00, 0x14) + hash160(publicKey)
+        return base58CheckEncode(byteArrayOf(version.toByte()) + hash160(redeemScript))
+    }
+
+    /** Restrict wallet spending to canonical account-zero receive or change paths for this chain. */
+    internal fun isSpendingPath(path: String, network: Network, wrapped: Boolean): Boolean {
+        val index = path.substringAfterLast('/').toLongOrNull() ?: return false
+        if (index !in 0..MAX_CHILD_INDEX) return false
+        val branch = path.substringBeforeLast('/').substringAfterLast('/').toLongOrNull() ?: return false
+        return branch in 0L..1L && path == getReceivePath(network, index, branch, wrapped)
+    }
+
+    fun getReceivePath(network: Network = Network.Mainnet, index: Long = 0, change: Long = 0, wrapped: Boolean = false): String {
         require(index in 0..MAX_CHILD_INDEX) { "Invalid Bitcoin receive index" }
         require(change == 0L || change == 1L) { "Invalid Bitcoin change index" }
 
@@ -121,7 +138,8 @@ object BitcoinKeyDerivation {
             Network.Testnet -> 1
         }
 
-        return "m/84'/$coinType'/0'/$change/$index"
+        val purpose = if (wrapped) 49 else 84
+        return "m/$purpose'/$coinType'/0'/$change/$index"
     }
 
     private fun deriveChild(parent: ExtendedPrivateKey, component: PathComponent): ExtendedPrivateKey {
@@ -204,10 +222,11 @@ object BitcoinKeyDerivation {
         return words.joinToString(" ")
     }
 
+    // BIP39: both the words and the passphrase are NFKD-normalised before PBKDF2.
     private fun bip39Seed(mnemonic: String, passphrase: String): ByteArray {
         val spec = PBEKeySpec(
-            mnemonic.toCharArray(),
-            "mnemonic$passphrase".toByteArray(Charsets.UTF_8),
+            UniversalWalletPassphrase.normalize(mnemonic).toCharArray(),
+            UniversalWalletPassphrase.normalize("mnemonic$passphrase").toByteArray(Charsets.UTF_8),
             BIP39_ROUNDS,
             BIP39_SEED_LENGTH_BITS
         )

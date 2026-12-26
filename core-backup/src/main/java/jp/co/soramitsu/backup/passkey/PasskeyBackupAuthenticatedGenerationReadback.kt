@@ -84,7 +84,7 @@ class PasskeyBackupAuthenticatedGenerationReadback(
         currentCoroutineContext().ensureActive()
         val before = authority.readAuthorizedHead(expectedStorageKey, expectedCredentialId)
         requireExpectedScope(before, expectedStorageKey, expectedCredentialId)
-        val generation = requireNotNull(storage.readCurrentHead(before.authenticatedHead)) {
+        val generation = requireNotNull(storage.readCurrentHead(before.authenticatedHead, before.expectedWallet)) {
             "Committed backup generation is unavailable"
         }
         val wrapper = requireNotNull(

@@ -106,6 +106,21 @@ class TonConnectRepositoryImplTest {
     }
 
     @Test
+    fun legacyAndTestnetConnectionsAtTheSameOriginSurviveRestartSeparately() = runBlocking {
+        val fixture = Fixture()
+        val main = connection(source = ConnectionSource.QR)
+        val test = main.copy(source = ConnectionSource.QR_TESTNET, clientId = CLIENT_ID_TWO)
+        fixture.repository().saveConnection(main, keypair(PRIVATE_KEY))
+        fixture.repository().saveConnection(test, keypair(PRIVATE_KEY_TWO))
+        val restored = fixture.repository()
+        assertArrayEquals(PRIVATE_KEY, restored.getConnectionKeypair(main.identity())?.privateKey)
+        assertArrayEquals(PRIVATE_KEY_TWO, restored.getConnectionKeypair(test.identity())?.privateKey)
+        restored.deleteConnection(test.identity())
+        assertEquals(main, restored.getConnection(main.identity()))
+        assertNull(restored.getConnection(test.identity()))
+    }
+
+    @Test
     fun duplicateClientIdsAcrossWalletsRemainCryptographicallyIsolated() = runBlocking {
         val fixture = Fixture()
         val walletOne = connection(metaId = 1L)

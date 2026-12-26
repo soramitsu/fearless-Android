@@ -5,24 +5,25 @@ import jp.co.soramitsu.account.api.domain.interfaces.AccountRepository
 import jp.co.soramitsu.account.api.domain.model.MetaAccount
 import jp.co.soramitsu.common.data.network.config.ProductFeatureToggleStore
 import jp.co.soramitsu.common.data.network.config.RemoteConfigFetcher
-import jp.co.soramitsu.common.data.secrets.v3.SubstrateSecrets
 import jp.co.soramitsu.common.data.storage.Preferences
 import jp.co.soramitsu.core.extrinsic.ExtrinsicService
 import jp.co.soramitsu.core.models.Asset
 import jp.co.soramitsu.core.models.ChainNode
 import jp.co.soramitsu.core.models.Ecosystem
 import jp.co.soramitsu.core.models.IChain
+import jp.co.soramitsu.core.rpc.FinalizedExtrinsicReader
 import jp.co.soramitsu.core.runtime.ChainConnection
 import jp.co.soramitsu.fearless_utils.runtime.RuntimeSnapshot
-import jp.co.soramitsu.fearless_utils.scale.EncodableStruct
 import jp.co.soramitsu.fearless_utils.wsrpc.SocketService
 import jp.co.soramitsu.fearless_utils.wsrpc.state.SocketStateMachine
 import jp.co.soramitsu.polkaswap.api.domain.PolkaswapInteractor
+import jp.co.soramitsu.polkaswap.api.domain.SwapScope
 import jp.co.soramitsu.polkaswap.api.models.WithDesired
 import jp.co.soramitsu.runtime.multiNetwork.ChainRegistry
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.soraMainChainId
 import jp.co.soramitsu.runtime.storage.source.StorageDataSource
+import jp.co.soramitsu.testshared.submission.PassThroughSubmissionGate
 import jp.co.soramitsu.wallet.impl.domain.interfaces.WalletRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
@@ -166,7 +167,7 @@ class PolkaswapSubmissionGuardTest {
         private val extrinsicService: ExtrinsicService = Mockito.mock(
             ExtrinsicService::class.java
         ) { invocation ->
-            if (invocation.method.name == "submitExtrinsic") submitAttempts++
+            if (invocation.method.name.startsWith("submit")) submitAttempts++
             Mockito.RETURNS_DEFAULTS.answer(invocation)
         }
 
@@ -283,9 +284,7 @@ class PolkaswapSubmissionGuardTest {
                 metaAccountAfterFee
             )
             whenever(accountRepository.isSigningRecoveryRequired(any(), any<IChain>())).thenReturn(recoveryRequired)
-            whenever(accountRepository.getSubstrateSecrets(any())).thenReturn(
-                if (hasSigningMaterial) mock<EncodableStruct<SubstrateSecrets>>() else null
-            )
+            whenever(accountRepository.hasSigningMaterial(any(), any<IChain>())).thenReturn(hasSigningMaterial)
             whenever(
                 walletRepository.getAsset(any(), any(), any(), anyOrNull())
             ).thenAnswer { invocation ->
@@ -306,6 +305,10 @@ class PolkaswapSubmissionGuardTest {
                 )
             ).thenReturn(BigInteger.TEN)
 
+            val finality = mock<FinalizedExtrinsicReader>()
+            whenever(finality.anchor(soraMainChainId)).thenReturn(
+                FinalizedExtrinsicReader.Anchor("0x" + soraMainChainId, BigInteger.ONE, "0x" + "aa".repeat(32))
+            )
             return PolkaswapRepositoryImpl(
                 remoteConfigFetcher = remoteConfigFetcher,
                 remoteStorage = remoteStorage,
@@ -314,7 +317,8 @@ class PolkaswapSubmissionGuardTest {
                 accountRepository = accountRepository,
                 featureToggleStore = toggleStore,
                 preferences = preferences,
-                walletRepository = walletRepository
+                walletRepository = walletRepository,
+                submissions = SwapSubmissions(accountRepository, chainRegistry, preferences, finality, PassThroughSubmissionGate)
             ).swap(
                 chainId = requestChainId,
                 dexId = 0,
@@ -324,7 +328,8 @@ class PolkaswapSubmissionGuardTest {
                 limit = limit,
                 filter = "Disabled",
                 markets = emptyList(),
-                desired = WithDesired.INPUT
+                desired = WithDesired.INPUT,
+                review = SwapScope(7L, soraMainChainId, "07".repeat(32))
             )
         }
 

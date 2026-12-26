@@ -1,10 +1,15 @@
 package jp.co.soramitsu.wallet.impl.presentation.send.confirm
 
+import jp.co.soramitsu.common.feedback.TransferSeal
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.math.BigDecimal
+import java.math.BigInteger
+import java.util.UUID
+import javax.inject.Inject
 import jp.co.soramitsu.account.api.presentation.actions.ExternalAccountActions
 import jp.co.soramitsu.common.AlertViewState
 import jp.co.soramitsu.common.address.AddressIconGenerator
@@ -15,7 +20,17 @@ import jp.co.soramitsu.common.base.errors.ValidationException
 import jp.co.soramitsu.common.base.errors.ValidationWarning
 import jp.co.soramitsu.common.compose.component.ButtonViewState
 import jp.co.soramitsu.common.compose.component.TitleValueViewState
+import jp.co.soramitsu.common.feedback.FeedbackCue
+import jp.co.soramitsu.common.feedback.TransferFeedback
+import jp.co.soramitsu.common.feedback.TransferMoments
 import jp.co.soramitsu.common.resources.ResourceManager
+import jp.co.soramitsu.common.submission.PriorSendCancelled
+import jp.co.soramitsu.common.submission.PriorSendUnresolved
+import jp.co.soramitsu.common.submission.PriorSendUnverified
+import jp.co.soramitsu.common.submission.PriorSendWentThrough
+import jp.co.soramitsu.common.submission.SendOutcomeUnknown
+import jp.co.soramitsu.common.submission.priorWentThroughMessage
+import jp.co.soramitsu.common.submission.sendGateMessage
 import jp.co.soramitsu.common.utils.Event
 import jp.co.soramitsu.common.utils.applyFiatRate
 import jp.co.soramitsu.common.utils.flowOf
@@ -32,6 +47,9 @@ import jp.co.soramitsu.feature_wallet_impl.R
 import jp.co.soramitsu.polkaswap.api.domain.PolkaswapInteractor
 import jp.co.soramitsu.polkaswap.api.models.Market
 import jp.co.soramitsu.polkaswap.api.models.WithDesired
+import jp.co.soramitsu.runtime.ext.isUniversalWalletBitcoin
+import jp.co.soramitsu.runtime.ext.isUniversalWalletIroha
+import jp.co.soramitsu.runtime.ext.isUniversalWalletSolana
 import jp.co.soramitsu.runtime.multiNetwork.ChainRegistry
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.bokoloCashTokenId
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.getSupportedAddressExplorers
@@ -40,6 +58,12 @@ import jp.co.soramitsu.wallet.api.domain.ValidateTransferUseCase
 import jp.co.soramitsu.wallet.api.domain.fromValidationResult
 import jp.co.soramitsu.wallet.api.presentation.mixin.TransferValidityChecks
 import jp.co.soramitsu.wallet.impl.data.mappers.mapAssetToAssetModel
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmBroadcastUnknown
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmFeeChanged
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmSendJournal
+import jp.co.soramitsu.wallet.impl.presentation.send.evmStatusMessage
+import jp.co.soramitsu.wallet.impl.data.repository.tranfser.NativeSendException
+import jp.co.soramitsu.wallet.impl.data.repository.tranfser.NativeSendQuoteStore
 import jp.co.soramitsu.wallet.impl.domain.CurrentAccountAddressUseCase
 import jp.co.soramitsu.wallet.impl.domain.interfaces.NotValidTransferStatus
 import jp.co.soramitsu.wallet.impl.domain.interfaces.WalletInteractor
@@ -52,6 +76,9 @@ import jp.co.soramitsu.wallet.impl.domain.model.TransferValidityLevel
 import jp.co.soramitsu.wallet.impl.domain.model.TransferValidityStatus
 import jp.co.soramitsu.wallet.impl.domain.model.planksFromAmount
 import jp.co.soramitsu.wallet.impl.presentation.WalletRouter
+import jp.co.soramitsu.wallet.impl.presentation.send.EvmCancelPrompt
+import jp.co.soramitsu.wallet.impl.presentation.send.NativeSendError
+import jp.co.soramitsu.wallet.impl.presentation.send.NativeSendFormat
 import jp.co.soramitsu.wallet.impl.presentation.send.TransferDraft
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -60,31 +87,22 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.take
-import jp.co.soramitsu.runtime.ext.isUniversalWalletBitcoin
-import jp.co.soramitsu.runtime.ext.isUniversalWalletSolana
-import jp.co.soramitsu.wallet.impl.presentation.send.NativeSendFormat
-import jp.co.soramitsu.wallet.impl.presentation.send.NativeSendError
-import jp.co.soramitsu.wallet.impl.data.repository.tranfser.NativeSendException
-import jp.co.soramitsu.wallet.impl.data.repository.tranfser.NativeSendQuoteStore
-import java.util.UUID
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.math.BigDecimal
-import java.math.BigInteger
-import javax.inject.Inject
 
+private const val UNKNOWN_EVM_HASH = "unknown_evm_hash"
 private const val ICON_IN_DP = 24
 val FEE_CORRECTION = BigDecimal("0.01")
 val FEE_RESERVE_TOLERANCE = BigDecimal("1.5")
@@ -98,11 +116,13 @@ class ConfirmSendViewModel @Inject constructor(
     private val chainRegistry: ChainRegistry,
     private val externalAccountActions: ExternalAccountActions.Presentation,
     private val transferValidityChecks: TransferValidityChecks.Presentation,
-    savedStateHandle: SavedStateHandle,
+    private val savedStateHandle: SavedStateHandle,
     private val resourceManager: ResourceManager,
     private val currentAccountAddress: CurrentAccountAddressUseCase,
     private val validateTransferUseCase: ValidateTransferUseCase,
-    private val nativeQuotes: NativeSendQuoteStore = NativeSendQuoteStore()
+    private val nativeQuotes: NativeSendQuoteStore = NativeSendQuoteStore(),
+    private val evmJournal: EvmSendJournal? = null,
+    private val evmCancel: EvmCancelPrompt? = null
 ) : BaseViewModel(),
     ExternalAccountActions by externalAccountActions,
     TransferValidityChecks by transferValidityChecks,
@@ -113,7 +133,10 @@ class ConfirmSendViewModel @Inject constructor(
     private val quoteId = savedStateHandle.get<String>("native_send_quote_id") ?: UUID.randomUUID().toString().also {
         savedStateHandle["native_send_quote_id"] = it
     }
+    val state = MutableStateFlow(ConfirmSendViewState.default)
     private val feeReady = MutableStateFlow(false)
+    private val refreshFee = MutableStateFlow(0L)
+    private var warningFee: BigDecimal? = null
 
     private val phishingType =
         savedStateHandle.get<PhishingType>(ConfirmSendFragment.KEY_PHISHING_TYPE)
@@ -147,9 +170,11 @@ class ConfirmSendViewModel @Inject constructor(
         }
     }
 
-    private enum class SubmissionState { Ready, Pending, Complete }
+    private enum class SubmissionState { Ready, Pending, Complete, Unknown, Checking }
 
-    private val submissionState = MutableStateFlow(SubmissionState.Ready)
+    private val submissionState = MutableStateFlow(
+        if (savedStateHandle.contains(UNKNOWN_EVM_HASH)) SubmissionState.Unknown else SubmissionState.Ready
+    )
     private val confirmedValidations = mutableListOf<TransferValidationResult>()
 
     private val defaultButtonState = ButtonViewState(
@@ -181,11 +206,22 @@ class ConfirmSendViewModel @Inject constructor(
     }.stateIn(viewModelScope, SharingStarted.Eagerly, defaultButtonState)
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    private val feeFlow = combine(assetFlow, utilityAssetFlow) { asset, utility -> asset to utility }
+    private val feeFlow = combine(assetFlow, utilityAssetFlow, refreshFee) { asset, utility, _ -> asset to utility }
         .flatMapLatest { (asset, utility) ->
             kotlinx.coroutines.flow.flow<BigDecimal?> {
                 feeReady.value = false
                 emit(null)
+                if (evmJournal != null && chainFlow.first().ecosystem == Ecosystem.Ethereum) {
+                    requireDraftWallet()
+                    val sender = requireNotNull(currentAccountAddress(transferDraft.assetPayload.chainId))
+                    val draft = Transfer(sender, transferDraft.recipientAddress, transferDraft.amount, asset.token.configuration)
+                    // The payment of the sender's unresolved send may be confirmed: the gate signs it again with its nonce,
+                    // reports it once it settled, or refuses.
+                    val pending = withContext(Dispatchers.IO) { evmJournal.pending(draft)?.takeUnless { evmJournal.decidedByGate(draft) } }
+                    if (pending != null && submissionState.compareAndSet(SubmissionState.Ready, SubmissionState.Unknown)) {
+                        retainUnknown(pending)
+                    }
+                }
                 if (asset.transferable != null && utility.transferable != null) {
                     val transfer = createTransfer(asset.token.configuration)
                     interactor.observeTransferFee(transfer).collect { emit(it) }
@@ -198,20 +234,19 @@ class ConfirmSendViewModel @Inject constructor(
             }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    val state = MutableStateFlow(ConfirmSendViewState.default)
-
     init {
+        savedStateHandle.get<String>(UNKNOWN_EVM_HASH)?.let(::retainUnknown)
         viewModelScope.launch {
             val iconOverrideResId = overrides[ConfirmSendFragment.KEY_OVERRIDE_ICON_RES_ID] as? Int
             state.update { prev -> prev.copy(iconOverrideResId = iconOverrideResId) }
 
             chainFlow.onEach { chain ->
-                state.update { it.copy(nativeReview = chain.isUniversalWalletBitcoin() || chain.isUniversalWalletSolana(), networkInfoItem = TitleValueViewState(
+                state.update { it.copy(nativeReview = chain.isUniversalWalletBitcoin() || chain.isUniversalWalletSolana() || chain.isUniversalWalletIroha(), networkInfoItem = TitleValueViewState(
                     title = resourceManager.getString(R.string.common_network), value = chain.name)) }
             }.launchIn(viewModelScope)
 
             recipientFlow.onEach { recipient ->
-                val native = chainFlow.first().let { it.isUniversalWalletBitcoin() || it.isUniversalWalletSolana() }
+                val native = chainFlow.first().let { it.isUniversalWalletBitcoin() || it.isUniversalWalletSolana() || it.isUniversalWalletIroha() }
                 val isRecipientNameSpecified = !recipient.name.isNullOrEmpty()
                 val hasOverriddenToValue =
                     overrides.containsKey(ConfirmSendFragment.KEY_OVERRIDE_TO_VALUE)
@@ -243,7 +278,7 @@ class ConfirmSendViewModel @Inject constructor(
             }.launchIn(viewModelScope)
 
             senderFlow.onEach { sender ->
-                val native = chainFlow.first().let { it.isUniversalWalletBitcoin() || it.isUniversalWalletSolana() }
+                val native = chainFlow.first().let { it.isUniversalWalletBitcoin() || it.isUniversalWalletSolana() || it.isUniversalWalletIroha() }
                 val isSenderNameSpecified = !sender?.name.isNullOrEmpty()
                 val fromInfoItem = TitleValueViewState(
                     title = resourceManager.getString(R.string.transaction_details_from),
@@ -279,14 +314,14 @@ class ConfirmSendViewModel @Inject constructor(
             }.launchIn(viewModelScope)
 
             submissionState.onEach { submission ->
-                state.update { prevState -> prevState.copy(isLoading = submission == SubmissionState.Pending) }
+                state.update { prevState -> prevState.copy(isLoading = submission == SubmissionState.Pending || submission == SubmissionState.Checking) }
             }.launchIn(viewModelScope)
 
             combine(assetFlow, utilityAssetFlow, feeFlow, nativeQuotes.reviews) { asset, utilityAsset, fee, reviews ->
                 val utilityAvailable = utilityAsset.transferable
                 if (utilityAvailable == null || asset.transferable == null || fee == null) {
                     feeReady.value = false
-                    state.update { it.copy(feeInfoItem = TitleValueViewState(
+                    state.update { it.copy(reviewedEvmFee = null, feeInfoItem = TitleValueViewState(
                         resourceManager.getString(R.string.common_network_fee),
                         resourceManager.getString(R.string.portfolio_balance_unavailable)
                     )) }
@@ -324,8 +359,9 @@ class ConfirmSendViewModel @Inject constructor(
                     review?.networkFee ?: fee
                 }
 
+                val evm = chainFlow.first().ecosystem == Ecosystem.Ethereum
                 val feeFormatted =
-                    assetFeeAmount?.let { if (review != null) NativeSendFormat.amount(it, showFeeAsset.token.configuration.symbol)
+                    assetFeeAmount?.let { if (review != null || evm) NativeSendFormat.amount(it, showFeeAsset.token.configuration.symbol)
                         else it.formatCryptoDetail(showFeeAsset.token.configuration.symbol) }
                 val feeFiat = assetFeeAmount?.applyFiatRate(showFeeAsset.token.fiatRate)
                     ?.formatFiat(showFeeAsset.token.fiatSymbol)
@@ -339,6 +375,7 @@ class ConfirmSendViewModel @Inject constructor(
                 state.update { prevState ->
                     prevState.copy(
                         feeInfoItem = feeInfoItem,
+                        reviewedEvmFee = fee.takeIf { evm },
                         amountInfoItem = review?.let { TitleValueViewState(resourceManager.getString(R.string.common_amount),
                             NativeSendFormat.amount(it.amount, asset.token.configuration.symbol), asset.getAsFiatWithCurrency(it.amount)) } ?: prevState.amountInfoItem,
                         tipInfoItem = tipInfoItem,
@@ -376,20 +413,30 @@ class ConfirmSendViewModel @Inject constructor(
         }
     }
 
-    override fun onNextClick() {
+    override fun onNextClick() = confirmFee(state.value.reviewedEvmFee)
+
+    override fun confirmFee(reviewedFee: BigDecimal?) {
+        if (reviewedFee != state.value.reviewedEvmFee) return
         if (!feeReady.value || !submissionState.compareAndSet(SubmissionState.Ready, SubmissionState.Pending)) return
+        // Touch only (brand kit SPEC part 2): the final Send was pressed and accepted for submission.
+        TransferFeedback.cue(FeedbackCue.Commit)
+        // The seal (SPEC v4 part 3): ready. This screen cannot tell signing from submission, so those
+        // stages light together with the network's acceptance.
+        TransferSeal.ready(TransferSeal.nowMs())
         launch {
             try {
                 val asset = assetFlow.firstOrNull() ?: return@launch
                 val token = asset.token.configuration
                 val chain = chainFlow.first()
-                if (chain.isUniversalWalletBitcoin() || chain.isUniversalWalletSolana()) {
+                if (chain.isUniversalWalletBitcoin() || chain.isUniversalWalletSolana() || chain.isUniversalWalletIroha()) {
                     performTransfer()
                     return@launch
                 }
 
                 val inPlanks = token.planksFromAmount(transferDraft.amount)
-                val fee = token.planksFromAmount(transferDraft.fee)
+                val fee = if (chain.ecosystem == Ecosystem.Ethereum) {
+                    requireNotNull(chain.utilityAsset).planksFromAmount(requireNotNull(reviewedFee))
+                } else token.planksFromAmount(transferDraft.fee)
                 val recipientAddress = transferDraft.recipientAddress
                 val selfAddress =
                     currentAccountAddress(asset.token.configuration.chainId) ?: return@launch
@@ -415,6 +462,7 @@ class ConfirmSendViewModel @Inject constructor(
 
                     ValidationException.fromValidationResult(validationResult, resourceManager)?.let {
                         if (it is ValidationWarning) {
+                            warningFee = reviewedFee
                             _openValidationWarningEvent.value = Event(validationResult to it)
                         } else {
                             showError(it)
@@ -422,13 +470,17 @@ class ConfirmSendViewModel @Inject constructor(
                         return@launch
                     }
                 }
-                performTransfer()
+                performTransfer(reviewedFee)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
+                TransferSeal.failed(TransferSeal.nowMs())
+                TransferFeedback.cue(FeedbackCue.Failed)
                 showError(NativeSendError.display(error, resourceManager))
             }
         }.invokeOnCompletion {
+            // Stopped before a result (a validation asked first): the seal has nothing to show.
+            TransferSeal.cancelIfPending()
             submissionState.compareAndSet(SubmissionState.Pending, SubmissionState.Ready)
         }
     }
@@ -436,6 +488,39 @@ class ConfirmSendViewModel @Inject constructor(
     override fun onItemClick(code: Int) {
         when (code) {
             ConfirmSendViewState.CODE_WARNING_CLICK -> openWarningAlert()
+            ConfirmSendViewState.CODE_CHECK_TRANSACTION -> checkTransaction()
+        }
+    }
+
+    private fun retainUnknown(hash: String) {
+        savedStateHandle[UNKNOWN_EVM_HASH] = hash
+        state.update { it.copy(pendingEvmHash = hash) }
+        showError(resourceManager.getString(R.string.signing_transaction_unconfirmed, hash))
+    }
+
+    private fun checkTransaction() {
+        val journal = evmJournal ?: return
+        val hash = state.value.pendingEvmHash ?: return
+        if (!submissionState.compareAndSet(SubmissionState.Unknown, SubmissionState.Checking)) return
+        launch {
+            try {
+                requireDraftWallet()
+                val payload = transferDraft.assetPayload
+                val sender = requireNotNull(currentAccountAddress(payload.chainId))
+                val status = journal.checkStatus(payload.chainId, sender, payload.chainAssetId, hash)
+                requireDraftWallet()
+                showMessage(resourceManager.evmStatusMessage(status, hash))
+                if (status.resolved) {
+                    submissionState.value = SubmissionState.Complete
+                    router.finishSendFlow()
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                showError(resourceManager.getString(R.string.send_recovery_unavailable))
+            } finally {
+                submissionState.compareAndSet(SubmissionState.Checking, SubmissionState.Unknown)
+            }
         }
     }
 
@@ -472,34 +557,88 @@ class ConfirmSendViewModel @Inject constructor(
 
     fun warningConfirmed(validationResult: TransferValidationResult) {
         if (submissionState.value != SubmissionState.Ready) return
+        if (warningFee != state.value.reviewedEvmFee) {
+            showError(resourceManager.getString(R.string.signing_estimate_expired))
+            return
+        }
         confirmedValidations.add(validationResult)
-        onNextClick()
+        confirmFee(warningFee)
     }
 
-    private suspend fun performTransfer() {
+    private suspend fun performTransfer(reviewedFee: BigDecimal? = null) {
         val token = assetFlow.firstOrNull()?.token?.configuration ?: return
-        val fee = feeFlow.value ?: return
+        val currentFee = feeFlow.value ?: return
+        val fee = reviewedFee ?: currentFee
         val result = withContext(Dispatchers.Default) {
             interactor.performTransfer(createTransfer(token, fee)).also {
                 // Preserve known success even if cancellation discards the dispatch-back result.
                 if (it.isSuccess) submissionState.value = SubmissionState.Complete
+                if (it.exceptionOrNull() is SendOutcomeUnknown) submissionState.value = SubmissionState.Unknown
             }
         }
         if (result.isSuccess) {
+            // The network accepted it: the seal closes, the send sound and touch now, the ignite continues on the success screen.
+            TransferSeal.accepted(TransferSeal.nowMs())
+            TransferMoments.markSent(System.nanoTime() / NANOS_PER_MILLI)
+            TransferFeedback.cue(FeedbackCue.Sent)
             val chain = chainFlow.first()
             router.finishSendFlow()
-            if (chain.isUniversalWalletBitcoin() || chain.isUniversalWalletSolana()) {
+            if (chain.isUniversalWalletBitcoin() || chain.isUniversalWalletSolana() || chain.isUniversalWalletIroha()) {
                 router.openOperationSuccess(result.getOrNull(), token.chainId,
                     resourceManager.getString(R.string.send_submitted_message), resourceManager.getString(R.string.send_submitted_title))
             } else router.openOperationSuccess(result.getOrNull(), token.chainId)
         } else {
             val error = result.requireException()
             if (error is CancellationException) throw error
+            if (error is EvmBroadcastUnknown) {
+                // No failure cue and no second submission from this confirmation, including after recreation.
+                retainUnknown(error.transactionHash)
+                return
+            }
+            if (error is SendOutcomeUnknown) {
+                // The same for other networks; the sender's record refuses another send until this one is known.
+                showError(resourceManager.getString(R.string.signing_transaction_unconfirmed, error.transactionHash))
+                return
+            }
+            if (error is PriorSendWentThrough) {
+                // The earlier send went through, so this one stops here and is not sent.
+                submissionState.value = SubmissionState.Complete
+                showMessage(resourceManager.priorWentThroughMessage(error.transactionHash))
+                router.finishSendFlow()
+                return
+            }
+            if (error is PriorSendCancelled) {
+                // Reported once: the user's cancel was included instead of the earlier payment; this one was not sent.
+                TransferSeal.failed(TransferSeal.nowMs())
+                showError(resourceManager.getString(R.string.send_prior_cancelled))
+                return
+            }
+            if (error is PriorSendUnverified) {
+                // Nothing can tell what became of the earlier one; this one was not sent.
+                TransferSeal.failed(TransferSeal.nowMs())
+                showError(resourceManager.sendGateMessage(error).orEmpty())
+                return
+            }
+            if (error is PriorSendUnresolved) {
+                TransferSeal.failed(TransferSeal.nowMs())
+                showPriorUnresolved()
+                return
+            }
+            if (error is EvmFeeChanged) {
+                feeReady.value = false
+                refreshFee.value++
+                showError(resourceManager.getString(R.string.signing_estimate_expired))
+                return
+            }
+            TransferSeal.failed(TransferSeal.nowMs())
+            TransferFeedback.cue(FeedbackCue.Failed)
             when {
                 error is NotValidTransferStatus -> processInvalidStatus(error.status)
                 error is NativeSendException && error.code == NativeSendException.Code.PAYMENT_PENDING ->
                     showError(resourceManager.getString(R.string.send_existing_pending))
-                else -> if (nativeQuotes.reviews.value.containsKey(quoteId)) showError(NativeSendError.display(error, resourceManager)) else showError(error)
+                error is NativeSendException || nativeQuotes.reviews.value.containsKey(quoteId) ->
+                    showError(NativeSendError.display(error, resourceManager))
+                else -> showError(error)
             }
         }
     }
@@ -520,6 +659,37 @@ class ConfirmSendViewModel @Inject constructor(
     ): AddressModel {
         return addressIconGenerator.createAddressModel(address, ICON_IN_DP, accountName)
     }
+
+    /**
+     * The refusal of a send behind an unresolved earlier payment. On an EVM network it offers to cancel that payment
+     * of the reviewed wallet's account here ([EvmCancelPrompt]); elsewhere, or without the reviewed wallet, it only says so.
+     */
+    private suspend fun showPriorUnresolved() {
+        val chain = chainFlow.first()
+        val prompt = evmCancel?.takeIf { chain.ecosystem == Ecosystem.Ethereum }
+        val account = prompt?.let {
+            try {
+                requireDraftWallet()
+                currentAccountAddress(transferDraft.assetPayload.chainId)?.let { sender ->
+                    EvmCancelPrompt.Account(chain, interactor.getSelectedMetaAccount().id, sender)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+        }
+        if (prompt == null || account == null) return showError(resourceManager.getString(R.string.send_prior_unresolved))
+        showCancelDialog(prompt.refusal(viewModelScope, account, ::showCancelDialog))
+    }
+
+    private fun showCancelDialog(dialog: EvmCancelPrompt.Dialog) = showError(
+        title = dialog.title,
+        message = dialog.message,
+        positiveButtonText = dialog.positive,
+        negativeButtonText = dialog.negative,
+        positiveClick = dialog.onPositive
+    )
 
     private suspend fun requireDraftWallet() {
         jp.co.soramitsu.wallet.impl.presentation.send.NativeSendDraftGuard.requireCurrent(transferDraft, interactor.getSelectedMetaAccount().id)
@@ -588,11 +758,15 @@ class ConfirmSendViewModel @Inject constructor(
                 sender = currentAddress,
                 amount = nativeQuotes.reviews.value[quoteId]?.amount ?: amount,
                 chainAsset = token,
-                estimateFee = if (chain.isUniversalWalletBitcoin() || chain.isUniversalWalletSolana()) fee else fee + FEE_CORRECTION,
+                estimateFee = if (chain.ecosystem == Ecosystem.Ethereum || chain.isUniversalWalletBitcoin() || chain.isUniversalWalletSolana() || chain.isUniversalWalletIroha()) {
+                    fee
+                } else fee + FEE_CORRECTION,
                 additionalParams = additionalParams,
-                quoteId = quoteId.takeIf { chain.isUniversalWalletBitcoin() || chain.isUniversalWalletSolana() },
+                quoteId = quoteId.takeIf { chain.isUniversalWalletBitcoin() || chain.isUniversalWalletSolana() || chain.isUniversalWalletIroha() },
                 sendMax = sendMax
             )
         }
     }
 }
+
+private const val NANOS_PER_MILLI = 1_000_000L

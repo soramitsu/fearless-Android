@@ -5,13 +5,20 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import java.math.BigInteger
-import java.util.concurrent.ConcurrentHashMap
-import jp.co.soramitsu.common.data.storage.Preferences
+import jp.co.soramitsu.common.submission.PriorSendUnresolved
+import jp.co.soramitsu.common.submission.SendOutcomeUnknown
+import jp.co.soramitsu.core.extrinsic.MutationExecutionGuard
 import jp.co.soramitsu.core.extrinsic.keypair_provider.KeypairProvider
 import jp.co.soramitsu.core.rpc.FinalizedExtrinsicReader
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
+import jp.co.soramitsu.testshared.InMemoryKeyringPreferences
+import jp.co.soramitsu.testshared.submission.ExtrinsicNode
+import jp.co.soramitsu.testshared.submission.UserScreen
+import jp.co.soramitsu.testshared.submission.accountSubmissionGate
+import jp.co.soramitsu.testshared.submission.walletExtrinsicService
 import jp.co.soramitsu.wallet.impl.data.repository.CrossChainSubmissionJournal
 import jp.co.soramitsu.wallet.impl.data.repository.CrossChainSubmissionPendingException
+import jp.co.soramitsu.wallet.impl.data.repository.CrossChainSubmissionReconciler
 import jp.co.soramitsu.wallet.impl.data.repository.CrossChainSubmissionTracking
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -22,21 +29,15 @@ import org.junit.Test
 
 class CrossChainSubmissionsTest {
 
-    private val values = ConcurrentHashMap<String, String>()
-    private val preferences = mockk<Preferences> {
-        every { durableStorageIdentity } returns Any()
-        every { getString(any()) } answers { values[firstArg()] }
-        every { replaceStringsDurably(any(), any()) } answers {
-            secondArg<Set<String>>().forEach(values::remove)
-            values.putAll(firstArg<Map<String, String>>())
-            true
-        }
-    }
+    private val preferences = InMemoryKeyringPreferences()
     private val journal = CrossChainSubmissionJournal(preferences)
     private val reader = mockk<FinalizedExtrinsicReader> {
         coEvery { anchor(CHAIN) } returns ANCHOR
     }
-    private val submissions = CrossChainSubmissions(journal, reader)
+    private val node = ExtrinsicNode()
+    private val extrinsics = walletExtrinsicService(node, preferences, journal)
+    private val submissions = CrossChainSubmissions(journal, reader, accountSubmissionGate(node, preferences, journal))
+    private val chain = mockk<Chain> { every { id } returns CHAIN }
     private val provider = mockk<KeypairProvider>()
 
     @Test
@@ -75,6 +76,65 @@ class CrossChainSubmissionsTest {
         coVerify(exactly = 0) { reader.anchor(any()) }
     }
 
+    @Test
+    fun `an unanswered cross-chain transfer holds every other operation until its own screen shows the outcome`() = runBlocking<Unit> {
+        node.nextReply = ExtrinsicNode.Reply.LOST
+        assertThrows(SendOutcomeUnknown::class.java) { runBlocking { sendCrossChain() } }
+        val pending = checkNotNull(submissions.pending(SCOPE))
+        assertEquals(node.executed.single().hash, pending.transactionHash)
+
+        assertTrue(extrinsics.submitExtrinsic(chain, ACCOUNT) {}.exceptionOrNull() is PriorSendUnresolved)
+        assertThrows(CrossChainSubmissionPendingException::class.java) { runBlocking { sendCrossChain() } }
+
+        // The cross-chain screen finds it in a finalized block, so the next operation need not report it again.
+        val inclusion = inclusionOf(pending)
+        coEvery { reader.search(CHAIN, pending.signedExtrinsic, any(), any(), any()) } returns
+            FinalizedExtrinsicReader.SearchResult(inclusion, null, 1)
+        assertEquals(CrossChainSubmissionReconciler.Outcome.Included(pending, inclusion), submissions.check(SCOPE, pending.attemptId))
+        assertTrue(extrinsics.submitExtrinsic(chain, ACCOUNT) {}.exceptionOrNull() is PriorSendUnresolved)
+        UserScreen.showsOutcome(pending.transactionHash)
+        extrinsics.submitExtrinsic(chain, ACCOUNT) {}.getOrThrow()
+        assertEquals(2, node.executed.size)
+    }
+
+    @Test
+    fun `an acknowledged cross-chain transfer stays for its own screen and holds nothing else`() = runBlocking<Unit> {
+        UserScreen.showsReceipt(sendCrossChain())
+
+        assertEquals(true, submissions.pending(SCOPE)?.acknowledged)
+        extrinsics.submitExtrinsic(chain, ACCOUNT) {}.getOrThrow()
+        assertEquals(2, node.executed.size)
+    }
+
+    @Test
+    fun `an unanswered operation also holds back a cross-chain transfer, which keeps no record of its own`() = runBlocking<Unit> {
+        node.nextReply = ExtrinsicNode.Reply.LOST
+        extrinsics.submitExtrinsic(chain, ACCOUNT) {}
+
+        assertThrows(PriorSendUnresolved::class.java) { runBlocking { sendCrossChain() } }
+
+        assertEquals(null, submissions.pending(SCOPE))
+        assertEquals(1, node.executed.size)
+    }
+
+    private suspend fun sendCrossChain(): String = submissions.send(SCOPE, DETAILS, provider) { submission ->
+        extrinsics.submitTrackedExtrinsicForWallet(chain, ACCOUNT, SCOPE.walletId, { AllowAll }, submission.tracking) {}.getOrThrow()
+    }
+
+    private fun inclusionOf(submission: CrossChainSubmissionJournal.Submission) = FinalizedExtrinsicReader.Inclusion(
+        genesisHash = "0x$CHAIN",
+        transactionHash = submission.transactionHash,
+        blockHash = "0x" + "ee".repeat(32),
+        blockNumber = BigInteger.valueOf(1_001),
+        extrinsicIndex = 2,
+        finalizedHeadHash = "0x" + "bb".repeat(32),
+        finalizedHeadNumber = BigInteger.valueOf(1_010)
+    )
+
+    private object AllowAll : MutationExecutionGuard {
+        override fun <T> runIfAuthorized(intentSha256: String, operation: () -> T): T = operation()
+    }
+
     private companion object {
         val CHAIN = "6b".repeat(32)
         val SCOPE = CrossChainSubmissionJournal.Scope(1, CHAIN, "01".repeat(32))
@@ -87,5 +147,6 @@ class CrossChainSubmissionsTest {
             amountInPlanks = BigInteger.TEN
         )
         val ANCHOR = FinalizedExtrinsicReader.Anchor("0x$CHAIN", BigInteger.valueOf(1_000), "0x" + "bb".repeat(32))
+        val ACCOUNT = ByteArray(32) { 1 }
     }
 }

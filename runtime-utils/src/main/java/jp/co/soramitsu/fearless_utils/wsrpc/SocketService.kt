@@ -83,6 +83,16 @@ class SocketService(
     }
 
     /**
+     * Hands [block] the current snapshot under the service lock. State observers run under this lock too, so a
+     * publication made from the snapshot is ordered with theirs and cannot overwrite a later transition.
+     */
+    fun <T> withConfigurationSnapshot(block: (ConfigurationSnapshot) -> T): T {
+        val result = synchronized(this) { block(configurationSnapshot()) }
+        dispatchCallbacks(emptyList())
+        return result
+    }
+
+    /**
      * Applies URL and demand together under the existing service lock. Guarded request callbacks
      * are still dispatched only after that lock is released. A reentrant newer configuration wins.
      */

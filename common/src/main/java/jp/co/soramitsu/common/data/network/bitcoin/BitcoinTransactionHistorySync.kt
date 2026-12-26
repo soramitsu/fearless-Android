@@ -1,8 +1,34 @@
 package jp.co.soramitsu.common.data.network.bitcoin
 
+/** Only Bech32 permits an uppercase spelling. Base58 addresses must match byte for byte. */
+internal fun String.bitcoinOwnershipKey(): String =
+    if ((startsWith("BC1") || startsWith("TB1") || startsWith("BCRT1")) && this == uppercase()) lowercase() else this
+
 class BitcoinTransactionHistorySync(
     private val client: BitcoinIndexerClient
 ) {
+    /** Discovery and history use the same provider, including its network and failover policy. */
+    val discovery = BitcoinReceiveDiscovery(client)
+
+    /** A wallet-scoped page uses one independent Esplora cursor per active address. */
+    suspend fun accountHistory(
+        primary: String,
+        inventory: BitcoinAccountDiscoveryResult?,
+        network: BitcoinIndexerRoutes.Network,
+        baseUrl: String?,
+        cursor: String?,
+        limit: Int,
+        requireCurrent: () -> Unit
+    ): BitcoinTransactionHistoryPage {
+        val address = normalizeHistoryAddress(primary, network)
+        if (inventory != null) require(inventory.receive.addresses.first().address == address)
+        val owned = inventory?.addresses.orEmpty().mapTo(mutableSetOf(address)) { BitcoinIndexerRoutes.normalizeSourceAddress(it.address, network) }
+        val feeds = (listOf(address) + inventory?.usedAddresses.orEmpty().map { it.address }).distinct()
+        require(owned.containsAll(feeds))
+        return BitcoinAccountHistory(client, address, network, baseUrl, requireCurrent)
+            .page(feeds, cursor, limit) { normalizeTransaction(it, address, owned) }
+    }
+
     suspend fun historyWindow(
         address: String,
         network: BitcoinIndexerRoutes.Network = BitcoinIndexerRoutes.Network.Mainnet,
@@ -125,27 +151,33 @@ class BitcoinTransactionHistorySync(
 
     private fun normalizeTransaction(
         transaction: BitcoinEsploraTransaction,
-        address: String
+        address: String,
+        walletAddresses: Set<String> = setOf(address.bitcoinOwnershipKey())
     ): BitcoinTransactionHistoryEntry? {
         val txid = try {
             BitcoinIndexerRoutes.normalizeTxid(transaction.txid)
         } catch (_: BitcoinIndexerRoutes.BitcoinIndexerRouteException) {
             return null
         }
-        val walletAddress = address.lowercase()
         val inputs = transaction.vin.orEmpty().mapNotNull { it.prevout?.parsedOutput() }
         val outputs = transaction.vout.orEmpty().mapNotNull { it.parsedOutput() }
-        val sent = sumValues(inputs) { it.address.lowercase() == walletAddress } ?: return null
-        val received = sumValues(outputs) { it.address.lowercase() == walletAddress } ?: return null
+        val sent = sumValues(inputs) { it.address.bitcoinOwnershipKey() in walletAddresses } ?: return null
+        val received = sumValues(outputs) { it.address.bitcoinOwnershipKey() in walletAddresses } ?: return null
 
         if (sent == 0L && received == 0L) {
             return null
         }
 
         val isOutgoing = sent > 0
-        val fee = transaction.fee ?: 0
-        if (fee < 0) {
-            return null
+        // Shared-input payments cannot attribute the network fee to this wallet reliably.
+        if (inputs.size != transaction.vin?.size || outputs.size != transaction.vout?.size) return null
+        if (isOutgoing && inputs.any { it.address.bitcoinOwnershipKey() !in walletAddresses }) return null
+        val fee = transaction.fee ?: if (isOutgoing) return null else 0
+        if (fee !in 0..BitcoinUtxoSelector.MAX_SATOSHI) return null
+        if (isOutgoing) {
+            val external = outputs.filter { it.address.bitcoinOwnershipKey() !in walletAddresses && it.valueSats > 0 }
+            if (external.map { it.address }.distinct().size != 1) return null
+            if (sumValues(outputs) { true } != sent - fee) return null
         }
         val amount = if (isOutgoing) {
             sent - received - fee
@@ -156,9 +188,9 @@ class BitcoinTransactionHistorySync(
             return null
         }
         val counterparty = if (isOutgoing) {
-            outputs.firstOrNull { it.address.lowercase() != walletAddress && it.valueSats > 0 }?.address
+            outputs.firstOrNull { it.address.bitcoinOwnershipKey() !in walletAddresses && it.valueSats > 0 }?.address
         } else {
-            inputs.firstOrNull { it.address.lowercase() != walletAddress && it.valueSats > 0 }?.address
+            inputs.firstOrNull { it.address.bitcoinOwnershipKey() !in walletAddresses && it.valueSats > 0 }?.address
         } ?: return null
 
         return BitcoinTransactionHistoryEntry(
@@ -203,9 +235,12 @@ class BitcoinTransactionHistorySync(
         }
     }
 
-    private companion object {
-        const val BITCOIN_ESPLORA_HISTORY_PAGE_SIZE = 25
-        const val BITCOIN_HISTORY_MAX_PAGES = 12
+    companion object {
+        /** Identifies pages which may have no visible rows even though they have a continuation. */
+        fun isAccountCursor(cursor: String?): Boolean = cursor?.startsWith(BitcoinAccountHistory.PREFIX) == true
+
+        private const val BITCOIN_ESPLORA_HISTORY_PAGE_SIZE = 25
+        private const val BITCOIN_HISTORY_MAX_PAGES = 12
     }
 }
 

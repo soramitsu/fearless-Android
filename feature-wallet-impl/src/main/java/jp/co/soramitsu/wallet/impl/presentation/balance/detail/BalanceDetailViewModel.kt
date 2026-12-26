@@ -43,6 +43,7 @@ import jp.co.soramitsu.runtime.multiNetwork.chain.model.getSupportedAddressExplo
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.getSupportedTransactionExplorers
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.soraMainChainId
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.soraTestChainId
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmSendJournal
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.updaters.BalanceUpdateTrigger
 import jp.co.soramitsu.wallet.impl.domain.ChainInteractor
 import jp.co.soramitsu.wallet.impl.domain.CurrentAccountAddressUseCase
@@ -55,6 +56,7 @@ import jp.co.soramitsu.wallet.impl.presentation.balance.assetActions.buy.BuyMixi
 import jp.co.soramitsu.wallet.impl.presentation.balance.chainselector.toChainItemState
 import jp.co.soramitsu.wallet.impl.presentation.balance.detail.frozen.FrozenAssetPayload
 import jp.co.soramitsu.wallet.impl.presentation.model.OperationModel
+import jp.co.soramitsu.wallet.impl.presentation.send.evmStatusMessage
 import jp.co.soramitsu.wallet.impl.presentation.send.showSendPausedSheet
 import jp.co.soramitsu.wallet.impl.presentation.transaction.detail.TransactionDetailsState
 import jp.co.soramitsu.wallet.impl.presentation.transaction.detail.TransferDetailsState
@@ -104,7 +106,10 @@ class BalanceDetailViewModel @Inject constructor(
     private val legacyCrowdloanRecovery: LegacyCrowdloanRecovery,
     private val featureToggleStore: ProductFeatureToggleStore,
     private val sendPausePolicy: SendPausePolicy,
-    private val nativeRecovery: jp.co.soramitsu.wallet.impl.data.repository.tranfser.NativeSendRecovery? = null
+    private val nativeRecovery: jp.co.soramitsu.wallet.impl.data.repository.tranfser.NativeSendRecovery? = null,
+    private val evmJournal: EvmSendJournal? = null,
+    private val wrappedAccounts: jp.co.soramitsu.wallet.impl.data.BitcoinWrappedAccounts? = null,
+    private val bitcoinAccounts: jp.co.soramitsu.account.api.domain.interfaces.AccountRepository? = null
 ) : BaseViewModel(),
     BalanceDetailsScreenInterface,
     DefaultLifecycleObserver,
@@ -240,6 +245,58 @@ class BalanceDetailViewModel @Inject constructor(
         subscribeScreenState()
         subscribeLegacyCrowdloanState()
         subscribeNativeRecovery()
+        subscribeEvmRecovery()
+    }
+
+    private fun subscribeEvmRecovery() {
+        val journal = evmJournal ?: return
+        combine(assetPayload, interactor.selectedMetaAccountFlow(), nativeRecoveryRefresh) { payload, wallet, _ -> payload to wallet.id }
+            .onEach { (payload, walletId) ->
+                state.update { it.copy(pendingEvmHashes = emptyList()) }
+                val hashes = try {
+                    if (interactor.getChain(payload.chainId).ecosystem != Ecosystem.Ethereum) return@onEach
+                    val sender = currentAccountAddress(payload.chainId) ?: return@onEach
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        jp.co.soramitsu.common.submission.ShownSubmissions.settleShown()
+                        journal.hashes(payload.chainId, sender, payload.chainAssetId)
+                    }
+                } catch (error: kotlinx.coroutines.CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    showError(resourceManager.getString(R.string.send_recovery_unavailable))
+                    return@onEach
+                }
+                if (assetPayload.value == payload && interactor.getSelectedMetaAccount().id == walletId) {
+                    state.update { it.copy(pendingEvmHashes = hashes) }
+                }
+            }.launchIn(viewModelScope)
+    }
+
+    override fun checkEvmPayment(hash: String) {
+        val journal = evmJournal ?: return
+        val payload = assetPayload.value
+        if (hash !in state.value.pendingEvmHashes || state.value.checkingEvmPayment) return
+        state.update { it.copy(checkingEvmPayment = true) }
+        launch {
+            try {
+                val sender = currentAccountAddress(payload.chainId) ?: return@launch
+                val hashes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    journal.hashes(payload.chainId, sender, payload.chainAssetId)
+                }
+                if (hash !in hashes) return@launch
+                val status = journal.checkStatus(payload.chainId, sender, payload.chainAssetId, hash)
+                if (assetPayload.value == payload && currentAccountAddress(payload.chainId) == sender) {
+                    showMessage(resourceManager.evmStatusMessage(status, hash))
+                }
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                showError(resourceManager.getString(R.string.send_recovery_unavailable))
+            } finally {
+                state.update { it.copy(checkingEvmPayment = false) }
+                nativeRecoveryRefresh.value++
+            }
+        }
     }
 
     private fun subscribeNativeRecovery() {
@@ -505,16 +562,40 @@ class BalanceDetailViewModel @Inject constructor(
     }
 
     fun accountOptionsClicked() = launch {
-        interactor.getChainAddressForSelectedMetaAccount(
-            assetPayload.value.chainId
-        )?.let { address ->
-            val isClaimSupported: Boolean = interactor.checkClaimSupport(assetPayload.value.chainId)
-            val isEthereum = interactor
-                .getChain(assetPayload.value.chainId)
-                .isEthereumChain
-            val payload = AccountOptionsPayload(address, isClaimSupported, isEthereum)
-            _showAccountOptions.postValue(Event(payload))
-        }
+        val chainId = assetPayload.value.chainId
+        val walletId = interactor.getSelectedMetaAccount().id
+        val chain = interactor.getChain(chainId)
+        val address = interactor.getChainAddressForSelectedMetaAccount(chainId) ?: return@launch
+        val isClaimSupported = interactor.checkClaimSupport(chainId)
+        val wrapped = if (chain.isUniversalWalletBitcoin() && wrappedAccounts != null && bitcoinAccounts != null &&
+            !jp.co.soramitsu.common.data.storage.pin.WalletSessionLock.isLocked()
+        ) {
+            val selection = wrappedAccounts.read(walletId, chainId, address)
+            val scan = jp.co.soramitsu.wallet.impl.data.network.blockchain.balance.BitcoinWalletScan(chain)
+            WrappedBitcoinOption(selection.enabled, chain.name) {
+                viewModelScope.launch {
+                    try {
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            scan.requireCurrent()
+                            check(selectedChainId.value == chainId && interactor.getSelectedMetaAccount().id == walletId)
+                            check(interactor.getChainAddressForSelectedMetaAccount(chainId) == address)
+                            if (!selection.enabled) checkNotNull(scan.root(bitcoinAccounts, walletId, address))
+                            scan.requireCurrent()
+                            check(selectedChainId.value == chainId)
+                            wrappedAccounts.toggle(selection)
+                        }
+                        onRefresh()
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        showError(resourceManager.getString(jp.co.soramitsu.common.R.string.bitcoin_bip49_failed))
+                    }
+                }
+            }
+        } else null
+        if (selectedChainId.value != chainId || interactor.getSelectedMetaAccount().id != walletId) return@launch
+        val payload = AccountOptionsPayload(address, isClaimSupported, chain.isEthereumChain, wrapped)
+        _showAccountOptions.postValue(Event(payload))
     }
 
     private suspend fun getActionItems(

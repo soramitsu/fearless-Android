@@ -11,11 +11,19 @@ class BitcoinSpendableAccountScanner(private val client: BitcoinIndexerClient) {
         expectedFirstReceiveAddress: String,
         network: BitcoinKeyDerivation.Network,
         baseUrl: String? = null,
-        gapLimit: Int? = null
+        gapLimit: Int? = null,
+        passphrase: String = "",
+        includeWrapped: Boolean = false,
+        requireCurrent: () -> Unit = {}
     ): BitcoinSpendableAccount {
-        val root = BitcoinKeyDerivation.deriveAccount(mnemonic, network = network)
+        requireCurrent()
+        val root = BitcoinKeyDerivation.deriveAccount(mnemonic, passphrase, network)
+        root.privateKey.fill(0)
+        root.chainCode.fill(0)
         require(root.firstReceiveAddress == expectedFirstReceiveAddress.lowercase()) { "Bitcoin root does not match wallet" }
-        val discovery = BitcoinReceiveDiscovery(client).discoverAccount(mnemonic, network = network, baseUrl = baseUrl, gapLimit = gapLimit)
+        val discovery = BitcoinReceiveDiscovery(client).discoverAccount(
+            mnemonic, passphrase, network, baseUrl, gapLimit, includeWrapped = includeWrapped, requireCurrent = requireCurrent
+        )
         val total = discovery.addresses.fold(0L) { sum, address -> addExact(sum, address.totalSats) }
         require(total <= BitcoinUtxoSelector.MAX_SATOSHI)
         val sources = discovery.addresses.filter { it.totalSats > 0 || it.confirmedSats > 0 }
@@ -24,8 +32,13 @@ class BitcoinSpendableAccountScanner(private val client: BitcoinIndexerClient) {
         val indexerNetwork = if (network == BitcoinKeyDerivation.Network.Mainnet) BitcoinIndexerRoutes.Network.Mainnet else BitcoinIndexerRoutes.Network.Testnet
         val selector = BitcoinUtxoSelector()
         val utxos = sources.flatMap { source ->
-            selector.spendableUtxos(source, client.utxos(source.address, indexerNetwork, baseUrl), indexerNetwork, includeUnconfirmed = false)
+            requireCurrent()
+            selector.spendableUtxos(
+                source, client.utxos(source.address, indexerNetwork, baseUrl), indexerNetwork,
+                includeUnconfirmed = false, includeWrapped = includeWrapped
+            )
         }
+        requireCurrent()
         require(utxos.map { "${it.txid}:${it.vout}" }.distinct().size == utxos.size) { "Duplicate account UTXO" }
         val spendable = utxos.fold(0L) { sum, coin -> addExact(sum, coin.valueSats) }
         require(spendable <= total) { "Inconsistent Bitcoin balance snapshot" }

@@ -78,7 +78,7 @@ class PasskeyBackupVerifiedGenerationPromotion(
         requireSameScope(initialHead, latestHead)
 
         if (priorStatus is PasskeyBackupGenerationOperationStatus.Committed) {
-            return confirmCurrent(operationId, scope, operation, verified, latestHead, session)
+            return confirmCurrent(operationId, scope, operation, verified, latestHead, session, expectedWallet)
         }
         if (entry.commitAttemptRecorded) return awaitOwnerOperation(session, operation, scope)
         requireExtendsHead(entry, latestHead)
@@ -88,7 +88,7 @@ class PasskeyBackupVerifiedGenerationPromotion(
         // A status query is linearizable on the owner authority; a committed race must not receive a second CAS.
         when (ownerGeneration.operationStatus(session, operation)) {
             is PasskeyBackupGenerationOperationStatus.Committed ->
-                return confirmCurrent(operationId, scope, operation, verified, ownerHead.readHead(session), session)
+                return confirmCurrent(operationId, scope, operation, verified, ownerHead.readHead(session), session, expectedWallet)
             PasskeyBackupGenerationOperationStatus.Absent -> Unit
         }
         val grant = ownerGeneration.grant(session, metadata)
@@ -107,7 +107,7 @@ class PasskeyBackupVerifiedGenerationPromotion(
         return when (ownerGeneration.operationStatus(session, operation)) {
             is PasskeyBackupGenerationOperationStatus.Committed -> {
                 val current = ownerHead.readHead(session)
-                confirmCurrent(operationId, scope, operation, verified, current, session)
+                confirmCurrent(operationId, scope, operation, verified, current, session, expectedWallet)
             }
             PasskeyBackupGenerationOperationStatus.Absent -> awaitOwnerOperation(session, operation, scope)
         }
@@ -135,7 +135,8 @@ class PasskeyBackupVerifiedGenerationPromotion(
         operation: PasskeyBackupGenerationOperationReference,
         verified: PasskeyBackupGenerationReconciliation.LocallyVerified,
         observedHead: PasskeyBackupAuthenticatedHead,
-        session: PasskeyBackupOwnerSession
+        session: PasskeyBackupOwnerSession,
+        expectedWallet: PasskeyBackupExpectedWalletIdentity
     ): PasskeyBackupGenerationPromotionResult {
         requireSameScope(scope, observedHead)
         val head = requireNotNull(observedHead.head) { "Committed backup head is unavailable" }
@@ -149,7 +150,7 @@ class PasskeyBackupVerifiedGenerationPromotion(
                 currentEntry.candidate.context.generationId == verified.generationId &&
                 currentEntry.candidate.sha256 == verified.bundleSha256
         ) { "Verified backup journal changed" }
-        val committed = requireNotNull(storage.readCurrentHead(fresh)) {
+        val committed = requireNotNull(storage.readCurrentHead(fresh, expectedWallet)) {
             "Committed Drive generation is unavailable after owner CAS"
         }
         require(PasskeyBackupGenerationFormat.encode(committed).contentEquals(currentEntry.candidate.bytes)) {

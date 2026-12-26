@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bitcoin_bip49_enable">Scan wrapped SegWit addresses</string>
+    <string name="bitcoin_bip49_disable">Stop scanning wrapped SegWit addresses</string>
+    <string name="bitcoin_bip49_enable_notice">%1$s · %2$s\n\nInclude wrapped SegWit (BIP49) funds in your balance, history and payments. The Bitcoin indexer may link these addresses to your wallet. New deposits and change will still use native SegWit.</string>
+    <string name="bitcoin_bip49_disable_notice">%1$s · %2$s\n\nAfter refresh, wrapped SegWit funds will no longer appear in this balance or be used for new payments. You can scan again at any time.</string>
+    <string name="bitcoin_bip49_failed">Could not change the scan setting. Unlock the original wallet and try again.</string>
+</resources>

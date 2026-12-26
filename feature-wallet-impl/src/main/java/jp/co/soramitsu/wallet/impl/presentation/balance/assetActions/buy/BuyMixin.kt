@@ -8,6 +8,7 @@ import jp.co.soramitsu.common.utils.Event
 import jp.co.soramitsu.core.models.Asset
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.ChainId
 import jp.co.soramitsu.wallet.impl.data.buyToken.ExternalProvider
+import jp.co.soramitsu.wallet.impl.data.buyToken.MoonPayProvider
 import jp.co.soramitsu.wallet.impl.domain.model.BuyTokenRegistry
 
 interface BuyMixin {
@@ -47,7 +48,9 @@ interface BuyMixin {
 
 fun <V> BaseComposeFragment<V>.setupBuyIntegration(viewModel: V) where V : BaseViewModel, V : BuyMixin {
     viewModel.integrateWithBuyProviderEvent.observeEvent {
-        (it.provider as? ExternalProvider)?.createIntegrator(it.chainAsset, it.address)?.integrate(requireContext())
+        val provider = it.provider as? ExternalProvider ?: return@observeEvent
+        val openProvider = { provider.createIntegrator(it.chainAsset, it.address).integrate(requireContext()) }
+        if (provider is MoonPayProvider) buyAddressSheet(requireContext(), it, openProvider).show() else openProvider()
     }
 
     viewModel.showProviderChooserEvent.observeEvent { payload ->

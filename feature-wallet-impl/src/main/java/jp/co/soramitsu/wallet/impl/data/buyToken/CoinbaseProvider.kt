@@ -6,6 +6,7 @@ import jp.co.soramitsu.core.models.Asset
 import jp.co.soramitsu.feature_wallet_impl.R
 import jp.co.soramitsu.wallet.impl.domain.model.BuyTokenRegistry
 
+/** Needs a server-made `sessionToken` in its link. Until there is one, `WalletFeatureModule` does not register it. */
 class CoinbaseProvider(private val host: String, private val appId: String): ExternalProvider {
 
     override val name: String = "Coinbase"

@@ -22,4 +22,5 @@
     <string name="cross_chain_route_inventory_minimum_select_route">Mínimo: selecione a rede de origem, o ativo e a rede de destino específicos</string>
     <string name="cross_chain_route_inventory_minimum_not_supplied">Mínimo: não fornecido por este catálogo</string>
     <string name="cross_chain_route_inventory_minimum_no_reviewed_value">Mínimo: não está disponível um valor revisto</string>
+    <string name="send_evm_replaced">A rede finalizou um cancelamento ou uma transação que falhou com o mesmo nonce. O pagamento original já não pode ser efetuado.</string>
 </resources>

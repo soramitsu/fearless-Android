@@ -144,12 +144,12 @@ class EthereumTransactionBuilder(ethereumWebSocketConnection: EthereumChainConne
             ChainAssetType.BEP20 to erc20LegacyRawTransferCallBuilder
         )
 
-    fun build(transfer: Transfer): Result<RawTransaction> {
+    /** [nonce] signs the transfer again in place of a recorded one; otherwise the sender's pending nonce is used. */
+    fun build(transfer: Transfer, nonce: BigInteger? = null): Result<RawTransaction> {
         val (baseFeePerGas, maxPriorityFeePerGas) = getFees()
         val chainAsset = transfer.chainAsset
 
-        val nonce =
-            kotlin.runCatching {
+        val nonce = nonce ?: kotlin.runCatching {
                 web3j.ethGetTransactionCount(transfer.sender, DefaultBlockParameterName.PENDING)
                     .send().transactionCount
             }
@@ -165,14 +165,10 @@ class EthereumTransactionBuilder(ethereumWebSocketConnection: EthereumChainConne
         }
             .getOrElse { return Result.failure("Error ethEstimateGas for chain ${chainAsset.chainName}, ${chainAsset.chainId}, error: $it") }
 
-        val gasPrice = runCatching {
-            val response = web3j.ethGasPrice().send()
-            response.gasPrice
-        }.getOrNull()
-            ?: throw GasServiceException("Failed to get ethGasPrice on chain ${chainAsset.chainName}. Response is null")
-
         return if (baseFeePerGas != null && maxPriorityFeePerGas != null) {
-            // eip1559
+            // eip1559: tip the node's priority fee and cap the price at the base fee plus that tip,
+            // the per-gas price the fee was shown with. The sender then pays the base fee of the
+            // including block plus the tip; eth_gasPrice as the tip would pay the whole cap.
             val maxFeePerGas = baseFeePerGas + maxPriorityFeePerGas
 
             eip1559RawTransactionCallBuildersByAssetType[chainAsset.type]?.invoke(
@@ -180,13 +176,16 @@ class EthereumTransactionBuilder(ethereumWebSocketConnection: EthereumChainConne
                     transfer = transfer,
                     nonce = nonce,
                     gasLimit = gasLimit,
-                    maxPriorityFeePerGas = gasPrice,
-                    maxFeePerGas = gasPrice,
-                    gasPrice = gasPrice
+                    maxPriorityFeePerGas = maxPriorityFeePerGas,
+                    maxFeePerGas = maxFeePerGas
                 )
             )
         } else {
-            // legacy
+            val gasPrice = runCatching {
+                val response = web3j.ethGasPrice().send()
+                response.gasPrice
+            }.getOrNull()
+                ?: throw GasServiceException("Failed to get ethGasPrice on chain ${chainAsset.chainName}. Response is null")
 
             legacyRawTransactionCallBuildersByAssetType[chainAsset.type]?.invoke(
                 EvmTransfer.createFromTransfer(
@@ -199,7 +198,18 @@ class EthereumTransactionBuilder(ethereumWebSocketConnection: EthereumChainConne
         }?.let { Result.success(it) } ?: Result.failure("Cannot find ")
     }
 
-    fun buildFeeEstimationCall(transfer: Transfer): Transaction? {
+    /**
+     * The gas estimate call for [transfer] as reviewed: its sender, recipient and amount. A token
+     * transfer that moves a real amount costs more gas than one of zero.
+     */
+    fun buildFeeEstimationCall(transfer: Transfer): Transaction? =
+        buildFeeEstimationCall(EvmTransfer.createFromTransfer(transfer))
+
+    /**
+     * The same call without the amount. A node refuses to estimate an amount above the sender's
+     * balance, so this keeps a fee on screen while the entered amount is still too large.
+     */
+    fun buildAmountFreeFeeEstimationCall(transfer: Transfer): Transaction? {
         val evmTransfer = EvmTransfer(
             transfer.sender,
             recipient = transfer.recipient,

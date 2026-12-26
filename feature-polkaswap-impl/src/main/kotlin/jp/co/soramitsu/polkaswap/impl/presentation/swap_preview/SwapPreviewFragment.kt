@@ -17,9 +17,12 @@ import jp.co.soramitsu.common.base.BaseComposeFragment
 import jp.co.soramitsu.common.compose.component.BottomSheetScreen
 import jp.co.soramitsu.polkaswap.api.presentation.models.SwapDetailsParcelModel
 import jp.co.soramitsu.polkaswap.api.presentation.models.SwapDetailsViewState
+import jp.co.soramitsu.polkaswap.impl.presentation.SwapRecoveryContent
 
 @AndroidEntryPoint
 class SwapPreviewFragment : BaseComposeFragment<SwapPreviewViewModel>() {
+
+    override val secureSurface = true
 
     companion object {
 
@@ -43,12 +46,19 @@ class SwapPreviewFragment : BaseComposeFragment<SwapPreviewViewModel>() {
         modalBottomSheetState: ModalBottomSheetState
     ) {
         BottomSheetScreen {
-            val state by viewModel.state.collectAsState()
-            SwapPreviewContent(
-                state = state,
-                callbacks = viewModel
-            )
+            SwapRecoveryContent(viewModel.recovery, viewModel::onBackClick) {
+                val state by viewModel.state.collectAsState()
+                SwapPreviewContent(
+                    state = state,
+                    callbacks = viewModel
+                )
+            }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.recovery.refresh()
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {

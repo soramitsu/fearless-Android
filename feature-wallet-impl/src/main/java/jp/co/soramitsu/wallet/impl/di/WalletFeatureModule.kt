@@ -1,11 +1,12 @@
 package jp.co.soramitsu.wallet.impl.di
 
+import jp.co.soramitsu.account.api.domain.UniversalWalletFundsProbe
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.balance.NetworkUniversalWalletFundsProbe
 import jp.co.soramitsu.common.data.network.config.MutationAuthorizationStore
 import jp.co.soramitsu.common.data.network.config.MutationCapability
 import jp.co.soramitsu.core.extrinsic.keypair_provider.KeypairProvider
 import android.content.ContentResolver
 import android.util.Log
-import com.google.gson.Gson
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -26,7 +27,6 @@ import jp.co.soramitsu.common.data.network.coingecko.CoingeckoApi
 import jp.co.soramitsu.common.data.network.config.RemoteConfigFetcher
 import jp.co.soramitsu.common.data.network.config.ProductFeatureToggleStore
 import jp.co.soramitsu.common.data.network.iroha.IrohaToriiClient
-import jp.co.soramitsu.common.data.network.nomis.NomisApi
 import jp.co.soramitsu.common.data.network.solana.SolanaBalanceSource
 import jp.co.soramitsu.common.model.AssetMetadataDescriptorStore
 import jp.co.soramitsu.common.data.network.solana.SolanaRpcClient
@@ -38,10 +38,12 @@ import jp.co.soramitsu.common.domain.SelectedFiat
 import jp.co.soramitsu.common.interfaces.FileProvider
 import jp.co.soramitsu.common.resources.ContextManager
 import jp.co.soramitsu.common.resources.ResourceManager
+import jp.co.soramitsu.common.submission.EarlierSubmissions
 import jp.co.soramitsu.common.utils.QrBitmapDecoder
 import jp.co.soramitsu.core.extrinsic.ExtrinsicBuilderFactory
 import jp.co.soramitsu.core.extrinsic.mortality.MortalityConstructor
 import jp.co.soramitsu.core.extrinsic.ExtrinsicService
+import jp.co.soramitsu.core.extrinsic.ExtrinsicSubmissionGate
 import jp.co.soramitsu.core.rpc.FinalizedExtrinsicReader
 import jp.co.soramitsu.core.rpc.RpcCalls
 import jp.co.soramitsu.core.updater.UpdateSystem
@@ -49,7 +51,6 @@ import jp.co.soramitsu.coredb.dao.AddressBookDao
 import jp.co.soramitsu.coredb.dao.AssetDao
 import jp.co.soramitsu.coredb.dao.ChainDao
 import jp.co.soramitsu.coredb.dao.MetaAccountDao
-import jp.co.soramitsu.coredb.dao.NomisScoresDao
 import jp.co.soramitsu.coredb.dao.OperationDao
 import jp.co.soramitsu.coredb.dao.PhishingDao
 import jp.co.soramitsu.coredb.dao.TokenPriceDao
@@ -58,6 +59,7 @@ import jp.co.soramitsu.feature_wallet_impl.R
 import jp.co.soramitsu.polkaswap.api.domain.PolkaswapInteractor
 import jp.co.soramitsu.runtime.di.REMOTE_STORAGE_SOURCE
 import jp.co.soramitsu.runtime.multiNetwork.ChainRegistry
+import jp.co.soramitsu.runtime.multiNetwork.needsRegistryConnection
 import jp.co.soramitsu.runtime.multiNetwork.chain.ChainSyncService
 import jp.co.soramitsu.runtime.multiNetwork.chain.ChainsRepository
 import jp.co.soramitsu.runtime.multiNetwork.chain.TonSyncDataRepository
@@ -73,14 +75,13 @@ import jp.co.soramitsu.wallet.api.domain.ExistentialDepositUseCase
 import jp.co.soramitsu.wallet.api.domain.ValidateTransferUseCase
 import jp.co.soramitsu.wallet.api.presentation.mixin.TransferValidityChecks
 import jp.co.soramitsu.wallet.api.presentation.mixin.TransferValidityChecksProvider
-import jp.co.soramitsu.wallet.api.presentation.mixin.fee.FeeLoaderMixin
-import jp.co.soramitsu.wallet.api.presentation.mixin.fee.FeeLoaderProvider
-import jp.co.soramitsu.wallet.impl.data.buyToken.CoinbaseProvider
 import jp.co.soramitsu.wallet.impl.data.buyToken.MoonPayProvider
-import jp.co.soramitsu.wallet.impl.data.buyToken.RampProvider
 import jp.co.soramitsu.wallet.impl.data.historySource.HistorySourceProvider
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EthereumRemoteSource
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmSendJournal
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.GatedSubstrateTransfers
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.SubstrateRemoteSource
+import jp.co.soramitsu.wallet.impl.data.network.blockchain.TonSendJournal
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.WssSubstrateSource
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.balance.BalanceLoaderProvider
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.balance.NetworkScanStateStore
@@ -107,13 +108,9 @@ import jp.co.soramitsu.wallet.impl.domain.ReviewedPolkaswapBridgeInteractor
 import jp.co.soramitsu.wallet.impl.domain.ReviewedPolkaswapBridgeRuntimeAuthority
 import jp.co.soramitsu.wallet.impl.domain.SendPausePolicy
 import jp.co.soramitsu.wallet.impl.domain.SendPausedException
-import jp.co.soramitsu.wallet.impl.domain.TokenUseCase
 import jp.co.soramitsu.wallet.impl.domain.WalletInteractorImpl
 import jp.co.soramitsu.wallet.impl.domain.XcmInteractor
-import jp.co.soramitsu.wallet.impl.domain.beacon.BeaconInteractor
-import jp.co.soramitsu.wallet.impl.domain.beacon.BeaconSharedState
 import jp.co.soramitsu.wallet.impl.domain.implementations.ExistentialDepositUseCaseImpl
-import jp.co.soramitsu.wallet.impl.domain.implementations.TokenUseCaseImpl
 import jp.co.soramitsu.wallet.impl.domain.interfaces.AddressBookRepository
 import jp.co.soramitsu.wallet.impl.domain.interfaces.QuickInputsUseCase
 import jp.co.soramitsu.wallet.impl.domain.interfaces.TokenRepository
@@ -200,7 +197,7 @@ class WalletFeatureModule {
 
     @Provides
     fun provideHistoryApi(networkApiCreator: NetworkApiCreator): OperationsHistoryApi {
-        return networkApiCreator.create(OperationsHistoryApi::class.java)
+        return networkApiCreator.create(OperationsHistoryApi::class.java, followRedirects = false)
     }
 
     @Provides
@@ -229,16 +226,18 @@ class WalletFeatureModule {
     fun provideSubstrateSource(
         rpcCalls: RpcCalls,
         @Named(REMOTE_STORAGE_SOURCE) remoteStorageSource: StorageDataSource,
-        extrinsicService: ExtrinsicService
+        extrinsicService: ExtrinsicService,
+        accountRepository: AccountRepository
     ): SubstrateRemoteSource = WssSubstrateSource(
         rpcCalls,
         remoteStorageSource,
-        extrinsicService
+        extrinsicService,
+        GatedSubstrateTransfers(extrinsicService, GatedSubstrateTransfers.selectedWallet(accountRepository))
     )
 
     @Provides
-    fun provideEthereumRemoteSource(ethereumConnectionPool: EthereumConnectionPool): EthereumRemoteSource =
-        EthereumRemoteSource(ethereumConnectionPool)
+    fun provideEthereumRemoteSource(ethereumConnectionPool: EthereumConnectionPool, journal: EvmSendJournal): EthereumRemoteSource =
+        EthereumRemoteSource(ethereumConnectionPool, journal)
 
     @Provides
     fun provideTokenRepository(
@@ -309,8 +308,6 @@ class WalletFeatureModule {
         chainRegistry: ChainRegistry,
         remoteStorageSource: RemoteStorageSource,
         assetDao: AssetDao,
-        nomisApi: NomisApi,
-        nomisScoresDao: NomisScoresDao,
         balanceLoaderProvider: BalanceLoader.Provider
     ): WalletSyncService {
         return WalletSyncService(
@@ -319,8 +316,6 @@ class WalletFeatureModule {
             chainRegistry,
             remoteStorageSource,
             assetDao,
-            nomisApi,
-            nomisScoresDao,
             balanceLoaderProvider
         )
     }
@@ -347,7 +342,9 @@ class WalletFeatureModule {
         tonRemoteSource: TonRemoteSource,
         bitcoinTransactionHistorySync: BitcoinTransactionHistorySync,
         solanaTransactionHistorySync: SolanaTransactionHistorySync,
-        irohaToriiClient: IrohaToriiClient
+        irohaToriiClient: IrohaToriiClient,
+        accountRepository: AccountRepository,
+        wrappedAccounts: jp.co.soramitsu.wallet.impl.data.BitcoinWrappedAccounts
     ) = HistorySourceProvider(
         walletOperationsHistoryApi,
         chainRegistry,
@@ -355,7 +352,9 @@ class WalletFeatureModule {
         tonRemoteSource,
         bitcoinTransactionHistorySync,
         solanaTransactionHistorySync,
-        irohaToriiClient
+        irohaToriiClient,
+        accountRepository,
+        wrappedAccounts
     )
 
     @Provides
@@ -449,12 +448,22 @@ class WalletFeatureModule {
 
     @Provides
     @Singleton
+    fun provideCrossChainSubmissionJournal(preferences: Preferences) = CrossChainSubmissionJournal(preferences)
+
+    /** Sends an earlier version kept per wallet still hold their account. */
+    @Provides
+    fun provideEarlierSubmissions(journal: CrossChainSubmissionJournal): EarlierSubmissions = journal
+
+    @Provides
+    @Singleton
     fun provideCrossChainSubmissions(
-        preferences: Preferences,
-        rpcCalls: RpcCalls
+        journal: CrossChainSubmissionJournal,
+        rpcCalls: RpcCalls,
+        submissionGate: ExtrinsicSubmissionGate
     ): CrossChainSubmissions = CrossChainSubmissions(
-        CrossChainSubmissionJournal(preferences),
-        FinalizedExtrinsicReader(rpcCalls)
+        journal,
+        FinalizedExtrinsicReader(rpcCalls),
+        submissionGate
     )
 
     @Provides
@@ -476,10 +485,12 @@ class WalletFeatureModule {
         rpcCalls: RpcCalls,
         extrinsicBuilderFactory: ExtrinsicBuilderFactory,
         mortalityConstructor: MortalityConstructor,
+        submissionGate: ExtrinsicSubmissionGate,
         authorization: MutationAuthorizationStore
     ): XcmExtrinsicSubmitter = ExtrinsicServiceXcmSubmitter(
         rpcCalls = rpcCalls,
         extrinsicBuilderFactory = extrinsicBuilderFactory,
+        submissionGate = submissionGate,
         mortalityConstructor = mortalityConstructor,
         authorize = { intent ->
             check(BuildConfig.ENABLE_PRODUCTION_XCM_TRANSFERS) { "Cross-chain transfers are disabled in this release" }
@@ -491,10 +502,17 @@ class WalletFeatureModule {
     @Singleton
     fun provideReviewedBridgeBalanceReader(
         balanceLoaderProvider: BalanceLoader.Provider,
-        walletInteractor: WalletInteractor
+        walletInteractor: WalletInteractor,
+        chainRegistry: ChainRegistry
     ): ReviewedBridgeBalanceReader = ReviewedBridgeBalanceReader { origin, transferAsset, feeAsset, accountId ->
         val selected = walletInteractor.getSelectedMetaAccount()
-        val updates = balanceLoaderProvider.invoke(origin).loadBalance(setOf(selected))
+        val loader = balanceLoaderProvider.invoke(origin)
+        // Read like discovery: a network background sync does not keep is connected for this read only.
+        val updates = if (origin.needsRegistryConnection()) {
+            chainRegistry.withDiscoveryConnection(origin) { loader.loadBalance(setOf(selected)) }
+        } else {
+            loader.loadBalance(setOf(selected))
+        }
 
         fun transferable(assetId: String): BigInteger {
             val matches = updates.filter {
@@ -532,12 +550,13 @@ class WalletFeatureModule {
         rpcCalls: RpcCalls,
         extrinsicBuilderFactory: ExtrinsicBuilderFactory,
         mortalityConstructor: MortalityConstructor,
+        submissionGate: ExtrinsicSubmissionGate,
         authorization: MutationAuthorizationStore,
         productFeatureToggleStore: ProductFeatureToggleStore
     ): ReviewedPolkaswapBridgeExecutor = ReviewedPolkaswapBridgeExecutor(
         runtimeResolver = reviewedBridgeRuntimeResolver,
         balanceReader = reviewedBridgeBalanceReader,
-        submitter = ExtrinsicServiceXcmSubmitter(rpcCalls, extrinsicBuilderFactory, mortalityConstructor) { intent ->
+        submitter = ExtrinsicServiceXcmSubmitter(rpcCalls, extrinsicBuilderFactory, submissionGate, mortalityConstructor) { intent ->
             check(BuildConfig.ENABLE_PRODUCTION_BRIDGE_TRANSFERS) { "Bridge transfers are disabled in this release" }
             authorization.acquire(MutationCapability.POLKASWAP_BRIDGE, intent)
         },
@@ -703,20 +722,27 @@ class WalletFeatureModule {
         runtimeMinimumResolver = authority::destinationMinimum
     )
 
+    /**
+     * Only providers whose page opens for this app are registered. A release policy script pins this list, so a change
+     * has to be reviewed and pinned again.
+     *
+     * - `RampProvider`: Ramp rejects the app's host token ("Invalid host API key"). With a working token, register
+     *   `RampProvider(host = BuildConfig.RAMP_HOST, apiToken = BuildConfig.RAMP_TOKEN)`.
+     * - `CoinbaseProvider`: Coinbase's page refuses to start without a `sessionToken`, which only a server that holds
+     *   the Coinbase credentials can request. Register it when Fearless has one and the link carries its token.
+     * - `MoonPayProvider` is registered only when the build has its publishable key. MoonPay's link cannot be built
+     *   without one, and the app closed when it tried. A build without the key offers no Buy, as for any provider that
+     *   is not registered. While MoonPay is the only entry, the check covers the whole list.
+     */
     @Provides
     fun provideBuyTokenIntegration(): BuyTokenRegistry {
         return BuyTokenRegistry(
             availableProviders = listOf(
-                RampProvider(host = BuildConfig.RAMP_HOST, apiToken = BuildConfig.RAMP_TOKEN),
                 MoonPayProvider(
                     host = BuildConfig.MOONPAY_HOST,
                     publicKey = BuildConfig.MOONPAY_PUBLIC_KEY
-                ),
-                CoinbaseProvider(
-                    host = BuildConfig.COINBASE_HOST,
-                    appId = BuildConfig.COINBASE_APP_ID
                 )
-            )
+            ).takeIf { BuildConfig.MOONPAY_PUBLIC_KEY.isNotBlank() }.orEmpty()
         )
     }
 
@@ -762,7 +788,8 @@ class WalletFeatureModule {
         chainDao: ChainDao,
         networkScanStateStore: NetworkScanStateStore,
         accountRepository: AccountRepository,
-        metadataDescriptorStore: AssetMetadataDescriptorStore
+        metadataDescriptorStore: AssetMetadataDescriptorStore,
+        wrappedAccounts: jp.co.soramitsu.wallet.impl.data.BitcoinWrappedAccounts
     ): BalanceLoader.Provider {
         return BalanceLoaderProvider(
             chainRegistry,
@@ -780,9 +807,28 @@ class WalletFeatureModule {
             networkScanStateStore,
             BitcoinBalanceSync(BitcoinReceiveDiscovery(bitcoinIndexerClient)),
             accountRepository,
-            metadataDescriptorStore
+            metadataDescriptorStore,
+            wrappedAccounts
         )
     }
+
+    @Provides
+    @Singleton
+    fun provideUniversalWalletFundsProbe(
+        chainsRepository: ChainsRepository,
+        bitcoinIndexerClient: BitcoinIndexerClient,
+        solanaBalanceSource: SolanaBalanceSource,
+        tonRemoteSource: TonRemoteSource,
+        irohaToriiClient: IrohaToriiClient,
+        wrappedAccounts: jp.co.soramitsu.wallet.impl.data.BitcoinWrappedAccounts
+    ): UniversalWalletFundsProbe = NetworkUniversalWalletFundsProbe(
+        chainsRepository,
+        bitcoinIndexerClient,
+        solanaBalanceSource,
+        tonRemoteSource,
+        irohaToriiClient,
+        wrappedAccounts = wrappedAccounts
+    )
 
     @Provides
     fun provideWalletConstants(
@@ -795,49 +841,6 @@ class WalletFeatureModule {
         chainsRepository: ChainsRepository
     ) =
         CurrentAccountAddressUseCase(accountRepository, chainsRepository)
-
-    @Provides
-    @Singleton
-    fun provideBeaconApi(
-        gson: Gson,
-        accountRepository: AccountRepository,
-        chainRegistry: ChainRegistry,
-        preferences: Preferences,
-        extrinsicService: ExtrinsicService,
-        beaconSharedState: BeaconSharedState
-    ) = BeaconInteractor(
-        gson,
-        accountRepository,
-        chainRegistry,
-        preferences,
-        extrinsicService,
-        beaconSharedState
-    )
-
-    @Provides
-    fun provideFeeLoaderMixin(
-        resourceManager: ResourceManager,
-        tokenUseCase: TokenUseCase
-    ): FeeLoaderMixin.Presentation = FeeLoaderProvider(
-        resourceManager,
-        tokenUseCase
-    )
-
-    @Provides
-    fun provideTokenUseCase(
-        tokenRepository: TokenRepository,
-        sharedState: BeaconSharedState
-    ): TokenUseCase = TokenUseCaseImpl(
-        tokenRepository,
-        sharedState
-    )
-
-    @Provides
-    @Singleton
-    fun provideBeaconSharedState(
-        chainRegistry: ChainRegistry,
-        preferences: Preferences
-    ): BeaconSharedState = BeaconSharedState(chainRegistry, preferences)
 
     @Provides
     @Singleton
@@ -931,7 +934,10 @@ class WalletFeatureModule {
         sendPausePolicy: SendPausePolicy,
         quoteStore: jp.co.soramitsu.wallet.impl.data.repository.tranfser.NativeSendQuoteStore,
         preferences: jp.co.soramitsu.common.data.storage.Preferences,
-        chainRegistry: ChainRegistry
+        chainRegistry: ChainRegistry,
+        operationDao: OperationDao,
+        wrappedAccounts: jp.co.soramitsu.wallet.impl.data.BitcoinWrappedAccounts,
+        tonSendJournal: TonSendJournal
     ): TransferServiceProvider {
         return TransferServiceProvider(
             substrateSource,
@@ -947,7 +953,23 @@ class WalletFeatureModule {
             sendPausePolicy = sendPausePolicy,
             quoteStore = quoteStore,
             sendJournal = jp.co.soramitsu.common.data.network.send.WalletSendJournal(preferences),
-            currentChain = { chainRegistry.getChain(it) }
+            currentChain = { chainRegistry.getChain(it) },
+            wrappedAccounts = wrappedAccounts,
+            onPaymentReleased = { payment, verified ->
+                // The pending row from this app is closed: failed when the payment provably never reached the chain,
+                // unknown when it was too old for its expiry to prove that.
+                val reviewed = payment.reviewed
+                if (reviewed != null) {
+                    operationDao.getOperation(payment.transactionId)?.takeIf {
+                        it.source == jp.co.soramitsu.coredb.model.OperationLocal.Source.APP && it.chainId == reviewed.chainId &&
+                            it.address == reviewed.sender && it.status == jp.co.soramitsu.coredb.model.OperationLocal.Status.PENDING
+                    }?.let {
+                        operationDao.insert(it.copy(status = if (verified) jp.co.soramitsu.coredb.model.OperationLocal.Status.FAILED
+                            else jp.co.soramitsu.coredb.model.OperationLocal.Status.UNKNOWN))
+                    }
+                }
+            },
+            tonSendJournal = tonSendJournal
         )
     }
 

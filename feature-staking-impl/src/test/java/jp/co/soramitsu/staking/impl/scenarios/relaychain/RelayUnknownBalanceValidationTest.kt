@@ -32,6 +32,8 @@ class RelayUnknownBalanceValidationTest {
     private val scenario = mock<StakingRelayChainScenarioInteractor>(defaultAnswer = Answers.CALLS_REAL_METHODS)
     private val asset = mock<Asset>()
     private val stateChain = mock<Chain> {
+        // A real chain always has an ID; address helpers read it to tell native-key chains apart.
+        on { id } doReturn "westend-relay-test"
         on { ecosystem } doReturn Ecosystem.Substrate
         on { addressPrefix } doReturn 42
     }
@@ -88,6 +90,7 @@ class RelayUnknownBalanceValidationTest {
         val accounts = mock<AccountRepository> { onBlocking { getSelectedMetaAccount() } doReturn selectedAccount }
         val shared = mock<StakingSharedState> {
             on { selectionItem } doReturn flowOf(StakingAssetSelection.RelayChainStaking("missing-chain", "native"))
+            on { settledSelection } doReturn flowOf(StakingAssetSelection.RelayChainStaking("missing-chain", "native"))
         }
         // No current configured asset means the optional ledger refresh returns without a network call.
         val chain = mock<Chain> { on { assetsById } doReturn emptyMap() }

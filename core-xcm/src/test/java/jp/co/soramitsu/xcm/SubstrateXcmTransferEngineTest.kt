@@ -128,6 +128,7 @@ class SubstrateXcmTransferEngineTest {
         val submitter = ExtrinsicServiceXcmSubmitter(
             rpcCalls = org.mockito.Mockito.mock(jp.co.soramitsu.core.rpc.RpcCalls::class.java),
             extrinsicBuilderFactory = org.mockito.Mockito.mock(jp.co.soramitsu.core.extrinsic.ExtrinsicBuilderFactory::class.java),
+            submissionGate = RefusingSubmissionGate,
             mortalityConstructor = org.mockito.Mockito.mock(jp.co.soramitsu.core.extrinsic.mortality.MortalityConstructor::class.java)
         ) { error("must not authorize") }
 
@@ -148,6 +149,7 @@ class SubstrateXcmTransferEngineTest {
         val submitter = ExtrinsicServiceXcmSubmitter(
             rpcCalls = rpc,
             extrinsicBuilderFactory = factory,
+            submissionGate = RefusingSubmissionGate,
             mortalityConstructor = org.mockito.Mockito.mock(jp.co.soramitsu.core.extrinsic.mortality.MortalityConstructor::class.java)
         ) { error("must not authorize") }
 

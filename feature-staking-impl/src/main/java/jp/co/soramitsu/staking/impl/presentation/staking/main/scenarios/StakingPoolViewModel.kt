@@ -87,14 +87,15 @@ class StakingPoolViewModel(
         return kotlinx.coroutines.flow.flowOf(Pool)
     }
 
+    override val enteredAmountFlow = MutableStateFlow(initialValue)
+
+    // After the amount flow: launchIn starts collecting here, and a pending event would find it unassigned.
     init {
         baseViewModel.enteredAmountEvent.onEach { event ->
             enteredAmountFlow.value = event.peekContent().setScale(5, RoundingMode.HALF_DOWN)
         }.launchIn(baseViewModel.stakingStateScope)
 
     }
-
-    override val enteredAmountFlow = MutableStateFlow(initialValue)
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     override suspend fun getStakingViewStateFlow(): Flow<StakingViewState?> {
@@ -120,7 +121,8 @@ class StakingPoolViewModel(
                 ?: resourceManager.getString(jp.co.soramitsu.common.R.string.portfolio_balance_unavailable))
                                 ),
                                 fiatAmount = amount.applyFiatRate(asset.token.fiatRate)?.formatFiat(asset.token.fiatSymbol),
-                                tokenAmount = amount
+                                tokenAmount = amount,
+                                precision = asset.token.configuration.precision
                             )
                             // Optional reward estimates never gate a healthy pool entry or retain a prior quote.
                             emit(poolWelcome(input, ReturnsModel.default))

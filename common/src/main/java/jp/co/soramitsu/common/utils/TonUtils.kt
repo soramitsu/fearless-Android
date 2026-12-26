@@ -2,7 +2,6 @@ package jp.co.soramitsu.common.utils
 
 import io.ktor.util.decodeBase64Bytes
 import io.ktor.util.encodeBase64
-import org.ton.api.pub.PublicKeyEd25519
 import org.ton.block.AddrStd
 import org.ton.block.StateInit
 import org.ton.boc.BagOfCells
@@ -32,13 +31,17 @@ fun initializeTonAddressCode() {
     v4r2Code
 }
 
+private const val TON_PUBLIC_KEY_SIZE = 32
+
 private fun v4r2SmartContractAddress(publicKey: ByteArray): AddrStd {
-    val pubkey = PublicKeyEd25519.decode(publicKey)
+    // The first 32 bytes, as the TL decoding of the key this replaced read them.
+    require(publicKey.size >= TON_PUBLIC_KEY_SIZE) { "TON public key must be $TON_PUBLIC_KEY_SIZE bytes" }
+    val pubkey = publicKey.copyOf(TON_PUBLIC_KEY_SIZE)
 
     val v4r2StateCell = CellBuilder.createCell {
         storeUInt(0, 32)
         storeUInt(walletId, 32)
-        storeBytes(pubkey.key.toByteArray())
+        storeBytes(pubkey)
         storeBit(false)
     }
 
@@ -72,14 +75,12 @@ fun AddrStd.toWalletAddress(testnet: Boolean, bounceable: Boolean = false): Stri
     )
 }
 
+/**
+ * The expiry and number of a wallet message. [validUntil] is stored for the first message of a wallet (seqno 0) too: an
+ * account that is deleted starts at 0 again, and a first message without an expiry could then be processed once more.
+ */
 fun CellBuilder.putTransferParams(seqno: Int, validUntil: Long) = apply {
-    if (seqno == 0) {
-        for (i in 0 until 32) {
-            storeBit(true)
-        }
-    } else {
-        storeUInt(validUntil, 32)
-    }
+    storeUInt(validUntil, 32)
     storeUInt(seqno, 32)
 }
 
@@ -134,7 +135,7 @@ fun String.toUserFriendly(
         if (wallet) {
             addr.toWalletAddress(testnet)
         } else {
-            addr.toString(userFriendly = true, bounceable = bounceable)
+            addr.toString(userFriendly = true, bounceable = bounceable, testOnly = testnet)
         }
     } catch (e: Exception) {
         this

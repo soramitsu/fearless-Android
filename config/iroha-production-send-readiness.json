@@ -25,6 +25,7 @@
     "applicationRuntimeDependency": false,
     "nativeArtifactsAllowed": false,
     "bridge": "java-only-test-stage",
+    "seedHandling": "wiped-snapshot-provider-and-jvm-lifetime-review-required",
     "supportedNetwork": "taira",
     "canonicalAssetDefinitionRequired": true,
     "fixtureAssetDefinitionId": "61CtjvNd9T3THAR65GsMVHr82Bjc",
@@ -47,7 +48,7 @@
   "blocker": {
     "code": "android_staged_bridge_production_gates_required",
     "defaultSigner": "UnavailableIrohaTransferSigner",
-    "reason": "The reviewed core-only bridge is staged outside the app; production DI and Android release proof, authoritative live-registry asset/precision/fee mapping without hard-coded IDs, Bouncy Castle private-key copy risk acceptance, upstream source and binary provenance including the known SDK hasher defect and local native-host build provenance, SDK-to-deployed-node compatibility, live Taira receipt hash parity, and funded Taira/Nexus evidence remain incomplete."
+    "reason": "The reviewed core-only bridge is staged outside the app. Production DI and Android release proof, authoritative live-registry asset/precision/fee mapping without hard-coded IDs, Bouncy Castle and JVM key-lifecycle review, upstream source and binary provenance including the known SDK hasher defect and local native-host build provenance, SDK-to-deployed-node compatibility, live Taira receipt hash parity, and funded Taira/Nexus evidence remain incomplete."
   },
   "exitCriteria": [
     "publish-and-review-upstream-core-sources-licenses-sbom-and-provenance",

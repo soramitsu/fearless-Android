@@ -5,6 +5,7 @@ import jp.co.soramitsu.common.data.network.ton.DappConfigRemote
 import jp.co.soramitsu.common.data.network.ton.DappRemote
 import jp.co.soramitsu.coredb.model.ConnectionSource
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.tonMainnetChainId
+import jp.co.soramitsu.runtime.multiNetwork.chain.model.tonTestnetChainId
 import kotlinx.parcelize.Parcelize
 
 data class DappConfig(
@@ -38,7 +39,7 @@ data class DappModel(
 
     constructor(tonDappConnection: TonDappConnection) : this(
         identifier = tonDappConnection.clientId,
-        chains = listOf(tonMainnetChainId),
+        chains = listOf(if (tonDappConnection.source.isTestnet) tonTestnetChainId else tonMainnetChainId),
         name = tonDappConnection.name,
         url = tonDappConnection.url,
         description = tonDappConnection.url,

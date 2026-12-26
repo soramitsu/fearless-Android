@@ -187,7 +187,7 @@ class TonPricesService(
     private val accountRepository: AccountRepository
 ) {
     suspend fun load(fiatModel: FiatCurrency) = supervisorScope {
-        val tonChains = chainsRepository.getChains().filter { it.ecosystem == Ecosystem.Ton }
+        val tonChains = chainsRepository.getChains().filter { it.ecosystem == Ecosystem.Ton && !it.isTestNet }
         val accounts = accountRepository.allMetaAccounts()
 
         val accountIds = accounts.map { account ->

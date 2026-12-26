@@ -6,18 +6,23 @@ import io.mockk.mockk
 import io.mockk.verify
 import jp.co.soramitsu.account.api.domain.model.MetaAccount
 import jp.co.soramitsu.androidfoundation.testing.MainCoroutineRule
+import jp.co.soramitsu.common.model.UniversalWalletRegistry
 import jp.co.soramitsu.core.models.Asset
 import jp.co.soramitsu.core.models.ChainAssetType
 import jp.co.soramitsu.core.models.CryptoType
 import jp.co.soramitsu.core.models.Ecosystem
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
+import jp.co.soramitsu.runtime.multiNetwork.chain.model.tonMainnetChainId
+import jp.co.soramitsu.runtime.multiNetwork.chain.model.tonTestnetChainId
 import jp.co.soramitsu.wallet.api.presentation.AssetSelectPurpose
+import jp.co.soramitsu.wallet.impl.data.buyToken.MoonPayProvider
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.balance.InMemoryPreferences
 import jp.co.soramitsu.wallet.impl.domain.ChainInteractor
 import jp.co.soramitsu.wallet.impl.domain.SendPausePolicy
 import jp.co.soramitsu.wallet.impl.domain.XcmInteractor
 import jp.co.soramitsu.wallet.impl.domain.interfaces.WalletInteractor
 import jp.co.soramitsu.wallet.impl.domain.model.AssetWithStatus
+import jp.co.soramitsu.wallet.impl.domain.model.BuyTokenRegistry
 import jp.co.soramitsu.wallet.impl.domain.model.Token
 import jp.co.soramitsu.wallet.impl.presentation.WalletRouter
 import jp.co.soramitsu.wallet.impl.presentation.balance.list.PortfolioPresentationPreferences
@@ -53,15 +58,26 @@ class AssetSelectViewModelTest {
     private val router = mockk<WalletRouter>(relaxed = true)
     private val sharedSendState = SendSharedState()
 
-    private val dot = asset(DOT_ASSET_ID, "DOT", POLKADOT_CHAIN_ID, isUtility = true)
+    private val dot = asset(DOT_ASSET_ID, "DOT", POLKADOT_CHAIN_ID, isUtility = true, purchaseProviders = listOf("moonpay", "ramp"))
+    private val ksm = asset("ksm", "KSM", KUSAMA_CHAIN_ID, isUtility = true, purchaseProviders = listOf("ramp", "coinbase"))
     private val hubDot = asset(DOT_ASSET_ID, "DOT", ASSET_HUB_CHAIN_ID, isUtility = true)
     private val hubUsdt = asset(USDT_ASSET_ID, "USDT", ASSET_HUB_CHAIN_ID)
     private val hubUsdc = asset(USDC_ASSET_ID, "USDC", ASSET_HUB_CHAIN_ID)
     private val hubDetected = asset("detected", "USDT", ASSET_HUB_CHAIN_ID, type = ChainAssetType.Unknown)
     private val wnd = asset("wnd", "WND", WESTEND_CHAIN_ID, isUtility = true)
 
+    private val ton = asset(TON_ASSET_ID, "TON", tonMainnetChainId, isUtility = true)
+    private val testTon = asset(TON_ASSET_ID, "TON", tonTestnetChainId, isUtility = true)
+    private val taira = UniversalWalletRegistry.taira.let { asset(it.nativeAsset.id, "XOR", it.id, isUtility = true) }
+    private val minamoto = UniversalWalletRegistry.nexus.let { asset(it.nativeAsset.id, "XOR", it.id, isUtility = true) }
+
     private val chains = listOf(
+        chain(taira.chainId, "SORA Taira Testnet", 1, taira, isTestNet = true),
+        chain(minamoto.chainId, "SORA Minamoto Mainnet", 1, minamoto),
+        chain(tonMainnetChainId, "TON Mainnet", rank = null, ton),
+        chain(tonTestnetChainId, "TON Testnet", rank = null, testTon, isTestNet = true),
         chain(POLKADOT_CHAIN_ID, "Polkadot", rank = 8, dot),
+        chain(KUSAMA_CHAIN_ID, "Kusama", rank = 9, ksm),
         chain(ASSET_HUB_CHAIN_ID, "Polkadot Asset Hub", rank = null, hubDot, hubUsdt, hubUsdc, hubDetected),
         chain(WESTEND_CHAIN_ID, "Westend", rank = 108, wnd, isTestNet = true)
     )
@@ -241,6 +257,85 @@ class AssetSelectViewModelTest {
     }
 
     @Test
+    fun `a legacy TON id cannot select both networks`() = runTest {
+        preferences.putBoolean(PortfolioPresentationPreferences.showTestnetsKey(WALLET_ID), true)
+        val picker = viewModel(
+            bundle(AssetSelectFragment.KEY_SELECTED_ASSET_ID to TON_ASSET_ID),
+            listOf(walletAsset(ton, BigInteger.ONE), walletAsset(testTon, BigInteger.TEN))
+        )
+        advanceUntilIdle()
+        assertEquals(2, picker.state.value.assets.size)
+        assertTrue(picker.state.value.assets.none { it.isSelected })
+    }
+
+    @Test
+    fun `a stale TON testnet row cannot select mainnet or overwrite a completed choice`() = runTest {
+        val picker = viewModel(sendBundle(), listOf(walletAsset(ton, BigInteger.ONE)))
+        advanceUntilIdle()
+        val mainnet = picker.state.value.assets.single()
+        val stale = mainnet.copy(chainId = tonTestnetChainId, isTestnet = true)
+        picker.onAssetSelected(stale)
+        assertNull(sharedSendState.assetId)
+        picker.onAssetSelected(mainnet)
+        picker.onAssetSelected(stale)
+        assertEquals(tonMainnetChainId, sharedSendState.chainId)
+        assertEquals(TON_ASSET_ID, sharedSendState.assetId)
+        verify(exactly = 1) {
+            router.backWithResult(
+                WalletRouterApi.KEY_CHAIN_ID to tonMainnetChainId,
+                WalletRouterApi.KEY_ASSET_ID to TON_ASSET_ID
+            )
+        }
+    }
+
+    @Test
+    fun `SORA networks are receive only and Taira follows the testnet switch`() = runTest {
+        val assets = listOf(walletAsset(taira, BigInteger.TEN), walletAsset(minamoto, BigInteger.TEN))
+        val receive = bundle(AssetSelectFragment.KEY_PURPOSE to AssetSelectPurpose.RECEIVE.name)
+        val production = viewModel(receive, assets)
+        advanceUntilIdle()
+        assertEquals(minamoto.chainId, production.state.value.assets.single().chainId)
+        preferences.putBoolean(PortfolioPresentationPreferences.showTestnetsKey(WALLET_ID), true)
+        val both = viewModel(receive, assets)
+        val spending = viewModel(sendBundle(), assets)
+        advanceUntilIdle()
+        assertEquals(setOf(taira.chainId, minamoto.chainId), both.state.value.assets.map { it.chainId }.toSet())
+        assertTrue(spending.state.value.assets.isEmpty())
+    }
+
+    @Test
+    fun `buy purpose lists only what a registered provider sells, held or not`() = runTest {
+        val assets = listOf(
+            walletAsset(dot, free = BigInteger.ZERO),
+            walletAsset(ksm, free = BigInteger.TEN),
+            walletAsset(hubDot, free = BigInteger.TEN),
+            walletAsset(hubUsdt, free = BigInteger.TEN, enabled = true)
+        )
+        val buy = viewModel(bundle(AssetSelectFragment.KEY_PURPOSE to AssetSelectPurpose.BUY.name), assets)
+        val receive = viewModel(bundle(AssetSelectFragment.KEY_PURPOSE to AssetSelectPurpose.RECEIVE.name), assets)
+        advanceUntilIdle()
+
+        assertEquals(listOf("DOT · Polkadot"), buy.state.value.assets.map { it.label })
+        assertTrue(buy.state.value.hiddenAssets.isEmpty())
+        buy.onSearchInput("KSM")
+        advanceUntilIdle()
+        assertTrue("KSM has only Ramp and Coinbase, which are off", buy.state.value.assets.isEmpty())
+        assertEquals(4, receive.state.value.assets.size)
+    }
+
+    @Test
+    fun `buy purpose lists nothing when no provider is registered, as in a build without the MoonPay key`() = runTest {
+        val assets = listOf(walletAsset(dot, free = BigInteger.TEN), walletAsset(hubDot, free = BigInteger.TEN))
+        val buy = viewModel(bundle(AssetSelectFragment.KEY_PURPOSE to AssetSelectPurpose.BUY.name), assets, BuyTokenRegistry(emptyList()))
+        val receive = viewModel(bundle(AssetSelectFragment.KEY_PURPOSE to AssetSelectPurpose.RECEIVE.name), assets, BuyTokenRegistry(emptyList()))
+        advanceUntilIdle()
+
+        assertTrue(buy.state.value.assets.isEmpty())
+        assertTrue(buy.state.value.hiddenAssets.isEmpty())
+        assertEquals(2, receive.state.value.assets.size)
+    }
+
+    @Test
     fun `selecting returns the exact chain and asset`() = runTest {
         val viewModel = viewModel(
             sendBundle(),
@@ -267,7 +362,11 @@ class AssetSelectViewModelTest {
 
     private fun bundle(vararg values: Pair<String, Any?>) = SavedStateHandle(mapOf(*values))
 
-    private fun viewModel(savedStateHandle: SavedStateHandle, assets: List<AssetWithStatus>): AssetSelectViewModel {
+    private fun viewModel(
+        savedStateHandle: SavedStateHandle,
+        assets: List<AssetWithStatus>,
+        buyTokenRegistry: BuyTokenRegistry = BuyTokenRegistry(listOf(MoonPayProvider(host = "buy.moonpay.com", publicKey = "key")))
+    ): AssetSelectViewModel {
         val walletInteractor = mockk<WalletInteractor>(relaxed = true)
         val chainInteractor = mockk<ChainInteractor>()
         every { walletInteractor.assetsFlow() } returns flowOf(assets)
@@ -282,7 +381,8 @@ class AssetSelectViewModelTest {
             savedStateHandle = savedStateHandle,
             sharedSendState = sharedSendState,
             portfolioVisibility = bundledPortfolioVisibility(),
-            sendPausePolicy = SendPausePolicy.Unrestricted,
+            sendPausePolicy = SendPausePolicy({ true }, { true }) { error("The picker does not submit transfers") },
+            buyTokenRegistry = buyTokenRegistry,
             portfolioPreferences = PortfolioPresentationPreferences(preferences)
         )
     }
@@ -309,7 +409,8 @@ class AssetSelectViewModelTest {
         symbol: String,
         chainId: String,
         isUtility: Boolean = false,
-        type: ChainAssetType = ChainAssetType.Normal
+        type: ChainAssetType = ChainAssetType.Normal,
+        purchaseProviders: List<String> = emptyList()
     ) = Asset(
         id = id,
         name = symbol,
@@ -322,7 +423,7 @@ class AssetSelectViewModelTest {
         priceId = null,
         precision = 6,
         staking = Asset.StakingType.UNSUPPORTED,
-        purchaseProviders = emptyList(),
+        purchaseProviders = purchaseProviders,
         supportStakingPool = false,
         isUtility = isUtility,
         type = type,
@@ -392,8 +493,10 @@ class AssetSelectViewModelTest {
     private companion object {
         const val WALLET_ID = 42L
         const val POLKADOT_CHAIN_ID = "91b171bb158e2d3848fa23a9f1c25182fb8e20313b2c1eb49219da7a70ce90c3"
+        const val KUSAMA_CHAIN_ID = "b0a8d493285c2df73290dfb7e61f870f17b41801197a149ca93654499ea3dafe"
         const val ASSET_HUB_CHAIN_ID = "68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f"
         const val WESTEND_CHAIN_ID = "e143f23803ac50e8f6f8e62695d1ce9e4e1d68aa36c1cd2cfd15340213f3423e"
+        const val TON_ASSET_ID = "2ba4723a-74b4-4a6f-a888-e51937773807-239"
         const val DOT_ASSET_ID = "887a17c7-1370-4de0-97dd-5422e294fa75"
         const val USDT_ASSET_ID = "ea33432f-9bd9-4d42-93bc-cd45a0e8a44c"
         const val USDC_ASSET_ID = "951ca8aa-c390-4512-a35c-d3851440b580"

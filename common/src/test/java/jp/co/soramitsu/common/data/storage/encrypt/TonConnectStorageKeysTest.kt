@@ -6,6 +6,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TonConnectStorageKeysTest {
+    @Test
+    fun bothTransportsHaveDistinctSessionKeysOnEachNetwork() {
+        val keys = listOf("QR", "WEB", "QR_TESTNET", "WEB_TESTNET").map { source ->
+            TonConnectStorageKeys.scoped(42, "https://wallet.example/connect", source)
+        }
+        assertTrue(keys.toSet().size == 4)
+        assertTrue(keys.all { TonConnectStorageKeys.isScopedKeyForMeta(it, 42) })
+    }
+
 
     @Test
     fun scopedKeyIsBoundToCanonicalWalletPrefix() {

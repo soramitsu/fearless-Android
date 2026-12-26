@@ -2,6 +2,7 @@ package jp.co.soramitsu.polkaswap.api.data
 
 import java.math.BigInteger
 import jp.co.soramitsu.core.runtime.models.responses.QuoteResponse
+import jp.co.soramitsu.polkaswap.api.domain.SwapScope
 import jp.co.soramitsu.polkaswap.api.models.Market
 import jp.co.soramitsu.polkaswap.api.models.WithDesired
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.ChainId
@@ -51,7 +52,8 @@ interface PolkaswapRepository {
         limit: BigInteger,
         filter: String,
         markets: List<String>,
-        desired: WithDesired
+        desired: WithDesired,
+        review: SwapScope
     ): Result<String>
 
 }

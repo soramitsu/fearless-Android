@@ -28,7 +28,7 @@ MATERIALIZER="$ROOT_DIR/scripts/materialize-iroha-core-jvm.sh"
 MATERIALIZER_TEST="$ROOT_DIR/scripts/test-iroha-core-jvm-materializer.sh"
 BRIDGE_GATE="$ROOT_DIR/scripts/verify-staged-iroha-core-bridge.sh"
 HASH_VECTOR_VERIFIER="$ROOT_DIR/scripts/verify-iroha-compact-hash-vector.py"
-EXPECTED_MANIFEST_SHA256="751f648c7fb838029b83ab1f34b223ea50ddb9cb67aecd5addd578cb7cdffba8"
+EXPECTED_MANIFEST_SHA256="08eaed128595caf15f5fd95c906c50a8abc675e4b4deff4b73321926ed3cbaea"
 EXPECTED_VECTOR_SHA256="63e75a1183fe42763353c950d53ab159a9f8d37a67b7b86177e71bcc6c6e0c20"
 TMP_MATCHES="$(mktemp "${TMPDIR:-/tmp}/fearless-android-iroha-send-audit.XXXXXX")"
 trap 'rm -f "$TMP_MATCHES"' EXIT
@@ -67,6 +67,16 @@ for required in \
   "$MATERIALIZER" "$MATERIALIZER_TEST" "$BRIDGE_GATE" "$HASH_VECTOR_VERIFIER"; do
   require_file "$required"
 done
+
+# Wallet reads and sends call Torii REST routes; the MCP tool endpoint is too slow for the app.
+grep -RnIF --include='*.kt' --include='*.java' -e '/v1/mcp' -e 'tools/call' \
+  --exclude-dir=.git --exclude-dir=.gradle --exclude-dir=build --exclude-dir=fearless-utils-Android \
+  "$ROOT_DIR" | grep -F '/src/main/' >"$TMP_MATCHES" || true
+if [[ -s "$TMP_MATCHES" ]]; then
+  sed "s#^$ROOT_DIR/##" "$TMP_MATCHES" >&2
+  fail "Android main sources must call Torii REST routes directly, never the MCP endpoint"
+fi
+: > "$TMP_MATCHES"
 
 [[ "$(wc -c < "$MANIFEST" | tr -d '[:space:]')" -le 32768 ]] || fail "readiness manifest exceeds 32 KiB"
 actual_manifest_sha256="$(sha256_file "$MANIFEST")"
@@ -117,6 +127,7 @@ assert(staged?.ordinaryBuildFetch === false, 'ordinary builds must not fetch the
 assert(staged?.applicationRuntimeDependency === false, 'staged bridge must not be an application dependency');
 assert(staged?.nativeArtifactsAllowed === false, 'native artifacts must remain forbidden');
 assert(staged?.bridge === 'java-only-test-stage', 'bridge must remain Java-only and staged');
+assert(staged?.seedHandling === 'wiped-snapshot-provider-and-jvm-lifetime-review-required', 'provider and JVM lifecycle review must remain open');
 assert(staged?.supportedNetwork === 'taira', 'only Taira may be staged');
 assert(staged?.canonicalAssetDefinitionRequired === true, 'canonical asset definitions must be required');
 assert(staged?.fixtureAssetDefinitionId === '61CtjvNd9T3THAR65GsMVHr82Bjc', 'release-tag fixture asset ID drifted');
@@ -294,7 +305,23 @@ const expected = `return TransferServiceProvider(
             sendPausePolicy = sendPausePolicy,
             quoteStore = quoteStore,
             sendJournal = jp.co.soramitsu.common.data.network.send.WalletSendJournal(preferences),
-            currentChain = { chainRegistry.getChain(it) }
+            currentChain = { chainRegistry.getChain(it) },
+            wrappedAccounts = wrappedAccounts,
+            onPaymentReleased = { payment, verified ->
+                // The pending row from this app is closed: failed when the payment provably never reached the chain,
+                // unknown when it was too old for its expiry to prove that.
+                val reviewed = payment.reviewed
+                if (reviewed != null) {
+                    operationDao.getOperation(payment.transactionId)?.takeIf {
+                        it.source == jp.co.soramitsu.coredb.model.OperationLocal.Source.APP && it.chainId == reviewed.chainId &&
+                            it.address == reviewed.sender && it.status == jp.co.soramitsu.coredb.model.OperationLocal.Status.PENDING
+                    }?.let {
+                        operationDao.insert(it.copy(status = if (verified) jp.co.soramitsu.coredb.model.OperationLocal.Status.FAILED
+                            else jp.co.soramitsu.coredb.model.OperationLocal.Status.UNKNOWN))
+                    }
+                }
+            },
+            tonSendJournal = tonSendJournal
         )`;
 
 if (calls.length !== 1 || !source.includes(expected)) {
@@ -377,9 +404,18 @@ for marker in \
   'metadata.isEmpty()' \
   'wallet-smoke transaction metadata is Nexus-only; staged Taira bridge requires empty metadata' \
   'Collections.emptyMap()' \
-  'Castle retains an internal private-key copy without a destruction API'; do
+  'Ed25519.generatePublicKey(workingSeed, 0, expectedPublicKey, 0)' \
+  'new PrehashedEd25519Signer(workingSeed, expectedPublicKey)' \
+  'Ed25519.sign(seed, 0, prehash, 0, prehash.length, signature, 0)' \
+  'if (!verifier.verifySignature(signature))' \
+  'Arrays.fill(privateKeySeed, (byte) 0)' \
+  'Arrays.fill(workingSeed, (byte) 0)' \
+  'Provider scratch space and JVM copies still require a lifecycle review'; do
   require_fixed "$BRIDGE_SOURCE" "$marker" "bridge source invariant '$marker'"
 done
+if grep -rFq --include='*.java' 'Ed25519PrivateKeyParameters' "$ROOT_DIR/iroha-sdk-bridge/src/main"; then
+  fail "staged bridge must not retain a provider-owned private seed copy"
+fi
 if grep -Eq 'JsonValue|java[.]lang[.]reflect|constructor[.]newInstance' "$BRIDGE_SOURCE"; then
   fail "Taira bridge must not encode or reflectively construct Nexus wallet-smoke metadata"
 fi
@@ -407,6 +443,7 @@ for marker in \
   'rejectsMalformedWalletSmokeMetadataBeforeSigning' \
   'transactionMetadataIsDefensivelyCopiedAndImmutable' \
   'everyNonEmptyMetadataMapAbortsBeforeClockSigningOrSubmission' \
+  'clearsCallerSeedBeforeClockAndSignsOnlyTheValidatedSnapshot' \
   'concurrentSigningIsDeterministicAndDoesNotShareSecretState'; do
   require_fixed "$BRIDGE_TEST" "$marker" "bridge adversarial test marker '$marker'"
 done

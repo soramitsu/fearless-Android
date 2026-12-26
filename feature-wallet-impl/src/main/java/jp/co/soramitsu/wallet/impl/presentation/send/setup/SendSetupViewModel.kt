@@ -1,14 +1,15 @@
 package jp.co.soramitsu.wallet.impl.presentation.send.setup
 
+import jp.co.soramitsu.common.data.network.bitcoin.BitcoinPaymentRequest
+import jp.co.soramitsu.runtime.ext.universalWalletBitcoinIndexerNetwork
 import jp.co.soramitsu.runtime.ext.isUniversalWalletBitcoin
+import jp.co.soramitsu.runtime.ext.isUniversalWalletIroha
 import jp.co.soramitsu.runtime.ext.isUniversalWalletSolana
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
-import jp.co.soramitsu.account.api.domain.interfaces.NomisScoreInteractor
-import jp.co.soramitsu.account.api.domain.model.NomisScoreData
 import jp.co.soramitsu.account.api.domain.model.address
 import jp.co.soramitsu.account.api.domain.model.hasEthereum
 import jp.co.soramitsu.account.api.domain.model.hasSubstrate
@@ -17,22 +18,19 @@ import jp.co.soramitsu.common.address.AddressIconGenerator
 import jp.co.soramitsu.common.base.BaseViewModel
 import jp.co.soramitsu.common.base.errors.ValidationException
 import jp.co.soramitsu.common.base.errors.ValidationWarning
-import jp.co.soramitsu.common.compose.component.AddressInputWithScore
 import jp.co.soramitsu.common.compose.component.AmountInputViewState
 import jp.co.soramitsu.common.compose.component.ButtonViewState
 import jp.co.soramitsu.common.compose.component.FeeInfoViewState
 import jp.co.soramitsu.common.compose.component.QuickAmountInput
+import jp.co.soramitsu.common.compose.component.RecipientAddressInput
 import jp.co.soramitsu.common.compose.component.SelectorState
 import jp.co.soramitsu.common.compose.component.TextInputViewState
 import jp.co.soramitsu.common.compose.component.ToolbarViewState
 import jp.co.soramitsu.common.compose.component.WarningInfoState
 import jp.co.soramitsu.common.compose.component.emptyClick
-import jp.co.soramitsu.common.compose.theme.warningOrange
 import jp.co.soramitsu.common.data.network.runtime.binding.cast
 import jp.co.soramitsu.common.model.WalletEcosystem
 import jp.co.soramitsu.common.model.toAccountType
-import jp.co.soramitsu.common.presentation.LoadingState
-import jp.co.soramitsu.common.presentation.dataOrNull
 import jp.co.soramitsu.common.resources.ClipboardManager
 import jp.co.soramitsu.common.resources.ResourceManager
 import jp.co.soramitsu.common.utils.Event
@@ -40,6 +38,7 @@ import jp.co.soramitsu.common.utils.applyFiatRate
 import jp.co.soramitsu.common.utils.formatCrypto
 import jp.co.soramitsu.common.utils.formatCryptoDetail
 import jp.co.soramitsu.common.utils.formatFiat
+import jp.co.soramitsu.common.utils.irohaAddressFormatMessage
 import jp.co.soramitsu.common.utils.formatting.shortenAddress
 import jp.co.soramitsu.common.utils.greaterThen
 import jp.co.soramitsu.common.utils.isNotZero
@@ -48,7 +47,7 @@ import jp.co.soramitsu.common.utils.orZero
 import jp.co.soramitsu.common.utils.requireValue
 import jp.co.soramitsu.common.validation.ExistentialDepositCrossedWarning
 import jp.co.soramitsu.core.models.Ecosystem
-import jp.co.soramitsu.core.utils.isValidAddress
+import jp.co.soramitsu.runtime.ext.isValidRecipientAddress
 import jp.co.soramitsu.core.utils.utilityAsset
 import jp.co.soramitsu.feature_wallet_impl.BuildConfig
 import jp.co.soramitsu.feature_wallet_impl.R
@@ -108,7 +107,6 @@ import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.retry
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -123,7 +121,6 @@ class SendSetupViewModel @Inject constructor(
     val savedStateHandle: SavedStateHandle,
     private val resourceManager: ResourceManager,
     private val walletInteractor: WalletInteractor,
-    private val nomisScoreInteractor: NomisScoreInteractor,
     private val polkaswapInteractor: PolkaswapInteractor,
     private val existentialDepositUseCase: ExistentialDepositUseCase,
     private val walletConstants: WalletConstants,
@@ -183,7 +180,7 @@ class SendSetupViewModel @Inject constructor(
         }
     }
 
-    private val defaultAddressInputState = AddressInputWithScore.Empty(
+    private val defaultAddressInputState = RecipientAddressInput.Empty(
         resourceManager.getString(R.string.send_to),
         resourceManager.getString(R.string.search_textfield_placeholder)
     )
@@ -244,7 +241,7 @@ class SendSetupViewModel @Inject constructor(
 
     private val isInputAddressValidFlow =
         combine(addressInputTrimmedFlow, selectedChain.filterNotNull()) { addressInput, chain ->
-            chain.isValidAddress(addressInput)
+            chain.isValidRecipientAddress(addressInput)
         }.stateIn(this, SharingStarted.Eagerly, false)
 
     private val chainSelectorStateFlow =
@@ -355,7 +352,7 @@ class SendSetupViewModel @Inject constructor(
             feeAmount
         }
 
-        val native = walletInteractor.getChain(asset.token.configuration.chainId).let { it.isUniversalWalletBitcoin() || it.isUniversalWalletSolana() }
+        val native = walletInteractor.getChain(asset.token.configuration.chainId).let { it.isUniversalWalletBitcoin() || it.isUniversalWalletSolana() || it.isUniversalWalletIroha() }
         val feeFormatted = assetFeeAmount?.let {
             if (native) jp.co.soramitsu.wallet.impl.presentation.send.NativeSendFormat.amount(it, showFeeAsset.token.configuration.symbol)
             else it.formatCryptoDetail(showFeeAsset.token.configuration.symbol)
@@ -371,21 +368,11 @@ class SendSetupViewModel @Inject constructor(
     private val phishingModelFlow = addressInputTrimmedFlow.map {
         walletInteractor.getPhishingInfo(it)
     }
-    private val nomisScore = addressInputTrimmedFlow.transform {
-        if (it.isEmpty()) {
-            return@transform
-        }
-        emit(LoadingState.Loading())
-        val score = nomisScoreInteractor.getNomisScore(it)
-        emit(LoadingState.Loaded(score))
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, LoadingState.Loading())
-
     private val warningInfoStateFlow = combine(
         phishingModelFlow,
         isWarningExpanded,
-        nomisScore,
         assetFlow.filter { it != null }
-    ) { phishing, isExpanded, nomisScoreLoadingState, asset ->
+    ) { phishing, isExpanded, asset ->
         phishing?.let {
             WarningInfoState(
                 message = getPhishingMessage(phishing.type, asset ?: return@combine null),
@@ -396,21 +383,6 @@ class SendSetupViewModel @Inject constructor(
                 ).mapNotNull { it },
                 isExpanded = isExpanded,
                 color = phishing.color
-            )
-        } ?: nomisScoreLoadingState.dataOrNull()?.takeIf { it.score in 0..25 }?.let {
-            WarningInfoState(
-                message = resourceManager.getString(R.string.scam_description_lowscore_text),
-                extras = listOf(
-                    resourceManager.getString(R.string.username_setup_choose_title) to resourceManager.getString(
-                        R.string.scam_info_nomis_name
-                    ),
-                    resourceManager.getString(R.string.reason) to resourceManager.getString(R.string.scam_info_nomis_reason_text),
-                    resourceManager.getString(R.string.scam_additional_stub) to resourceManager.getString(
-                        R.string.scam_info_nomis_subtype_text
-                    )
-                ),
-                isExpanded = isExpanded,
-                color = warningOrange
             )
         }
     }
@@ -597,7 +569,7 @@ class SendSetupViewModel @Inject constructor(
 
                 else -> {
                     val chain = asset?.token?.configuration?.chainId?.let { walletInteractor.getChain(it) }
-                    if (chain?.isUniversalWalletBitcoin() == true || chain?.isUniversalWalletSolana() == true) {
+                    if (chain?.isUniversalWalletBitcoin() == true || chain?.isUniversalWalletSolana() == true || chain?.isUniversalWalletIroha() == true) {
                         listOf(object : jp.co.soramitsu.common.compose.component.QuickInput {
                             override val label = resourceManager.getString(R.string.send_max)
                             override val value = 1.0
@@ -635,16 +607,13 @@ class SendSetupViewModel @Inject constructor(
                 )
             }
             val addressState = if (address.isNotEmpty()) {
-                (state.value.addressInputState as? AddressInputWithScore.Filled)?.copy(
+                (state.value.addressInputState as? RecipientAddressInput.Filled)?.copy(
                     address = address.shortenAddress(),
                     image = image
-                ) ?: AddressInputWithScore.Filled(
+                ) ?: RecipientAddressInput.Filled(
                     defaultAddressInputState.title,
                     address.shortenAddress(),
-                    image,
-                    nomisScore.value.dataOrNull()?.score
-                        ?: nomisScoreInteractor.getNomisScoreFromMemoryCache(address)?.score
-                        ?: NomisScoreData.LOADING_CODE
+                    image
                 )
             } else {
                 defaultAddressInputState
@@ -667,24 +636,9 @@ class SendSetupViewModel @Inject constructor(
             quickInputsStateFlow.update { quickInputs }
         }.launchIn(this)
 
-        nomisScore.onEach {
-            val score = if (it is LoadingState.Loading) {
-                NomisScoreData.LOADING_CODE
-            } else {
-                it.dataOrNull()?.score
-            }
-            state.update { prevState ->
-                if (prevState.addressInputState is AddressInputWithScore.Filled) {
-                    prevState.copy(
-                        addressInputState = prevState.addressInputState.copy(score = score)
-                    )
-                } else prevState
-            }
-        }.launchIn(viewModelScope)
-
         selectedChain.filterNotNull().distinctUntilChanged().onEach { chain ->
-            state.update { it.copy(nativeReview = chain.isUniversalWalletBitcoin() || chain.isUniversalWalletSolana(),
-                crossChainAvailable = !chain.isUniversalWalletBitcoin() && !chain.isUniversalWalletSolana(), recipientHint = if (chain.isUniversalWalletBitcoin()) resourceManager.getString(R.string.send_bitcoin_address_help) else null) }
+            state.update { it.copy(nativeReview = chain.isUniversalWalletBitcoin() || chain.isUniversalWalletSolana() || chain.isUniversalWalletIroha(),
+                crossChainAvailable = !chain.isUniversalWalletBitcoin() && !chain.isUniversalWalletSolana() && !chain.isUniversalWalletIroha(), recipientHint = if (chain.isUniversalWalletBitcoin()) resourceManager.getString(R.string.send_bitcoin_address_help) else null) }
             messageInputState.update { prevState ->
                 if (chain.ecosystem == Ecosystem.Ton) {
                     prevState ?: TextInputViewState(
@@ -789,7 +743,7 @@ class SendSetupViewModel @Inject constructor(
                     showAllChains = false
                 )
 
-                else -> showInvalidAddressError(onConfirm = router::back)
+                else -> showInvalidAddressError(address, onConfirm = router::back)
             }
         }
     }
@@ -809,10 +763,10 @@ class SendSetupViewModel @Inject constructor(
         )
     }
 
-    private fun showInvalidAddressError(onConfirm: () -> Unit = emptyClick) {
+    private fun showInvalidAddressError(address: String? = null, onConfirm: () -> Unit = emptyClick) {
         showError(
             title = resourceManager.getString(R.string.common_warning),
-            message = resourceManager.getString(R.string.error_invalid_address),
+            message = resourceManager.getString(address?.let(::irohaAddressFormatMessage) ?: R.string.error_invalid_address),
             negativeButtonText = resourceManager.getString(R.string.common_close),
             negativeClick = onConfirm
         )
@@ -845,13 +799,7 @@ class SendSetupViewModel @Inject constructor(
             buttonStateFlow.update { prevState -> prevState.copy(loading = true, enabled = false) }
             val asset = assetFlow.value ?: return@launch
 
-            val amount = enteredAmountBigDecimalFlow.value
-            val inPlanks = asset.token.planksFromAmount(
-                amount.setScale(
-                    asset.token.configuration.precision,
-                    RoundingMode.HALF_DOWN
-                )
-            ).orZero()
+            val inPlanks = asset.token.planksFromAmount(sendAmount(asset)).orZero()
             val recipientAddress = addressInputTrimmedFlow.firstOrNull() ?: return@launch
             val selfAddress = currentAccountAddressFlow.value ?: return@launch
             val fee = feeInPlanksFlow.value
@@ -910,6 +858,18 @@ class SendSetupViewModel @Inject constructor(
         }
     }
 
+    /**
+     * The entered amount cut down to the asset's precision, the way it is sent. A screen can set
+     * an amount with more decimals; the validation, the review and the transfer all use this one.
+     * The cut adds no trailing zeros, so the draft carries the value as typed (2, not 2.0000000000).
+     */
+    private fun sendAmount(asset: Asset): BigDecimal {
+        val cut = enteredAmountBigDecimalFlow.value
+            .setScale(asset.token.configuration.precision, RoundingMode.DOWN)
+            .stripTrailingZeros()
+        return if (cut.scale() < 0) cut.setScale(0) else cut
+    }
+
     private suspend fun buildTransferDraft(): TransferDraft? {
         val epoch = jp.co.soramitsu.common.data.storage.WalletSelectionEpoch.snapshot()
         val sharedRevision = sharedState.revision
@@ -918,7 +878,7 @@ class SendSetupViewModel @Inject constructor(
         val feeAmount = feeAmountFlow.firstOrNull() ?: return null
         val tip = tipAmountFlow.firstOrNull()
 
-        val amount = enteredAmountBigDecimalFlow.value
+        val amount = sendAmount(assetFlow.value ?: return null)
 
         val chainId = sharedState.chainId ?: return null
         val assetId = sharedState.assetId ?: return null
@@ -956,7 +916,7 @@ class SendSetupViewModel @Inject constructor(
 
     override val onCrossChainClick: () -> Unit = crossChain@{
         val chain = selectedChain.value ?: return@crossChain
-        if (chain.isUniversalWalletBitcoin() || chain.isUniversalWalletSolana() || lockInputFlow.value) return@crossChain
+        if (chain.isUniversalWalletBitcoin() || chain.isUniversalWalletSolana() || chain.isUniversalWalletIroha() || lockInputFlow.value) return@crossChain
         val selectedAsset = assetFlow.value?.token?.configuration ?: return@crossChain
         if (selectedAsset.chainId != chain.id || sharedState.chainId != chain.id) return@crossChain
         router.openCrossChainSend(AssetPayload(selectedAsset.chainId, selectedAsset.id))
@@ -992,15 +952,40 @@ class SendSetupViewModel @Inject constructor(
                 walletInteractor.getChain(it)
             }
 
+            val bitcoin = BitcoinPaymentRequest.parse(content)
+            if (bitcoin != null || BitcoinPaymentRequest.isLink(content)) {
+                if (bitcoin == null || chain != null && chain.universalWalletBitcoinIndexerNetwork() != bitcoin.network) {
+                    showInvalidAddressError()
+                    return@launch
+                }
+                val target = chain ?: getAccountSupportedChains(bitcoin.address).singleOrNull {
+                    it.universalWalletBitcoinIndexerNetwork() == bitcoin.network
+                }
+                val asset = target?.assets?.singleOrNull { it.isNative == true && it.precision == 8 }
+                if (target == null || asset == null || currentMetaAccountDeffered.await().address(target) == null) {
+                    showInvalidAddressError()
+                    return@launch
+                }
+                if (chain == null) sharedState.update(target.id, asset.id)
+                fillQrContentToAddressField(bitcoin.address)
+                bitcoin.amount?.let { amount ->
+                    maxSelection = null
+                    sendAllToggleState.value = ToggleState.INITIAL
+                    initialAmountFlow.value = amount
+                    onAmountInput(amount)
+                }
+                return@launch
+            }
+
             if (chain?.ecosystem == Ecosystem.Ton) {
 
-                if (chain.isValidAddress(content)) {
+                if (chain.isValidRecipientAddress(content)) {
                     fillQrContentToAddressField(content)
                     return@launch
                 }
 
                 val extractedAddress = walletInteractor.extractTonAddress(content)
-                if (extractedAddress != null && chain.isValidAddress(extractedAddress)) {
+                if (extractedAddress != null && chain.isValidRecipientAddress(extractedAddress)) {
                     fillQrContentToAddressField(extractedAddress)
                     return@launch
                 }
@@ -1010,21 +995,15 @@ class SendSetupViewModel @Inject constructor(
                 return@launch
             }
 
-            val cbdcQrContent = walletInteractor.tryReadCBDCAddressFormat(content)
-            if (cbdcQrContent != null) {
-                router.back()
-                router.openCBDCSend(cbdcQrInfo = cbdcQrContent)
+            val soraQrContent = walletInteractor.tryReadSoraFormat(content)
+            if (soraQrContent != null) {
+                handleSoraQr(soraQrContent)
             } else {
-                val soraQrContent = walletInteractor.tryReadSoraFormat(content)
-                if (soraQrContent != null) {
-                    handleSoraQr(soraQrContent)
+                val addressChains = getAccountSupportedChains(content)
+                if (addressChains.isNotEmpty()) {
+                    fillQrContentToAddressField(content)
                 } else {
-                    val addressChains = getAccountSupportedChains(content)
-                    if (addressChains.isNotEmpty()) {
-                        fillQrContentToAddressField(content)
-                    } else {
-                        showInvalidAddressError()
-                    }
+                    showInvalidAddressError(content)
                 }
             }
         }
@@ -1034,6 +1013,7 @@ class SendSetupViewModel @Inject constructor(
         val chains = walletInteractor.getChains().first()
         val meta = currentMetaAccountDeffered.await()
         val accountSupportedChains = chains.filter {
+            if (it.isUniversalWalletBitcoin() || it.isUniversalWalletSolana() || it.isUniversalWalletIroha()) return@filter meta.address(it) != null
             when (it.ecosystem) {
                 Ecosystem.Substrate -> meta.hasSubstrate
                 Ecosystem.Ton -> meta.hasTon
@@ -1042,7 +1022,7 @@ class SendSetupViewModel @Inject constructor(
             }
         }
         val addressChains = accountSupportedChains.filter {
-            runCatching { it.isValidAddress(address) }.getOrNull() == true
+            runCatching { it.isValidRecipientAddress(address) }.getOrNull() == true
         }
         return addressChains
     }
@@ -1088,7 +1068,7 @@ class SendSetupViewModel @Inject constructor(
             val asset = assetFlow.firstOrNull() ?: return@launch
             val chain = selectedChain.firstOrNull() ?: return@launch
             if (!quickAmountGate.isCurrent(request, sharedState.revision)) return@launch
-            val native = chain.isUniversalWalletBitcoin() || chain.isUniversalWalletSolana()
+            val native = chain.isUniversalWalletBitcoin() || chain.isUniversalWalletSolana() || chain.isUniversalWalletIroha()
             val useMax = input == 1.0 && native
             val amount = if (useMax) {
                 val wallet = walletInteractor.getSelectedMetaAccount()
@@ -1113,11 +1093,14 @@ class SendSetupViewModel @Inject constructor(
                 delay(70)
             }
             if (!quickAmountGate.isCurrent(request, sharedState.revision)) return@launch
-            maxSelection = if (useMax) "${chain.id}:${asset.token.configuration.id}" to amount else null
             val scale = if (native) asset.token.configuration.precision else 5
-            visibleAmountFlow.value = amount.setScale(scale, RoundingMode.DOWN).stripTrailingZeros()
-            initialAmountFlow.value = amount.setScale(scale, RoundingMode.DOWN)
-            setEnteredAmount(amount)
+            // The transfer sends exactly the amount the field shows. Rounding down never sends
+            // more than the share the button computed.
+            val shown = amount.setScale(scale, RoundingMode.DOWN)
+            maxSelection = if (useMax) "${chain.id}:${asset.token.configuration.id}" to shown else null
+            visibleAmountFlow.value = shown.stripTrailingZeros()
+            initialAmountFlow.value = shown
+            setEnteredAmount(shown.stripTrailingZeros())
             observeExistentialDeposit(true)
         }
     }

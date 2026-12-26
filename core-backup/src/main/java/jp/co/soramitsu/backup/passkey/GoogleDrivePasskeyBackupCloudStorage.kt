@@ -53,6 +53,11 @@ object GoogleDrivePasskeyBackup {
         require(normalized.length <= MAX_ACCOUNT_NAME_LENGTH) {
             "Google account for passkey backup is too long"
         }
+        // A lone UTF-16 surrogate has no UTF-8 form. The JVM writes it as "?", so two different
+        // names would share the same bytes in the authenticated backup metadata.
+        require(normalized.toByteArray(Charsets.UTF_8).toString(Charsets.UTF_8) == normalized) {
+            "Google account for passkey backup must be well-formed Unicode"
+        }
         require(normalized.none { it.isISOControl() || it.isWhitespace() }) {
             "Google account for passkey backup must not contain whitespace or control characters"
         }

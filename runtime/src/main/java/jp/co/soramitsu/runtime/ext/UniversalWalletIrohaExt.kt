@@ -6,14 +6,23 @@ import jp.co.soramitsu.fearless_utils.extensions.toHexString
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
 
 fun Chain.isUniversalWalletIroha(): Boolean {
-    return id in IROHA_CHAIN_IDS || externalApi?.history?.type == Chain.ExternalApi.Section.Type.IROHA
+    // Quarantine malformed profiles here too, so a reserved identifier cannot
+    // accidentally take the Substrate address or history fallback.
+    return id in IROHA_CHAIN_IDS || hasNonCanonicalUniversalWalletIrohaIdentity()
+}
+
+/** Exact legacy storage keys retain their canonical ledger. Never trim or fold a chain ID to select one. */
+fun Chain.hasNonCanonicalUniversalWalletIrohaIdentity(): Boolean {
+    if (id in IROHA_CHAIN_IDS) return false
+    val candidate = id.trim()
+    return IROHA_CHAIN_IDS.any { it.equals(candidate, ignoreCase = true) } ||
+        externalApi?.history?.type == Chain.ExternalApi.Section.Type.IROHA
 }
 
 fun Chain.universalWalletIrohaNetwork(): UniversalWalletRegistry.IrohaNetwork? {
     return when {
         id in TAIRA_CHAIN_IDS -> UniversalWalletRegistry.taira
         id in NEXUS_CHAIN_IDS -> UniversalWalletRegistry.nexus
-        externalApi?.history?.type == Chain.ExternalApi.Section.Type.IROHA && isTestNet -> UniversalWalletRegistry.taira
         else -> null
     }
 }
@@ -34,14 +43,8 @@ fun Chain.normalizedIrohaAddress(address: String): String? {
     }.getOrNull()
 }
 
-private val TAIRA_CHAIN_IDS = setOf(
-    UniversalWalletRegistry.taira.id,
-    UniversalWalletRegistry.taira.chainId
-)
+private val TAIRA_CHAIN_IDS = UniversalWalletRegistry.taira.chainIds
 
-private val NEXUS_CHAIN_IDS = setOf(
-    UniversalWalletRegistry.nexus.id,
-    UniversalWalletRegistry.nexus.chainId
-)
+private val NEXUS_CHAIN_IDS = UniversalWalletRegistry.nexus.chainIds
 
 private val IROHA_CHAIN_IDS = TAIRA_CHAIN_IDS + NEXUS_CHAIN_IDS

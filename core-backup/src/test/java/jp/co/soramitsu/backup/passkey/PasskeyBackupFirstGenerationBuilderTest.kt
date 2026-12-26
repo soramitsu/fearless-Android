@@ -49,8 +49,12 @@ class PasskeyBackupFirstGenerationBuilderTest {
         assertArrayEquals(salt, generation.wrappers.single().prfSalt)
         assertTrue(salt.any { it != 0.toByte() } && prf.any { it != 0.toByte() })
         assertEquals("PasskeyBackupGeneration(redacted)", generation.toString())
+        // The selected Google account and the wallet are bound by the keys, not written to the file.
+        for (name in listOf(account.accountName, wallet.storageKey, wallet.walletId)) {
+            assertFalse(encoded.toString(Charsets.ISO_8859_1).contains(name))
+        }
         val decoded = PasskeyBackupGenerationFormat.decode(
-            encoded, generation.context, PasskeyBackupGenerationFormat.sha256(encoded)
+            encoded, generation.context, PasskeyBackupGenerationFormat.sha256(encoded), wallet
         )
         assertEquals(generation.context, decoded.context)
     }

@@ -18,6 +18,7 @@ import jp.co.soramitsu.wallet.impl.domain.SendPausePolicy
 import jp.co.soramitsu.wallet.impl.domain.XcmInteractor
 import jp.co.soramitsu.wallet.impl.domain.interfaces.WalletInteractor
 import jp.co.soramitsu.wallet.impl.domain.model.AssetWithStatus
+import jp.co.soramitsu.wallet.impl.domain.model.BuyTokenRegistry
 import jp.co.soramitsu.wallet.impl.presentation.WalletRouter
 import jp.co.soramitsu.wallet.impl.presentation.balance.list.PortfolioPresentationPreferences
 import jp.co.soramitsu.wallet.impl.presentation.model.AssetModel
@@ -34,7 +35,7 @@ import kotlinx.coroutines.flow.stateIn
 import jp.co.soramitsu.wallet.api.presentation.WalletRouter as WalletRouterApi
 
 /**
- * The asset picker of Send, Receive, Swap and cross-chain transfers. What it lists follows the
+ * The asset picker of Send, Receive, Buy, Swap and cross-chain transfers. What it lists follows the
  * portfolio's own rule for its [AssetSelectPurpose] ([PortfolioVisibility.isPickableToSpend] and
  * [PortfolioVisibility.isPickableToReceive]), never the stored Shown flag alone: most assets are
  * Auto, and a picker that needed an explicit Shown was empty for every new wallet.
@@ -52,6 +53,7 @@ class AssetSelectViewModel @Inject constructor(
     private val sharedSendState: SendSharedState,
     private val portfolioVisibility: PortfolioVisibility,
     private val sendPausePolicy: SendPausePolicy,
+    private val buyTokenRegistry: BuyTokenRegistry,
     portfolioPreferences: PortfolioPresentationPreferences
 ) : BaseViewModel(), AssetSelectContentInterface {
 
@@ -108,11 +110,13 @@ class AssetSelectViewModel @Inject constructor(
             val isPickerNetwork = configuration.chainId == filterChainId
 
             val isPickable = if (purpose.isSpending) {
-                portfolioVisibility.isPickableToSpend(asset.sendAvailable, chain, isPickerNetwork, showTestnets)
+                !sendPausePolicy.isPaused(chain) && portfolioVisibility.isPickableToSpend(asset.sendAvailable, chain, isPickerNetwork, showTestnets)
             } else {
                 portfolioVisibility.isPickableToReceive(chain, configuration, isPickerNetwork, showTestnets)
             }
             if (!isPickable) return@mapNotNull null
+            // An asset nobody sells would only lead back to its details.
+            if (purpose == AssetSelectPurpose.BUY && buyTokenRegistry.availableProviders(configuration).isEmpty()) return@mapNotNull null
 
             PickerAsset(
                 model = mapAssetToAssetModel(asset),
@@ -140,6 +144,11 @@ class AssetSelectViewModel @Inject constructor(
         enteredTokenQueryFlow,
         isHiddenExpandedFlow
     ) { pickerAssets, selectedAsset, searchQuery, isHiddenExpanded ->
+        // A legacy selection has no chain. Search must never disambiguate a
+        // shared id by hiding one of its networks (for example TON Testnet).
+        val selection = selectedAsset?.takeIf { selected ->
+            selected.chainId != null || pickerAssets.count { it.model.token.configuration.id == selected.assetId } == 1
+        }
         val query = searchQuery.trim()
         val matching = pickerAssets.filter { pickerAsset ->
             val configuration = pickerAsset.model.token.configuration
@@ -158,8 +167,8 @@ class AssetSelectViewModel @Inject constructor(
         }
 
         AssetSelectScreenViewState(
-            assets = listed.sortedWith(pickerOrder()).map { it.toAssetItemState(selectedAsset) },
-            hiddenAssets = hidden.sortedWith(pickerOrder()).map { it.toAssetItemState(selectedAsset) },
+            assets = listed.sortedWith(pickerOrder()).map { it.toAssetItemState(selection) },
+            hiddenAssets = hidden.sortedWith(pickerOrder()).map { it.toAssetItemState(selection) },
             // A search reveals matching hidden assets without another tap.
             isHiddenExpanded = isHiddenExpanded || query.isNotEmpty(),
             searchQuery = searchQuery,
@@ -190,6 +199,11 @@ class AssetSelectViewModel @Inject constructor(
     )
 
     override fun onAssetSelected(assetItemState: AssetItemState) {
+        if (choiceDone) return
+        val current = state.value
+        fun matches(row: AssetItemState) = row.chainId == assetItemState.chainId && row.id == assetItemState.id
+        if (current.assets.none(::matches) && !(current.isHiddenExpanded && current.hiddenAssets.any(::matches))) return
+
         choiceDone = true
         val selectedAsset = SelectedAsset(chainId = assetItemState.chainId, assetId = assetItemState.id)
         if (selectedAssetFlow.value != selectedAsset) {
@@ -226,7 +240,7 @@ class AssetSelectViewModel @Inject constructor(
     )
 
     private data class SelectedAsset(val chainId: ChainId?, val assetId: String) {
-        // Without a network (a bundle from an older build) the id alone has to do.
+        // The picker resolves legacy ids only if the available network is unambiguous.
         fun matches(chainId: ChainId, assetId: String): Boolean =
             this.assetId == assetId && (this.chainId == null || this.chainId == chainId)
     }

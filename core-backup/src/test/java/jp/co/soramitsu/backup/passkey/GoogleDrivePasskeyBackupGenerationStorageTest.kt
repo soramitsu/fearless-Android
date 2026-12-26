@@ -36,7 +36,7 @@ class GoogleDrivePasskeyBackupGenerationStorageTest {
         assertEquals("allocated-file", id)
         val candidate = fixture.storage.prepareCandidate(id, GenerationFixture.generation())
         assertEquals(GoogleDrivePasskeyBackupGenerationStorage.CreateOutcome.ACKNOWLEDGED, fixture.create(candidate))
-        val downloaded = fixture.storage.readCandidate(id, candidate.context, candidate.sha256)
+        val downloaded = fixture.storage.readCandidate(id, candidate.context, candidate.sha256, expectedWallet())
         assertArrayEquals(candidate.bytes, PasskeyBackupGenerationFormat.encode(requireNotNull(downloaded)))
         assertEquals(listOf("GET", "POST", "GET", "GET"), fixture.requests.map { it.method })
         assertEquals("https://www.googleapis.com/drive/v3/files/generateIds?count=1&space=appDataFolder&type=files", fixture.requests[0].url)
@@ -66,7 +66,7 @@ class GoogleDrivePasskeyBackupGenerationStorageTest {
         assertEquals(candidate.fileId, selected.fileId)
         assertEquals(candidate.context, selected.context)
         assertEquals(candidate.sha256, selected.sha256)
-        val downloaded = fixture.storage.readCurrentHead(committed)
+        val downloaded = fixture.storage.readCurrentHead(committed, expectedWallet())
         assertArrayEquals(candidate.bytes, PasskeyBackupGenerationFormat.encode(requireNotNull(downloaded)))
         assertEquals(listOf("GET", "GET"), fixture.requests.map { it.method })
         assertTrue(fixture.requests.all { it.url.contains("/files/${candidate.fileId}?") })
@@ -101,7 +101,7 @@ class GoogleDrivePasskeyBackupGenerationStorageTest {
         }
         val wrongParent = PasskeyBackupHeadDescriptor(
             6, 5, "b".repeat(64), "E".repeat(43), "d".repeat(64),
-            candidate.context.keyEpoch, "previous-drive-id", candidate.context.storageAccountBinding
+            candidate.context.keyEpoch - 1, "previous-drive-id", candidate.context.storageAccountBinding
         )
         fails {
             PasskeyBackupAuthenticatedHead(
@@ -119,7 +119,7 @@ class GoogleDrivePasskeyBackupGenerationStorageTest {
             candidate.context.ownerSubject, candidate.context.backupNamespace, null, null,
             candidate.context.ownerSubject, candidate.context.backupNamespace, candidate.context.storageAccountBinding
         )
-        fails { fixture.storage.readCurrentHead(empty) }
+        fails { fixture.storage.readCurrentHead(empty, expectedWallet()) }
         assertTrue(fixture.requests.isEmpty())
     }
 
@@ -129,7 +129,7 @@ class GoogleDrivePasskeyBackupGenerationStorageTest {
         val candidate = fixture.candidate()
         fixture.postFailure = IOException("synthetic lost response")
         assertEquals(GoogleDrivePasskeyBackupGenerationStorage.CreateOutcome.RECONCILE_REQUIRED, fixture.create(candidate))
-        val downloaded = fixture.storage.readCandidate(candidate.fileId, candidate.context, candidate.sha256)
+        val downloaded = fixture.storage.readCandidate(candidate.fileId, candidate.context, candidate.sha256, expectedWallet())
         assertArrayEquals(candidate.bytes, PasskeyBackupGenerationFormat.encode(requireNotNull(downloaded)))
         assertEquals(listOf("POST", "GET", "GET"), fixture.requests.map { it.method })
         assertFalse(fixture.requests.any { it.url.contains("generateIds") })
@@ -252,15 +252,30 @@ class GoogleDrivePasskeyBackupGenerationStorageTest {
         val fixture = fixture()
         fixture.create(fixture.candidate())
         var calls = 0
-        val verifier = PasskeyBackupGenerationReconciler(fixture.storage) { _, expected ->
-            calls++
-            evidence(expected)
-        }
-        val wrongWallet = PasskeyBackupExpectedWalletIdentity(
-            "wallet-1234", "wallet-other", expectedWallet().publicIdentitySha256
+        // The production verifier shape: the passkey's PRF unwraps the key, then the wallet verifier sees plaintext.
+        val cryptographic = PasskeyBackupGenerationCryptographicVerifier(
+            PasskeyBackupPlaintextWalletVerifier { _, expected ->
+                calls++
+                evidence(expected)
+            }
         )
-        fails { verifier.reconcile(fixture.operation, fixture.journal, fixture.scope, wrongWallet) }
+        val verifier = PasskeyBackupGenerationReconciler(fixture.storage) { generation, expected ->
+            cryptographic.verify(generation, GenerationFixture.json["credentialId"].asString, ByteArray(32) { 0x66 }, expected)
+        }
+        val right = expectedWallet()
+        for (wrongWallet in listOf(
+            PasskeyBackupExpectedWalletIdentity(right.storageKey, "wallet-other", right.publicIdentitySha256),
+            PasskeyBackupExpectedWalletIdentity("wallet-9999", right.walletId, right.publicIdentitySha256)
+        )) {
+            fails { verifier.reconcile(fixture.operation, fixture.journal, fixture.scope, wrongWallet) }
+        }
         assertEquals(0, calls)
+        assertTrue(
+            verifier.reconcile(fixture.operation, fixture.journal, fixture.scope, right) is
+                PasskeyBackupGenerationReconciliation.LocallyVerified
+        )
+        assertEquals(1, calls)
+        calls = 0
         for (failedCheck in 0..3) {
             val wrongEvidence = PasskeyBackupGenerationReconciler(fixture.storage) { _, expected ->
                 calls++
@@ -289,7 +304,7 @@ class GoogleDrivePasskeyBackupGenerationStorageTest {
         val fixture = fixture().apply { postMetadata = "{}".toByteArray() }
         assertEquals(GoogleDrivePasskeyBackupGenerationStorage.CreateOutcome.RECONCILE_REQUIRED, fixture.create(fixture.candidate()))
         fixture.media = GenerationFixture.bytes.also { it[it.lastIndex] = (it.last().toInt() xor 1).toByte() }
-        fails { fixture.storage.readCandidate("allocated-file", GenerationFixture.context, GenerationFixture.digest) }
+        fails { fixture.readVector() }
     }
 
     @Test
@@ -391,7 +406,7 @@ class GoogleDrivePasskeyBackupGenerationStorageTest {
     fun `observed missing content is not an automatic recreate or delete`() = runBlocking {
         for (atMetadata in listOf(true, false)) {
             val fixture = fixture().apply { if (atMetadata) metadataCode = 404 else mediaCode = 404 }
-            assertEquals(null, fixture.storage.readCandidate("allocated-file", GenerationFixture.context, GenerationFixture.digest))
+            assertEquals(null, fixture.readVector())
             assertTrue(fixture.requests.all { it.method == "GET" })
             assertEquals(if (atMetadata) 1 else 2, fixture.requests.size)
         }
@@ -405,7 +420,7 @@ class GoogleDrivePasskeyBackupGenerationStorageTest {
                 val id = fixture.storage.allocateFileId()
                 val candidate = fixture.storage.prepareCandidate(id, GenerationFixture.generation())
                 fixture.create(candidate)
-                fixture.storage.readCandidate(id, candidate.context, candidate.sha256)
+                fixture.storage.readCandidate(id, candidate.context, candidate.sha256, expectedWallet())
             }.exceptionOrNull()
             assertTrue(failure is IllegalArgumentException)
             assertEquals(switchAt - 1, fixture.requests.size)
@@ -418,15 +433,15 @@ class GoogleDrivePasskeyBackupGenerationStorageTest {
         val fixture = fixture()
         for (id in listOf("", "../file", "file?redirect", "a".repeat(257))) {
             fails { fixture.storage.prepareCandidate(id, GenerationFixture.generation()) }
-            fails { fixture.storage.readCandidate(id, GenerationFixture.context, GenerationFixture.digest) }
+            fails { fixture.storage.readCandidate(id, GenerationFixture.context, GenerationFixture.digest, expectedWallet()) }
         }
         val original = GenerationFixture.generation()
         val foreign = original.context.copy(storageAccountBinding = "bb".repeat(32))
         fails {
             fixture.storage.prepareCandidate("safe-id", PasskeyBackupGeneration(foreign, original.envelope, original.wrappers))
         }
-        fails { fixture.storage.readCandidate("safe-id", foreign, GenerationFixture.digest) }
-        fails { fixture.storage.readCandidate("safe-id", original.context, "not-sha256") }
+        fails { fixture.storage.readCandidate("safe-id", foreign, GenerationFixture.digest, expectedWallet()) }
+        fails { fixture.storage.readCandidate("safe-id", original.context, "not-sha256", expectedWallet()) }
         assertEquals(0, fixture.accesses)
     }
 
@@ -455,21 +470,24 @@ class GoogleDrivePasskeyBackupGenerationStorageTest {
             valid.deepCopy().apply { addProperty("name", "different") },
             valid.deepCopy().apply { addProperty("mimeType", "text/plain") },
             valid.deepCopy().apply { add("spaces", JsonArray().apply { add("drive") }) },
-            valid.deepCopy().apply { addProperty("size", "0785") },
-            valid.deepCopy().apply { add("size", JsonArray().apply { add("785") }) },
+            valid.deepCopy().apply { addProperty("size", "0527") },
+            valid.deepCopy().apply { add("size", JsonArray().apply { add("527") }) },
             valid.deepCopy().apply { addProperty("size", "524289") },
             valid.deepCopy().apply { getAsJsonObject("appProperties").addProperty("bundleSha256", "bb".repeat(32)) },
             valid.deepCopy().apply { getAsJsonObject("appProperties").addProperty("namespaceSha256", "bb".repeat(32)) }
         )) {
             val fixture = fixture().apply { returnedMetadata = json.toString().toByteArray() }
-            fails { fixture.storage.readCandidate("allocated-file", GenerationFixture.context, GenerationFixture.digest) }
+            fails { fixture.readVector() }
             assertEquals(1, fixture.requests.size)
         }
         val fixture = fixture().apply { media = GenerationFixture.bytes + 0 }
-        fails { fixture.storage.readCandidate("allocated-file", GenerationFixture.context, GenerationFixture.digest) }
+        fails { fixture.readVector() }
     }
 
     private suspend fun fails(block: suspend () -> Any?) = assertTrue(runCatching { block() }.isFailure)
+
+    private suspend fun Fixture.readVector() =
+        storage.readCandidate("allocated-file", GenerationFixture.context, GenerationFixture.digest, expectedWallet())
 
     private fun expectedWallet() = PasskeyBackupExpectedWalletIdentity(
         "wallet-1234", "wallet-001", "b".repeat(64)
@@ -486,7 +504,7 @@ class GoogleDrivePasskeyBackupGenerationStorageTest {
         val context = candidate.context
         val previous = PasskeyBackupHeadDescriptor(
             6, 5, "b".repeat(64), "E".repeat(43), "a".repeat(64),
-            context.keyEpoch, "previous-drive-id", context.storageAccountBinding
+            context.keyEpoch - 1, "previous-drive-id", context.storageAccountBinding
         )
         val current = PasskeyBackupHeadDescriptor(
             7, 6, context.parentHeadSha256, context.generationId, candidate.sha256,
@@ -558,12 +576,12 @@ class GoogleDrivePasskeyBackupGenerationStorageTest {
             addProperty("id", "allocated-file")
             addProperty("name", "fearless-passkey-generation-${GenerationFixture.context.generationId}.bin")
             addProperty("mimeType", "application/octet-stream")
-            addProperty("size", "785")
+            addProperty("size", "527")
             add("spaces", JsonArray().apply { add("appDataFolder") })
             add(
                 "appProperties",
                 JsonObject().apply {
-                addProperty("format", "FPBKGEN1")
+                addProperty("format", "FPBKGEN2")
                 addProperty("namespaceSha256", PasskeyBackupGenerationFormat.sha256(GenerationFixture.context.backupNamespace.toByteArray()))
                 addProperty("generationId", GenerationFixture.context.generationId)
                 addProperty("bundleSha256", GenerationFixture.digest)

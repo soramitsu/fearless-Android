@@ -34,6 +34,8 @@ interface InternalNFTRouter {
 
     fun openErrorsScreen(title: String? = null, message: String)
 
+    fun openDialog(dialog: NavAction.ShowDialog)
+
     fun showToast(message: String)
 
     fun shareText(text: String)

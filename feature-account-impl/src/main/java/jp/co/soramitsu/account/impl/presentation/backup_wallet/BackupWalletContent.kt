@@ -1,5 +1,7 @@
 package jp.co.soramitsu.account.impl.presentation.backup_wallet
 
+import jp.co.soramitsu.common.compose.theme.fw.FwRestyle
+import jp.co.soramitsu.common.compose.theme.fw.LocalFwColors
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
@@ -32,7 +34,9 @@ data class BackupWalletState(
     val isGoogleBackupAllowed: Boolean,
     val isMnemonicBackupSupported: Boolean,
     val isSeedBackupSupported: Boolean,
-    val isJsonBackupSupported: Boolean
+    val isJsonBackupSupported: Boolean,
+    // Encrypted file backups stay hidden while WalletFileBackupReleaseConfig is off.
+    val isFileBackupAvailable: Boolean = false
 ) {
     companion object {
         val Empty = BackupWalletState(
@@ -44,8 +48,7 @@ data class BackupWalletState(
                 title = "",
                 walletIcon = R.drawable.ic_wallet,
                 isSelected = false,
-                additionalMetadata = "",
-                score = null
+                additionalMetadata = ""
             ),
             isAuthedToGoogle = false,
             isWalletSavedInGoogle = false,
@@ -60,6 +63,8 @@ data class BackupWalletState(
 interface BackupWalletCallback {
 
     fun onBackClick()
+
+    fun onEncryptedFileClick()
 
     fun onShowMnemonicPhraseClick()
 
@@ -105,6 +110,14 @@ internal fun BackupWalletContent(
         Column(
             modifier = Modifier.verticalScroll(rememberScrollState())
         ) {
+            if (state.isFileBackupAvailable) {
+                SettingsItem(
+                    icon = painterResource(R.drawable.ic_key_24),
+                    text = stringResource(R.string.wallet_file_create_action),
+                    onClick = callback::onEncryptedFileClick
+                )
+                SettingsDivider()
+            }
             if (state.isMnemonicBackupSupported) {
                 SettingsItem(
                     icon = painterResource(R.drawable.ic_pass_phrase_24),
@@ -164,8 +177,8 @@ fun SettingsDivider(
     modifier: Modifier = Modifier
 ) {
     Divider(
-        modifier = modifier.padding(horizontal = 16.dp),
-        color = MaterialTheme.customColors.dividerGray
+        modifier = modifier.padding(start = if (FwRestyle.paletteEnabled) 68.dp else 16.dp, end = 16.dp),
+        color = if (FwRestyle.paletteEnabled) LocalFwColors.current.divider else MaterialTheme.customColors.dividerGray
     )
 }
 
@@ -177,6 +190,7 @@ private fun PreviewBackupWalletContent() {
             state = BackupWalletState.Empty,
             isGoogleAvailable = true,
             callback = object : BackupWalletCallback {
+                override fun onEncryptedFileClick() {}
                 override fun onBackClick() {}
                 override fun onShowMnemonicPhraseClick() {}
                 override fun onShowRawSeedClick() {}

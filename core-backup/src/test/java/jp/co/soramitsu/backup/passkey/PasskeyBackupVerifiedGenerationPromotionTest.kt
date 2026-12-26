@@ -267,10 +267,10 @@ class PasskeyBackupVerifiedGenerationPromotionTest {
             "session.${identifier(10)}", scope.ownerSubject, scope.backupNamespace, 0, "android", NOW / 1_000 + 599
         )
         val oldPrevious = PasskeyBackupHeadDescriptor(
-            5, 4, "c".repeat(64), identifier(4), "a".repeat(64), 7, "old-drive-previous", scope.storageAccountBinding
+            5, 4, "c".repeat(64), identifier(4), "d".repeat(64), 5, "old-drive-previous", scope.storageAccountBinding
         )
         val oldHead = PasskeyBackupHeadDescriptor(
-            6, 5, "a".repeat(64), identifier(5), "a".repeat(64), 7, "old-drive-current", scope.storageAccountBinding
+            6, 5, "d".repeat(64), identifier(5), "a".repeat(64), 6, "old-drive-current", scope.storageAccountBinding
         )
         val candidateHead = PasskeyBackupHeadDescriptor(
             7, 6, "a".repeat(64), candidate.context.generationId, candidate.sha256, 7,
@@ -390,7 +390,7 @@ class PasskeyBackupVerifiedGenerationPromotionTest {
                 events += "wallet-proof"
                 if (changeHeadAfterProof) {
                     remoteHead = PasskeyBackupHeadDescriptor(
-                        6, 5, "a".repeat(64), identifier(12), "e".repeat(64), 7,
+                        6, 5, "d".repeat(64), identifier(12), "e".repeat(64), 6,
                         "rival-drive", scope.storageAccountBinding
                     )
                 }
@@ -451,7 +451,7 @@ class PasskeyBackupVerifiedGenerationPromotionTest {
             add(
                 "appProperties",
                 JsonObject().apply {
-                    addProperty("format", "FPBKGEN1")
+                    addProperty("format", "FPBKGEN2")
                     addProperty("namespaceSha256", PasskeyBackupGenerationFormat.sha256(scope.backupNamespace.toByteArray()))
                     addProperty("generationId", candidate.context.generationId)
                     addProperty("bundleSha256", candidate.sha256)

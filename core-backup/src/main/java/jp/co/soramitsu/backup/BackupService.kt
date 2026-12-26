@@ -1,9 +1,9 @@
 package jp.co.soramitsu.backup
 
-import android.content.Context
 import android.content.Intent
-import android.content.pm.ApplicationInfo
 import androidx.activity.result.ActivityResultLauncher
+import jp.co.soramitsu.backup.data.GoogleDriveApi
+import jp.co.soramitsu.backup.data.GoogleDriveFiles
 import jp.co.soramitsu.backup.data.GoogleDriveStorage
 import jp.co.soramitsu.backup.data.InMemoryBackupFileIndex
 import jp.co.soramitsu.backup.data.WebBackupEntry
@@ -26,6 +26,10 @@ import jp.co.soramitsu.backup.domain.models.BackupAccountType
 import jp.co.soramitsu.backup.domain.models.DecryptedBackupAccount
 import jp.co.soramitsu.backup.domain.models.FileMeta
 import jp.co.soramitsu.backup.domain.models.Json
+import jp.co.soramitsu.backup.oauth.GoogleDriveAuthorization
+import jp.co.soramitsu.backup.oauth.GoogleOAuthPrompt
+import jp.co.soramitsu.backup.passkey.GoogleDriveHttpTransport
+import jp.co.soramitsu.core.crypto.SubstratePasswordRule
 import jp.co.soramitsu.core.models.CryptoType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -43,7 +47,7 @@ class BackupService internal constructor(
     private val backupAccountCrypto: BackupAccountCrypto,
     private val secretVerifier: BackupSecretVerifier,
     private val fileIndex: InMemoryBackupFileIndex,
-    /** False when the build has no Google OAuth web client, so Drive sign-in cannot succeed. */
+    /** False when this build cannot sign in to Google, so Drive backup cannot be used. */
     val isAvailable: Boolean
 ) {
 
@@ -52,6 +56,9 @@ class BackupService internal constructor(
 
         return storage.signIn(launcher)
     }
+
+    /** Whether Google is signed in on this device. Unlike [authorize], it never opens the sign-in screen. */
+    suspend fun hasSession(): Boolean = isAvailable && storage.hasSession()
 
     /**
      * Uploads a new backup file. Refuses, without uploading anything, a phrase or seed that does not
@@ -227,14 +234,25 @@ class BackupService internal constructor(
     }
 
     /**
-     * Which of an imported backup's phrase and seed restore the wallet it is filed under; null when its
-     * address cannot be checked. Apps before this version uploaded both unchecked, so an importer
+     * Which of an imported backup's phrase, seed and JSON restore the wallet it is filed under; null when
+     * its address cannot be checked. Apps before this version uploaded them unchecked, so an importer
      * should skip one that restores another account and use the seed or JSON beside it.
      */
     suspend fun restoringSecretTypes(account: DecryptedBackupAccount): Set<BackupAccountType>? {
         // Key derivation, kept off the caller's (often main) thread.
         return withContext(Dispatchers.Default) {
             secretVerifier.restoringSecretTypes(account)
+        }
+    }
+
+    /**
+     * How a backup's phrase must read its path's password to restore the account the backup is filed
+     * under: a wallet imported with an earlier browser extension's account keeps that rule. Null when
+     * the phrase restores no account or the address cannot be checked.
+     */
+    suspend fun restoringSubstratePasswordRule(account: DecryptedBackupAccount): SubstratePasswordRule? {
+        return withContext(Dispatchers.Default) {
+            secretVerifier.restoringSubstratePasswordRule(account)
         }
     }
 
@@ -281,7 +299,7 @@ class BackupService internal constructor(
         return try {
             backupAccountCrypto.decryptAccount(encryptedBackupAccount, password)
         } catch (e: IllegalArgumentException) {
-            // The mapper rejected malformed files, so this is a SEED backup whose seeds did not open.
+            // The mapper rejected malformed files, so this is a SEED backup none of whose secrets opened.
             throw BackupWrongPasswordException(e)
         }
     }
@@ -291,16 +309,27 @@ class BackupService internal constructor(
     }
 
     companion object {
-        fun create(context: Context, token: String): BackupService {
-            val isDebuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
-
+        /**
+         * Drive backup over the app's own OAuth 2.0 client and Drive v3 REST calls. [signInIntent] opens
+         * the screen that runs Google's sign-in page in the browser and stores the session in
+         * [authorization]; it is also used to ask again for Drive access the user turned off.
+         */
+        fun create(
+            authorization: GoogleDriveAuthorization,
+            transport: GoogleDriveHttpTransport,
+            signInIntent: (GoogleOAuthPrompt) -> Intent?
+        ): BackupService {
+            val files = GoogleDriveFiles(GoogleDriveApi(transport, authorization)) {
+                signInIntent(GoogleOAuthPrompt.CONSENT)
+            }
             return BackupService(
-                storage = GoogleDriveStorage(context, token),
+                storage = GoogleDriveStorage(authorization, files, signInIntent),
                 accountJsonMapper = AccountJsonMapper(),
                 backupAccountCrypto = BackupAccountCrypto(),
                 secretVerifier = BackupSecretVerifier(),
                 fileIndex = InMemoryBackupFileIndex(),
-                isAvailable = token.isNotBlank() || isDebuggable
+                // GoogleOAuthConfig only exists for a well-formed client of the backup project.
+                isAvailable = true
             )
         }
     }

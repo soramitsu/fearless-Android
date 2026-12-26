@@ -1,5 +1,6 @@
 package jp.co.soramitsu.staking.impl.presentation.staking.unbond.select
 
+import jp.co.soramitsu.staking.impl.presentation.common.StakingSeal
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.SavedStateHandle
@@ -12,6 +13,7 @@ import jp.co.soramitsu.common.utils.formatCryptoDetail
 import jp.co.soramitsu.common.utils.formatFiat
 import jp.co.soramitsu.common.utils.inBackground
 import jp.co.soramitsu.common.utils.requireException
+import jp.co.soramitsu.common.utils.requireValue
 import jp.co.soramitsu.common.validation.ValidationExecutor
 import jp.co.soramitsu.common.validation.progressConsumer
 import jp.co.soramitsu.feature_staking_impl.R
@@ -55,6 +57,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import java.math.BigDecimal
 import java.math.BigInteger
@@ -131,12 +134,16 @@ class SelectUnbondViewModel @Inject constructor(
 
     val lockupPeriodLiveData = MutableLiveData<String>().apply {
         launch {
-            val networkInfo = stakingScenarioInteractor.observeNetworkInfoState().first()
-            val lockupPeriod = if (networkInfo.lockupPeriodInHours > HOURS_IN_DAY) {
-                val inDays = networkInfo.lockupPeriodInHours / HOURS_IN_DAY
+            // Read on its own: it never waits on, or fails with, the network's minimum stake. A period that cannot be
+            // read is left out rather than closing the app.
+            val read = runCatching { stakingScenarioInteractor.unbondingPeriodInHours() }
+            currentCoroutineContext().ensureActive()
+            val hours = read.getOrNull() ?: return@launch
+            val lockupPeriod = if (hours > HOURS_IN_DAY) {
+                val inDays = hours / HOURS_IN_DAY
                 resourceManager.getQuantityString(R.plurals.common_days_format, inDays, inDays)
             } else {
-                resourceManager.getQuantityString(R.plurals.common_hours_format, networkInfo.lockupPeriodInHours, networkInfo.lockupPeriodInHours)
+                resourceManager.getQuantityString(R.plurals.common_hours_format, hours, hours)
             }
             postValue(lockupPeriod)
         }
@@ -291,18 +298,20 @@ class SelectUnbondViewModel @Inject constructor(
             attempt.requireCurrent()
             val amountInPlanks = valid.asset.token.planksFromAmount(valid.amount)
             val execution = currentCoroutineContext().job
-            val result = unbondInteractor.unbond(valid.stash, valid.asset.metaId, attempt::isCurrent,
-                { intent -> attempt.authorize(intent, execution) }) {
-                attempt.requireCurrent()
-                stakingScenarioInteractor.stakeLess(this, amountInPlanks, valid.stash,
-                    valid.asset.bondedInPlanks, valid.collatorAddress, attempt::isCurrent)
-                attempt.requireCurrent()
+            val result = StakingSeal.unbond(attempt::isCurrent) {
+                unbondInteractor.unbond(valid.stash, valid.asset.metaId, attempt::isCurrent,
+                    { intent -> attempt.authorize(intent, execution) }) {
+                    attempt.requireCurrent()
+                    stakingScenarioInteractor.stakeLess(this, amountInPlanks, valid.stash,
+                        valid.asset.bondedInPlanks, valid.collatorAddress, attempt::isCurrent)
+                    attempt.requireCurrent()
+                }
             }
             (result.exceptionOrNull() as? CancellationException)?.let { throw it }
             if (attempt.isCurrent()) {
                 _showNextProgress.value = false
                 if (result.isSuccess) {
-                    showMessage(resourceManager.getString(R.string.common_transaction_submitted))
+                    showMessage(resourceManager.getString(R.string.common_transaction_submitted), result.requireValue())
                     router.returnToStakingBalance()
                 } else showError(result.requireException())
             }

@@ -53,6 +53,7 @@ scan_forbidden_pattern() {
     # still scan it, including MoonPay secret identifiers and obfuscation.
     [[ "$path" == "$exact_pinned_path" && -n "$exact_pinned_path" ]] && continue
     [[ "$scope" == "text" && "$path" == "$pinned_runtime_hmac_path" ]] && continue
+    [[ "$scope" == "text" && "$path" == "$pinned_file_backup_path" ]] && continue
     if [[ "$scope" == "text" ]] &&
       LC_ALL=C grep -IiqE "$pattern" "$ROOT/$path"; then
       echo "[moonpay-client-policy][error] forbidden $description in $path" >&2
@@ -118,24 +119,36 @@ pinned_prf_wrapper_path="core-backup/src/main/java/jp/co/soramitsu/backup/passke
 require_file "$pinned_prf_wrapper_path"
 pinned_runtime_hmac_path="runtime-utils/src/main/java/jp/co/soramitsu/fearless_utils/encrypt/Ext.kt"
 require_file "$pinned_runtime_hmac_path"
+pinned_file_backup_path="core-backup/src/main/java/jp/co/soramitsu/backup/file/WalletBackupFile.kt"
+require_file "$pinned_file_backup_path"
 
 git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1 ||
   fail "The policy root must be a Git worktree so only tracked inputs are audited."
 
 provider_path="feature-wallet-impl/src/main/java/jp/co/soramitsu/wallet/impl/data/buyToken/MoonPayProvider.kt"
 provider_sha256="$(hash_stdin < "$ROOT/$provider_path")"
+# Re-pinned for coverage bug #17 (1251c180c): the redirect may also be exactly ExternalProvider.REDIRECT_URL_BASE
+# (fearless://buy-success). The widget URL stays unsigned, with the publishable key only and no walletAddress.
+# Re-pinned for the EEA purchase check before checkout. The URL builder and key handling are unchanged.
 [[ "$provider_sha256" == \
-  "43efc2ff4092d2b815e7dc25f70e1941e9aac5c169eb0ec21506a4f897c40c03" ]] ||
+  "771555d969751462c06ac99e243fceab29f6223b1721bdbaa633d80a2aa3f4d9" ]] ||
   fail "$provider_path differs from the reviewed publishable-key/manual-wallet implementation."
+# Re-pinned for FPBKGEN2 (05b432b9d): the record no longer stores its context, and the HKDF info and AAD domains are v2.
+# HMAC still derives only the passkey key-encryption key.
 pinned_prf_wrapper_sha256="$(hash_stdin < "$ROOT/$pinned_prf_wrapper_path")"
 [[ "$pinned_prf_wrapper_sha256" == \
-  "f8ba6e67165555f63f0c3baa2ab537cad6a8f69559a2ce1f1288bad6f392c44e" ]] ||
+  "6a5a7f05009ae082730f9621df2e6a72558372c5290f4db496247b18746a4067" ]] ||
   fail "$pinned_prf_wrapper_path differs from the exact pinned client-side passkey HKDF candidate."
 
 # The unchanged imported byte-array crypto API has no MoonPay role. Only its
 # exact reviewed bytes may bypass the generic HMAC spelling check.
 [[ "$(hash_stdin < "$ROOT/$pinned_runtime_hmac_path")" == "5a4af026fb2674bdcf1f8a71330c102b7f01fed295d6aaf4828faae9d764c3a6" ]] ||
   fail "$pinned_runtime_hmac_path differs from the exact reviewed runtime crypto import."
+
+# The wallet backup file derives its own encryption key from the user's passphrase or
+# YubiKey (PBKDF2 and HKDF). It has no MoonPay role, and is exempt only at these bytes.
+[[ "$(hash_stdin < "$ROOT/$pinned_file_backup_path")" == "7432f5235adfcc7c205ac153e5163ac9ccab93b0c396b4b1c5fdc1e8b81ce75b" ]] ||
+  fail "$pinned_file_backup_path differs from the exact reviewed backup key derivation."
 
 policy_inputs=()
 while IFS= read -r -d '' path; do
@@ -200,9 +213,13 @@ provider_block_sha256="$(
     LC_ALL=C tr -d '[:space:]' |
     hash_stdin
 )"
+# Re-pinned when Ramp left the list (it rejects the app's host token) and again when Coinbase did (its page needs a
+# sessionToken that only a server can request). Both files stay approved; registering either needs a new review.
+# Re-pinned again when the list began to leave MoonPay out of a build that has no publishable key: MoonPay's link
+# cannot be built without one. The key check is part of the pinned block, so taking it out needs a new review.
 [[ "$provider_block_sha256" == \
-  "f4e1455ff74af8ec5fae3003e4c80b4aa305ec50446330cd02511ef692db2d74" ]] ||
-  fail "The buy-provider registry differs from the exact Ramp/MoonPay/Coinbase allowlist."
+  "556c59aa314645893a0f73df5f682cc25c1094875033f48d72e4bd61c9d25819" ]] ||
+  fail "The buy-provider registry differs from the exact MoonPay-only list with its key check."
 
 echo \
   "[moonpay-client-policy] PASS: the exact reviewed public MoonPay flow and ${#policy_inputs[@]} tracked shipping source/build/workflow inputs contain no client signing material."

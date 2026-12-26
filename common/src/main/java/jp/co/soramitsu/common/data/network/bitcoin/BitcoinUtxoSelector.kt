@@ -1,5 +1,6 @@
 package jp.co.soramitsu.common.data.network.bitcoin
 
+import jp.co.soramitsu.common.utils.BitcoinKeyDerivation
 import java.lang.Math.addExact
 import kotlin.math.ceil
 
@@ -8,21 +9,22 @@ class BitcoinUtxoSelector {
         source: BitcoinUtxoSource,
         utxos: List<BitcoinEsploraUtxo>,
         network: BitcoinIndexerRoutes.Network = BitcoinIndexerRoutes.Network.Mainnet,
-        includeUnconfirmed: Boolean = false
+        includeUnconfirmed: Boolean = false,
+        includeWrapped: Boolean = false
     ): List<BitcoinSpendableUtxo> {
-        val address = try {
-            BitcoinIndexerRoutes.normalizeAddress(source.address, network)
-        } catch (_: BitcoinIndexerRoutes.BitcoinIndexerRouteException) {
-            throw BitcoinUtxoSelectionException(BitcoinUtxoSelectionException.Code.INVALID_SOURCE_ADDRESS)
-        }
-        source.derivationPath?.let(::validateDerivationPath)
+        val normalized = source.normalized(network, includeWrapped)
+        val address = normalized.address
+        val script = if (normalized.isWrapped) {
+            BitcoinPaymentAddress.decode(address, network).script.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        } else null
 
         return utxos
             .filter { includeUnconfirmed || it.status.confirmed }
             .map {
                 BitcoinSpendableUtxo(
                     address = address,
-                    derivationPath = source.derivationPath,
+                    derivationPath = normalized.derivationPath,
+                    scriptPubKey = script,
                     txid = it.txid,
                     valueSats = it.value,
                     vout = it.vout
@@ -30,15 +32,19 @@ class BitcoinUtxoSelector {
             }
     }
 
+    /** Selects the largest coins first, after one coin of each set of [requiredCoins] ([covering]). */
     fun select(
         amountSats: Long,
         changeAddress: String,
         feeRateSatPerVbyte: Double,
         maxInputs: Int = DEFAULT_MAX_INPUTS,
         network: BitcoinIndexerRoutes.Network = BitcoinIndexerRoutes.Network.Mainnet,
-        utxos: List<BitcoinSpendableUtxo>
+        utxos: List<BitcoinSpendableUtxo>,
+        recipientType: BitcoinPaymentAddress.Type = BitcoinPaymentAddress.Type.P2WPKH,
+        includeWrapped: Boolean = false,
+        requiredCoins: List<Set<BitcoinCoin>> = emptyList()
     ): BitcoinUtxoSelectionResult {
-        validateAmount(amountSats)
+        validateAmount(amountSats, recipientType.dustSats)
         val normalizedChangeAddress = try {
             BitcoinIndexerRoutes.normalizeAddress(changeAddress, network)
         } catch (_: BitcoinIndexerRoutes.BitcoinIndexerRouteException) {
@@ -46,11 +52,12 @@ class BitcoinUtxoSelector {
         }
         validateFeeRate(feeRateSatPerVbyte)
         validateMaxInputs(maxInputs)
-        val normalizedUtxos = normalizeUtxos(utxos)
+        val largestFirst = normalizeUtxos(utxos, network, includeWrapped).sortedWith(UTXO_ORDER)
+        val required = covering(requiredCoins, largestFirst)
         val selected = mutableListOf<BitcoinSpendableUtxo>()
         var total = 0L
 
-        for (utxo in normalizedUtxos.sortedWith(UTXO_ORDER)) {
+        for (utxo in required + (largestFirst - required.toSet())) {
             selected += utxo
             if (selected.size > maxInputs) {
                 throw BitcoinUtxoSelectionException(BitcoinUtxoSelectionException.Code.TOO_MANY_INPUTS_REQUIRED)
@@ -59,8 +66,9 @@ class BitcoinUtxoSelector {
             if (total > MAX_SATOSHI) {
                 throw BitcoinUtxoSelectionException(BitcoinUtxoSelectionException.Code.SATOSHI_OVERFLOW)
             }
+            if (selected.size < required.size) continue
 
-            val noChangeFee = estimateFee(selected.size, outputCount = 1, feeRateSatPerVbyte)
+            val noChangeFee = estimateFee(selected, outputCount = 1, feeRateSatPerVbyte, recipientType)
             val noChangeRemainder = total - amountSats - noChangeFee
 
             if (noChangeRemainder == 0L) {
@@ -75,7 +83,7 @@ class BitcoinUtxoSelector {
             }
 
             // Change is uneconomic when its extra output fee leaves less than the dust floor.
-            val withChangeFee = estimateFee(selected.size, outputCount = 2, feeRateSatPerVbyte)
+            val withChangeFee = estimateFee(selected, outputCount = 2, feeRateSatPerVbyte, recipientType)
             val maximumAbsorbable = BITCOIN_P2WPKH_DUST_SATS + withChangeFee - noChangeFee
             if (noChangeRemainder > 0 && noChangeRemainder < maximumAbsorbable) {
                 return BitcoinUtxoSelectionResult(
@@ -105,39 +113,65 @@ class BitcoinUtxoSelector {
         throw BitcoinUtxoSelectionException(BitcoinUtxoSelectionException.Code.INSUFFICIENT_FUNDS)
     }
 
-    /** Selects every confirmed eligible coin and computes an exact one-output send-max amount. */
+    /**
+     * The fewest coins found, the larger first, that together have one of each set of [requiredCoins]. A set with none
+     * among [largestFirst] refuses the payment.
+     */
+    private fun covering(requiredCoins: List<Set<BitcoinCoin>>, largestFirst: List<BitcoinSpendableUtxo>): List<BitcoinSpendableUtxo> {
+        val chosen = mutableListOf<BitcoinSpendableUtxo>()
+        var uncovered = requiredCoins
+        while (uncovered.isNotEmpty()) {
+            val next = largestFirst.maxByOrNull { utxo -> uncovered.count { utxo.coin in it } }?.takeIf { utxo -> uncovered.any { utxo.coin in it } }
+                ?: throw BitcoinUtxoSelectionException(BitcoinUtxoSelectionException.Code.REQUIRED_COIN_UNAVAILABLE)
+            chosen += next
+            uncovered = uncovered.filterNot { next.coin in it }
+        }
+        return chosen
+    }
+
+    /** Selects every confirmed eligible coin, one of each set of [requiredCoins] among them, and computes an exact one-output send-max amount. */
     fun sweep(
         utxos: List<BitcoinSpendableUtxo>,
         feeRateSatPerVbyte: Double,
-        maxInputs: Int = DEFAULT_MAX_INPUTS
+        maxInputs: Int = DEFAULT_MAX_INPUTS,
+        recipientType: BitcoinPaymentAddress.Type = BitcoinPaymentAddress.Type.P2WPKH,
+        network: BitcoinIndexerRoutes.Network = BitcoinIndexerRoutes.Network.Mainnet,
+        includeWrapped: Boolean = false,
+        requiredCoins: List<Set<BitcoinCoin>> = emptyList()
     ): BitcoinUtxoSelectionResult {
         validateFeeRate(feeRateSatPerVbyte)
         validateMaxInputs(maxInputs)
-        val selected = normalizeUtxos(utxos).sortedWith(UTXO_ORDER)
+        val selected = normalizeUtxos(utxos, network, includeWrapped).sortedWith(UTXO_ORDER)
+        covering(requiredCoins, selected)
         if (selected.size > maxInputs) {
             throw BitcoinUtxoSelectionException(BitcoinUtxoSelectionException.Code.TOO_MANY_INPUTS_REQUIRED)
         }
         val total = selected.fold(0L) { sum, coin -> safeAdd(sum, coin.valueSats) }
         if (total > MAX_SATOSHI) throw BitcoinUtxoSelectionException(BitcoinUtxoSelectionException.Code.SATOSHI_OVERFLOW)
-        val fee = estimateFee(selected.size, outputCount = 1, feeRateSatPerVbyte)
-        if (total - fee < BITCOIN_P2WPKH_DUST_SATS) {
+        val fee = estimateFee(selected, outputCount = 1, feeRateSatPerVbyte, recipientType)
+        if (total - fee < recipientType.dustSats) {
             throw BitcoinUtxoSelectionException(BitcoinUtxoSelectionException.Code.INSUFFICIENT_FUNDS)
         }
         return BitcoinUtxoSelectionResult(selected, total, fee, null, 0, 0)
     }
 
-    fun estimateP2wpkhTransactionVSize(inputCount: Int, outputCount: Int): Int {
-        if (inputCount <= 0) {
+    fun estimateP2wpkhTransactionVSize(inputCount: Int, outputCount: Int, wrappedInputCount: Int = 0): Int {
+        if (inputCount <= 0 || wrappedInputCount !in 0..inputCount) {
             throw BitcoinUtxoSelectionException(BitcoinUtxoSelectionException.Code.INVALID_INPUT_COUNT)
         }
         if (outputCount <= 0) {
             throw BitcoinUtxoSelectionException(BitcoinUtxoSelectionException.Code.INVALID_OUTPUT_COUNT)
         }
 
-        return TX_OVERHEAD_VBYTES + inputCount * P2WPKH_INPUT_VBYTES + outputCount * P2WPKH_OUTPUT_VBYTES
+        return TX_OVERHEAD_VBYTES + inputCount * P2WPKH_INPUT_VBYTES +
+            wrappedInputCount * WRAPPED_SCRIPT_SIG_BYTES + outputCount * P2WPKH_OUTPUT_VBYTES
     }
 
-    private fun normalizeUtxos(utxos: List<BitcoinSpendableUtxo>): List<BitcoinSpendableUtxo> {
+    private fun normalizeUtxos(
+        utxos: List<BitcoinSpendableUtxo>,
+        network: BitcoinIndexerRoutes.Network,
+        includeWrapped: Boolean
+    ): List<BitcoinSpendableUtxo> {
         if (utxos.isEmpty()) {
             throw BitcoinUtxoSelectionException(BitcoinUtxoSelectionException.Code.UTXOS_REQUIRED)
         }
@@ -155,7 +189,11 @@ class BitcoinUtxoSelector {
                 throw BitcoinUtxoSelectionException(BitcoinUtxoSelectionException.Code.INVALID_UTXO_VALUE)
             }
             utxo.scriptPubKey?.let(::validateScriptPubKey)
-            utxo.derivationPath?.let(::validateDerivationPath)
+            if (utxo.address != null) {
+                BitcoinUtxoSource(utxo.address, utxo.derivationPath).normalized(network, includeWrapped)
+            } else if (utxo.isWrapped || !validPath(utxo.derivationPath, network, wrapped = false)) {
+                throw BitcoinUtxoSelectionException(BitcoinUtxoSelectionException.Code.INVALID_DERIVATION_PATH)
+            }
 
             val outpoint = "$normalizedTxid:${utxo.vout}"
             if (!outpoints.add(outpoint)) {
@@ -166,11 +204,11 @@ class BitcoinUtxoSelector {
         }
     }
 
-    private fun validateAmount(amountSats: Long) {
+    private fun validateAmount(amountSats: Long, dust: Long) {
         if (amountSats <= 0 || amountSats > MAX_SATOSHI) {
             throw BitcoinUtxoSelectionException(BitcoinUtxoSelectionException.Code.INVALID_AMOUNT)
         }
-        if (amountSats < BITCOIN_P2WPKH_DUST_SATS) {
+        if (amountSats < dust) {
             throw BitcoinUtxoSelectionException(BitcoinUtxoSelectionException.Code.AMOUNT_BELOW_DUST)
         }
     }
@@ -193,14 +231,15 @@ class BitcoinUtxoSelector {
         }
     }
 
-    private fun validateDerivationPath(derivationPath: String) {
-        if (!DERIVATION_PATH.matches(derivationPath)) {
-            throw BitcoinUtxoSelectionException(BitcoinUtxoSelectionException.Code.INVALID_DERIVATION_PATH)
-        }
-    }
-
-    private fun estimateFee(inputCount: Int, outputCount: Int, feeRateSatPerVbyte: Double): Long {
-        val fee = ceil(estimateP2wpkhTransactionVSize(inputCount, outputCount) * feeRateSatPerVbyte)
+    private fun estimateFee(
+        selected: List<BitcoinSpendableUtxo>,
+        outputCount: Int,
+        feeRateSatPerVbyte: Double,
+        recipientType: BitcoinPaymentAddress.Type
+    ): Long {
+        val size = estimateP2wpkhTransactionVSize(selected.size, outputCount, selected.count { it.isWrapped }) +
+            recipientType.outputBytes - P2WPKH_OUTPUT_VBYTES
+        val fee = ceil(size * feeRateSatPerVbyte)
         if (!fee.isFinite() || fee <= 0 || fee > Long.MAX_VALUE) {
             throw BitcoinUtxoSelectionException(BitcoinUtxoSelectionException.Code.INVALID_FEE_RATE)
         }
@@ -223,10 +262,11 @@ class BitcoinUtxoSelector {
         const val MAX_SATOSHI = 2_100_000_000_000_000L
         private const val MAX_UINT32 = 0xffffffffL
         private const val P2WPKH_INPUT_VBYTES = 68
+        // P2SH-P2WPKH adds a one-byte push and the 22-byte witness program to scriptSig.
+        private const val WRAPPED_SCRIPT_SIG_BYTES = 23
         private const val P2WPKH_OUTPUT_VBYTES = 31
         private const val TX_OVERHEAD_VBYTES = 11
 
-        private val DERIVATION_PATH = Regex("^m(?:/\\d+'?)+$")
         private val SCRIPT_PUBKEY = Regex("^(?:[0-9a-fA-F]{2})+$")
         private val TXID = Regex("^[0-9a-f]{64}$", RegexOption.IGNORE_CASE)
         private val UTXO_ORDER = compareByDescending<BitcoinSpendableUtxo> { it.valueSats }
@@ -235,10 +275,38 @@ class BitcoinUtxoSelector {
     }
 }
 
+private fun validPath(path: String?, network: BitcoinIndexerRoutes.Network, wrapped: Boolean): Boolean {
+    if (path == null) return !wrapped
+    val keyNetwork = when (network) {
+        BitcoinIndexerRoutes.Network.Mainnet -> BitcoinKeyDerivation.Network.Mainnet
+        BitcoinIndexerRoutes.Network.Testnet -> BitcoinKeyDerivation.Network.Testnet
+    }
+    return BitcoinKeyDerivation.isSpendingPath(path, keyNetwork, wrapped)
+}
+
 data class BitcoinUtxoSource(
     val address: String,
     val derivationPath: String? = null
-)
+) {
+    internal val isWrapped get() = derivationPath?.startsWith("m/49'/") == true
+
+    /** Validate the path and consent before sending this address to any indexer. */
+    internal fun normalized(network: BitcoinIndexerRoutes.Network, includeWrapped: Boolean): BitcoinUtxoSource {
+        val decoded = try {
+            BitcoinPaymentAddress.decode(address, network)
+        } catch (_: IllegalArgumentException) {
+            throw BitcoinUtxoSelectionException(BitcoinUtxoSelectionException.Code.INVALID_SOURCE_ADDRESS)
+        }
+        val wrapped = decoded.type == BitcoinPaymentAddress.Type.P2SH
+        if (decoded.type != BitcoinPaymentAddress.Type.P2WPKH && !(includeWrapped && wrapped)) {
+            throw BitcoinUtxoSelectionException(BitcoinUtxoSelectionException.Code.INVALID_SOURCE_ADDRESS)
+        }
+        if (!validPath(derivationPath, network, wrapped)) {
+            throw BitcoinUtxoSelectionException(BitcoinUtxoSelectionException.Code.INVALID_DERIVATION_PATH)
+        }
+        return copy(address = decoded.address)
+    }
+}
 
 data class BitcoinSpendableUtxo(
     val address: String? = null,
@@ -247,7 +315,11 @@ data class BitcoinSpendableUtxo(
     val txid: String,
     val valueSats: Long,
     val vout: Long
-)
+) {
+    internal val isWrapped get() = derivationPath?.startsWith("m/49'/") == true
+
+    internal val coin get() = BitcoinCoin(txid.trim().lowercase(), vout)
+}
 
 data class BitcoinUtxoSelectionResult(
     val selectedUtxos: List<BitcoinSpendableUtxo>,
@@ -277,6 +349,9 @@ class BitcoinUtxoSelectionException(
         INVALID_TXID,
         INVALID_UTXO_VALUE,
         INVALID_VOUT,
+
+        /** A coin that the payment has to spend, so that an earlier one can't be mined beside it, is not offered. */
+        REQUIRED_COIN_UNAVAILABLE,
         SATOSHI_OVERFLOW,
         TOO_MANY_INPUTS_REQUIRED,
         UTXOS_REQUIRED

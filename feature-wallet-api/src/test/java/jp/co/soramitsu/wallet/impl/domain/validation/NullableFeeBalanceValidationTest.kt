@@ -47,7 +47,13 @@ class NullableFeeBalanceValidationTest {
     @Test fun actualAssetProducerPreservesMissingUnknownAndKnownBalances() = runBlocking {
         val accounts = mockk<AccountRepository> { coEvery { getSelectedMetaAccount() } returns mockk { every { id } returns 7 } }
         val repository = mockk<WalletRepository>()
-        val chain = mockk<Chain> { every { ecosystem } returns Ecosystem.Ethereum; every { minSupportedVersion } returns null }
+        // Address helpers read the chain ID and history API to tell native-key chains apart.
+        val chain = mockk<Chain> {
+            every { id } returns "ethereum-fee-test"
+            every { externalApi } returns null
+            every { ecosystem } returns Ecosystem.Ethereum
+            every { minSupportedVersion } returns null
+        }
         val configuration = mockk<jp.co.soramitsu.core.models.Asset>()
         var source: Asset? = null
         coEvery { repository.getAsset(7, any(), configuration, null) } answers { source }

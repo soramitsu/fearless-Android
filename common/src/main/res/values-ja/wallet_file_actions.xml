@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="wallet_file_create_action">暗号化バックアップを作成</string>
+    <string name="wallet_file_restore_action">暗号化バックアップから復元</string>
+    <string name="wallet_file_backup_pending">ウォレットを作成しました。今すぐバックアップするか、後でウォレット設定からバックアップできます。</string>
+    <string name="wallet_file_resume">暗号化バックアップを再開</string>
+    <string name="wallet_file_continue_without">バックアップせずに続行</string>
+</resources>

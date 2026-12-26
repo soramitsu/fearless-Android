@@ -1,5 +1,6 @@
 package jp.co.soramitsu.staking.impl.presentation.confirm
 
+import jp.co.soramitsu.staking.impl.presentation.common.StakingSeal
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.liveData
@@ -19,6 +20,7 @@ import jp.co.soramitsu.common.resources.ClipboardManager
 import jp.co.soramitsu.common.resources.ResourceManager
 import jp.co.soramitsu.common.utils.inBackground
 import jp.co.soramitsu.common.utils.requireException
+import jp.co.soramitsu.common.utils.requireValue
 import jp.co.soramitsu.common.validation.ValidationExecutor
 import jp.co.soramitsu.common.validation.progressConsumer
 import jp.co.soramitsu.feature_staking_impl.R
@@ -298,7 +300,7 @@ class ConfirmStakingViewModel @Inject constructor(
 
     private fun sendTransaction(setupStakingPayload: SetupStakingPayload) = launch {
         val setupResult = when (currentProcessState) {
-            is SetupStakingProcess.ReadyToSubmit.Stash -> {
+            is SetupStakingProcess.ReadyToSubmit.Stash -> StakingSeal.submit {
                 setupStakingInteractor.setupStaking(
                     controllerAddress = setupStakingPayload.controllerAddress,
                     validatorAccountIds = currentProcessState.payload.blockProducers.map(Validator::accountIdHex),
@@ -316,14 +318,14 @@ class ConfirmStakingViewModel @Inject constructor(
                     else -> 0
                 }
                 val accountAddress = (scenarioInteractor.stakingStateFlow().first() as StakingState.Parachain).accountAddress
-                setupStakingInteractor.setupStaking(collator, token.planksFromAmount(amount), delegationCount, accountAddress)
+                StakingSeal.submit { setupStakingInteractor.setupStaking(collator, token.planksFromAmount(amount), delegationCount, accountAddress) }
             }
         }
 
         _showNextProgress.value = false
 
         if (setupResult.isSuccess) {
-            showMessage(resourceManager.getString(R.string.common_transaction_submitted))
+            showMessage(resourceManager.getString(R.string.common_transaction_submitted), setupResult.requireValue())
 
             setupStakingSharedState.set(currentProcessState.finish())
 

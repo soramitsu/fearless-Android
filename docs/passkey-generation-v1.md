@@ -1,5 +1,7 @@
 # Immutable backup generation candidate
 
+> Superseded by [FPBKGEN2](passkey-generation-v2.md). The code no longer reads or writes FPBKGEN1, which stored the Google account name in the clear.
+
 This disabled storage primitive adds canonical FPBKGEN1 records and append-only Google Drive operations. It does not authenticate an owner, commit a server head, unwrap a key, decrypt a downloaded wallet or enable recovery. The legacy FPBKAEAD and FPBKWRP1 formats and storageKey/AAD remain unchanged; the random owner backupNamespace is a separate field.
 
 ## Canonical bytes

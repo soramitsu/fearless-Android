@@ -10,13 +10,15 @@ interface TransactionHistoryUi {
 
     sealed class State {
 
-        class Empty(val message: String? = null) : State()
+        /** [explorerOnly]: the history service has no data for this account, so [message] points to the explorer. */
+        class Empty(val message: String? = null, val explorerOnly: Boolean = false) : State()
 
         object EmptyProgress : State()
 
         object Refreshing : State()
 
-        class Data(val items: List<Any>) : State()
+        /** A bounded RPC scan may have more history even when this page has no matching rows. */
+        class Data(val items: List<Any>, val loadMore: (() -> Unit)? = null) : State()
     }
 
     sealed class SideEffect {

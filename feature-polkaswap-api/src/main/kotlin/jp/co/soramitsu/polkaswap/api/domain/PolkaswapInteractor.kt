@@ -46,7 +46,8 @@ interface PolkaswapInteractor {
         limit: BigInteger,
         filter: String,
         markets: List<String>,
-        desired: WithDesired
+        desired: WithDesired,
+        review: SwapScope
     ): Result<String>
 
     fun setChainId(chainId: ChainId?)

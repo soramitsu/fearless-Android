@@ -14,13 +14,17 @@ class PasskeyBackupGenerationFormatTest {
     private val format = PasskeyBackupGenerationFormat
 
     @Test
-    fun `independent Node vector preserves legacy envelope and wrapper and decrypts`() {
+    fun `independent Node vector is reproduced and decrypts`() {
         val generation = GenerationFixture.generation()
         val bytes = format.encode(generation)
-        assertEquals(785, bytes.size)
-        assertEquals("1c92b544dc25c687c202317d0e5747b5690a1056cf72e61d1dfab84c07c057a4", format.sha256(bytes))
+        assertEquals(527, bytes.size)
+        assertEquals("ca21af5ce35bba33ed6b523dfafc0b9b5f28a04391727c037c3f25773066b36b", format.sha256(bytes))
         assertArrayEquals(GenerationFixture.bytes, bytes)
-        val decoded = format.decode(bytes, generation.context, GenerationFixture.digest)
+        assertArrayEquals(
+            Base64.getUrlDecoder().decode(GenerationFixture.json["wrapperBase64Url"].asString),
+            PasskeyBackupCredentialKeyWrapper().encodeRecord(generation.wrappers.single())
+        )
+        val decoded = format.decode(bytes, generation.context, GenerationFixture.digest, GenerationFixture.wallet)
         assertArrayEquals(bytes, format.encode(decoded))
         assertArrayEquals(generation.envelope.encryptedPayload, decoded.envelope.encryptedPayload)
         val record = decoded.wrappers.single()
@@ -29,7 +33,7 @@ class PasskeyBackupGenerationFormatTest {
             assertArrayEquals(ByteArray(32) { 0x77 }, key)
             assertArrayEquals(
                 "cross-platform-passkey-backup".toByteArray(),
-                AesGcmPasskeyBackupEnvelopeCryptography().decrypt(decoded.envelope.encryptedPayload, decoded.envelope.envelopeMetadata(), key)
+                AesGcmPasskeyBackupEnvelopeCryptography().decrypt(decoded.envelope.encryptedPayload, decoded.envelope.metadata, key)
             )
         } finally {
             key.fill(0)
@@ -37,8 +41,45 @@ class PasskeyBackupGenerationFormatTest {
     }
 
     @Test
+    fun `a copy of the file names no Google account storage key or wallet`() {
+        val longName = "é".repeat(120) + "@example.com"
+        val files = listOf(GenerationFixture.bytes, format.encode(GenerationFixture.generation(credentials = 32)))
+        for (file in files) {
+            val text = String(file, Charsets.ISO_8859_1)
+            for (secret in listOf(GenerationFixture.json["v1AccountName"].asString, longName, "wallet-1234", "wallet-001")) {
+                val utf8 = String(secret.toByteArray(Charsets.UTF_8), Charsets.ISO_8859_1)
+                assertFalse("file contains $secret", text.contains(utf8))
+            }
+        }
+        // The v1 file the old encoder wrote, byte for byte, held all three.
+        val v1 = String(Base64.getUrlDecoder().decode(GenerationFixture.v1Json["encodedBase64Url"].asString), Charsets.ISO_8859_1)
+        listOf("alice@example.com", "wallet-1234", "wallet-001").forEach { assertTrue(v1.contains(it)) }
+    }
+
+    @Test
+    fun `the reader's wallet is bound by unwrap and decryption`() {
+        val bytes = GenerationFixture.bytes
+        val right = GenerationFixture.wallet
+        for (wrong in listOf(
+            PasskeyBackupExpectedWalletIdentity("wallet-9999", right.walletId, right.publicIdentitySha256),
+            PasskeyBackupExpectedWalletIdentity(right.storageKey, "wallet-009", right.publicIdentitySha256)
+        )) {
+            // The bytes name no wallet, so a wrong one still parses; it cannot open the key or the envelope.
+            val decoded = format.decode(bytes, GenerationFixture.context, GenerationFixture.digest, wrong)
+            assertArrayEquals(bytes, format.encode(decoded))
+            val record = decoded.wrappers.single()
+            fails { PasskeyBackupCredentialKeyWrapper().unwrap(record, ByteArray(32) { 0x66 }, record.context) }
+            fails {
+                AesGcmPasskeyBackupEnvelopeCryptography()
+                    .decrypt(decoded.envelope.encryptedPayload, decoded.envelope.metadata, ByteArray(32) { 0x77 })
+            }
+        }
+    }
+
+    @Test
     fun `digest and every expected context dimension are bound`() {
         val context = GenerationFixture.context
+        val wallet = GenerationFixture.wallet
         val otherId = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32) { 0x12 })
         for (other in listOf(
             context.copy(ownerSubject = "owner:$otherId"), context.copy(backupNamespace = "backup:$otherId"),
@@ -46,28 +87,45 @@ class PasskeyBackupGenerationFormatTest {
             context.copy(parentHeadSha256 = "bb".repeat(32)), context.copy(keyEpoch = 8),
             context.copy(storageAccountBinding = "bb".repeat(32))
         )) {
-            fails { format.decode(GenerationFixture.bytes, other, GenerationFixture.digest) }
+            fails { format.decode(GenerationFixture.bytes, other, GenerationFixture.digest, wallet) }
+            fails { format.requireCanonical(GenerationFixture.bytes, other, GenerationFixture.digest) }
         }
-        fails { format.decode(GenerationFixture.bytes, context, "00".repeat(32)) }
-        fails { format.decode(GenerationFixture.bytes, context, GenerationFixture.digest.uppercase()) }
+        fails { format.decode(GenerationFixture.bytes, context, "00".repeat(32), wallet) }
+        fails { format.decode(GenerationFixture.bytes, context, GenerationFixture.digest.uppercase(), wallet) }
     }
 
     @Test
     fun `all truncations trailing data oversized length and invalid UTF8 reject before use`() {
         val bytes = GenerationFixture.bytes
+        val wallet = GenerationFixture.wallet
         for (length in bytes.indices) {
             val truncated = bytes.copyOf(length)
-            fails { format.decode(truncated, GenerationFixture.context, format.sha256(truncated)) }
+            fails { format.decode(truncated, GenerationFixture.context, format.sha256(truncated), wallet) }
+            fails { format.requireCanonical(truncated, GenerationFixture.context, format.sha256(truncated)) }
         }
         val variants = listOf(
             bytes + 0,
             bytes.copyOf().also { it[0] = 0 },
-            bytes.copyOf().also { it[11] = 2 },
+            bytes.copyOf().also { it[11] = 1 },
             bytes.copyOf().also { ByteBuffer.wrap(it, 12, 4).putInt(Int.MAX_VALUE) },
             bytes.copyOf().also { it[16] = 0xff.toByte() },
+            bytes.copyOf().also { it[it.size - 136 + 11] = 1 },
             ByteArray(format.MAX_BYTES + 1)
         )
-        variants.forEach { fails { format.decode(it, GenerationFixture.context, format.sha256(it)) } }
+        variants.forEach {
+            fails { format.decode(it, GenerationFixture.context, format.sha256(it), wallet) }
+            fails { format.requireCanonical(it, GenerationFixture.context, format.sha256(it)) }
+        }
+    }
+
+    @Test
+    fun `an FPBKGEN1 file is refused`() {
+        val v1 = Base64.getUrlDecoder().decode(GenerationFixture.v1Json["encodedBase64Url"].asString)
+        val digest = GenerationFixture.v1Json["sha256"].asString
+        fails { format.decode(v1, GenerationFixture.context, digest, GenerationFixture.wallet) }
+        fails { format.requireCanonical(v1, GenerationFixture.context, digest) }
+        val v1Wrapper = Base64.getUrlDecoder().decode(GenerationFixture.v1Json["wrapperBase64Url"].asString)
+        fails { PasskeyBackupCredentialKeyWrapper().requireCanonicalRecord(v1Wrapper) }
     }
 
     @Test
@@ -80,7 +138,7 @@ class PasskeyBackupGenerationFormatTest {
             listOf(GenerationFixture.wrapper(GenerationFixture.json["credentialId"].asString, epoch = 1))
         )
         val firstBytes = format.encode(first)
-        assertEquals(genesis, format.decode(firstBytes, genesis, format.sha256(firstBytes)).context)
+        assertEquals(genesis, format.decode(firstBytes, genesis, format.sha256(firstBytes), GenerationFixture.wallet).context)
         listOf(-1L, 0L).forEach { epoch -> fails { context.copy(keyEpoch = epoch) } }
         fails { context.copy(parentHeadRevision = -1) }
         fails { context.copy(parentHeadRevision = 0) }
@@ -104,33 +162,34 @@ class PasskeyBackupGenerationFormatTest {
         fails { PasskeyBackupGeneration(one.context, one.envelope, emptyList()) }
         fails { PasskeyBackupGeneration(one.context.copy(keyEpoch = 8), one.envelope, one.wrappers) }
         fails { PasskeyBackupGeneration(one.context, one.envelope, List(33) { one.wrappers[0] }) }
+        val otherWallet = GenerationFixture.wrapper(
+            GenerationFixture.json["credentialId"].asString, testGenerationMetadata(storageKey = "wallet-9999")
+        )
+        fails { PasskeyBackupGeneration(one.context, one.envelope, listOf(otherWallet)) }
         val encoded = format.encode(two)
-        val entryBytes = 4 + 43 + 4 + 344
+        val entryBytes = 4 + 43 + 4 + 136
         val prefix = encoded.copyOfRange(0, encoded.size - entryBytes * 2)
         val first = encoded.copyOfRange(prefix.size, prefix.size + entryBytes)
         val last = encoded.copyOfRange(prefix.size + entryBytes, encoded.size)
         for (altered in listOf(prefix + last + first, prefix + first + first)) {
-            fails { format.decode(altered, one.context, format.sha256(altered)) }
+            fails { format.decode(altered, one.context, format.sha256(altered), GenerationFixture.wallet) }
+            fails { format.requireCanonical(altered, one.context, format.sha256(altered)) }
         }
     }
 
     @Test
-    fun `full legacy envelope and maximum wrapper list fit separate generation bound`() {
+    fun `full envelope and maximum wrapper list fit the generation bound`() {
         val one = GenerationFixture.generation()
-        val metadata = one.envelope.envelopeMetadata()
+        val metadata = one.envelope.metadata
         val plaintext = ByteArray(256 * 1024 - 44) { 1 }
         val envelope = AesGcmPasskeyBackupEnvelopeCryptography().encrypt(plaintext, metadata, ByteArray(32) { 0x77 })
-        val record = PasskeyBackupEncryptedPayload(
-            metadata.storageKey, metadata.walletId, metadata.accountName, metadata.createdAtMillis, envelope
+        val maximum = PasskeyBackupGeneration(
+            one.context, PasskeyBackupGenerationEnvelope(metadata, envelope), GenerationFixture.generation(credentials = 32).wrappers
         )
-        val wrappers = (1..32).map {
-            GenerationFixture.wrapper(Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32) { _ -> it.toByte() }))
-        }
-        val maximum = PasskeyBackupGeneration(one.context, record, wrappers)
         val encoded = format.encode(maximum)
         assertEquals(262_144, envelope.size)
         assertTrue(encoded.size > 262_144 && encoded.size <= 524_288)
-        val decoded = format.decode(encoded, one.context, format.sha256(encoded))
+        val decoded = format.decode(encoded, one.context, format.sha256(encoded), GenerationFixture.wallet)
         assertArrayEquals(envelope, decoded.envelope.encryptedPayload)
         assertEquals(32, decoded.wrappers.size)
         assertEquals(262_144, GoogleDriveHttpRequest("GET", "https://example.invalid").maxResponseBytes)
@@ -143,29 +202,9 @@ class PasskeyBackupGenerationFormatTest {
         assertFalse(format.storageAccountBinding("other-subject") == GenerationFixture.context.storageAccountBinding)
         fails { format.storageAccountBinding("alice@example.com") }
         assertFalse(GenerationFixture.context.toString().contains("owner:"))
-        assertFalse(GenerationFixture.generation().toString().contains("alice"))
-    }
-
-    @Test
-    fun `long original Unicode email stays in bundle and malformed surrogate cannot encode`() {
-        for (account in listOf("é".repeat(120) + "@example.com", "\uD800@example.com")) {
-            val metadata = testEnvelopeMetadata(accountName = account)
-            val encrypted = AesGcmPasskeyBackupEnvelopeCryptography().encrypt(
-                "fixture".toByteArray(), metadata, ByteArray(32) { 0x77 }
-            )
-            val payload = PasskeyBackupEncryptedPayload(
-                metadata.storageKey, metadata.walletId, account, metadata.createdAtMillis, encrypted
-            )
-            val generation = PasskeyBackupGeneration(
-                GenerationFixture.context, payload,
-                listOf(GenerationFixture.wrapper(GenerationFixture.json["credentialId"].asString, metadata))
-            )
-            if (account.startsWith("é")) {
-                val bytes = format.encode(generation)
-                assertEquals(account, format.decode(bytes, generation.context, format.sha256(bytes)).envelope.accountName)
-            } else {
-                fails { format.encode(generation) }
-            }
+        val generation = GenerationFixture.generation()
+        for (described in listOf(generation, generation.envelope, generation.envelope.metadata, generation.wrappers.single())) {
+            assertFalse(described.toString().contains("wallet-"))
         }
     }
 
@@ -173,8 +212,8 @@ class PasskeyBackupGenerationFormatTest {
 }
 
 internal object GenerationFixture {
-    val json: JsonObject = requireNotNull(javaClass.getResourceAsStream("/passkey-generation-v1.json"))
-        .bufferedReader().use { JsonParser.parseReader(it).asJsonObject }
+    val json: JsonObject = load("/passkey-generation-v2.json")
+    val v1Json: JsonObject = load("/passkey-generation-v1.json")
     val bytes: ByteArray get() = Base64.getUrlDecoder().decode(json["encodedBase64Url"].asString)
     val digest: String get() = json["sha256"].asString
     val context: PasskeyBackupGeneration.Context get() = json["context"].asJsonObject.let {
@@ -184,18 +223,31 @@ internal object GenerationFixture {
             it["keyEpoch"].asString.toLong(), it["storageAccountBinding"].asString
         )
     }
-    fun generation(): PasskeyBackupGeneration {
-        val metadata = testEnvelopeMetadata()
-        val record = PasskeyBackupEncryptedPayload(
-            metadata.storageKey, metadata.walletId, metadata.accountName, metadata.createdAtMillis,
-            Base64.getUrlDecoder().decode(json["envelopeBase64Url"].asString)
-        )
-        return PasskeyBackupGeneration(context, record, listOf(wrapper(json["credentialId"].asString)))
+    val wallet: PasskeyBackupExpectedWalletIdentity get() = json["wallet"].asJsonObject.let {
+        PasskeyBackupExpectedWalletIdentity(it["storageKey"].asString, it["walletId"].asString, "b".repeat(64))
     }
+    val metadata: PasskeyBackupGenerationEnvelopeMetadata get() = PasskeyBackupGenerationEnvelopeMetadata(
+        wallet.storageKey, wallet.walletId, json["createdAtMillis"].asString.toLong(), json["schemaVersion"].asInt
+    )
+
+    /** The vector's generation, or one whose [credentials] wrappers use IDs of 32 repeated bytes 1, 2, .... */
+    fun generation(credentials: Int = 0): PasskeyBackupGeneration {
+        val payload = Base64.getUrlDecoder().decode(json["envelopeBase64Url"].asString)
+        val envelope = PasskeyBackupGenerationEnvelope(metadata, payload)
+        val wrappers = if (credentials == 0) {
+            listOf(wrapper(json["credentialId"].asString))
+        } else {
+            (1..credentials).map { wrapper(identifier(it)) }
+        }
+        return PasskeyBackupGeneration(context, envelope, wrappers)
+    }
+
+    private fun identifier(fill: Int): String =
+        Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32) { fill.toByte() })
 
     fun wrapper(
         credential: String,
-        metadata: PasskeyBackupEnvelopeMetadata = testEnvelopeMetadata(),
+        metadata: PasskeyBackupGenerationEnvelopeMetadata = this.metadata,
         epoch: Long = context.keyEpoch
     ): PasskeyBackupCredentialKeyWrapperRecord {
         val wrapperContext = PasskeyBackupKeyWrapperContext(context.ownerSubject, credential, epoch, metadata)
@@ -204,4 +256,7 @@ internal object GenerationFixture {
             ByteArray(32) { 0x44 }, ByteArray(12) { 0x55 }, wrapperContext
         )
     }
+
+    private fun load(name: String): JsonObject = requireNotNull(javaClass.getResourceAsStream(name))
+        .bufferedReader().use { JsonParser.parseReader(it).asJsonObject }
 }

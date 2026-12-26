@@ -21,7 +21,10 @@ interface BitcoinIndexerApi {
     suspend fun getFeeEstimates(@Url url: String): Map<String, Double>
 
     @GET
-    suspend fun getTransactionStatus(@Url url: String): BitcoinEsploraTxStatus
+    suspend fun getTransaction(@Url url: String): BitcoinEsploraTransaction
+
+    @GET
+    suspend fun getOutspend(@Url url: String): BitcoinEsploraOutspend
 
     @Headers("Content-Type: text/plain")
     @POST

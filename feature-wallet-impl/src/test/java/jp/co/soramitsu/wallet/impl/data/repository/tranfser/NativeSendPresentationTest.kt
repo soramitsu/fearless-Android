@@ -44,12 +44,36 @@ class NativeSendPresentationTest {
         assertThrows(NativeSendException::class.java) { NativeSendDraftGuard.requireCurrent(draft, 1) }
     }
 
+    @Test fun `a payment that nobody can verify is named in the text that a screen has to show`() {
+        val resources = io.mockk.mockk<jp.co.soramitsu.common.resources.ResourceManager>()
+        io.mockk.every { resources.getString(any()) } returns "text"
+        val hash = "a".repeat(64)
+        val unverified = setOf(NativeSendException.Code.PAYMENT_UNVERIFIED, NativeSendException.Code.PRIOR_PAYMENT_UNVERIFIED,
+            NativeSendException.Code.PAYMENT_DROPPED, NativeSendException.Code.PRIOR_PAYMENT_DROPPED)
+        for (code in NativeSendException.Code.entries) {
+            assertEquals(code.name, if (code in unverified) "text\n\n$hash" else "text", NativeSendError.display(NativeSendException(code, hash), resources).message)
+        }
+    }
+
     @Test fun `typed failures use actionable copy and never show provider payloads`() {
         assertEquals(R.string.send_existing_pending, NativeSendError.message(NativeSendException(NativeSendException.Code.PAYMENT_PENDING)))
         assertEquals(R.string.send_bitcoin_dust, NativeSendError.message(BitcoinUtxoSelectionException(BitcoinUtxoSelectionException.Code.AMOUNT_BELOW_DUST)))
         assertEquals(R.string.send_bitcoin_address_help, NativeSendError.message(BitcoinSendPlannerException(BitcoinSendPlannerException.Code.INVALID_RECIPIENT_ADDRESS)))
         assertEquals(R.string.send_solana_rent, NativeSendError.message(SolanaAccountPreflightException(SolanaAccountPreflightException.Code.SENDER_BELOW_RENT)))
         assertEquals(R.string.send_review_changed, NativeSendError.message(SolanaPaymentQuoteException(SolanaPaymentQuoteException.Code.BLOCKHASH_EXPIRED)))
+        assertEquals(R.string.send_solana_token2022_unsupported, NativeSendError.message(SolanaPaymentQuoteException(SolanaPaymentQuoteException.Code.UNSUPPORTED_TOKEN)))
+        // A release only claims that nothing left the wallet when the expiry was recent enough to show it.
+        assertEquals(R.string.send_solana_not_sent, NativeSendError.message(NativeSendException(NativeSendException.Code.PAYMENT_NOT_SENT)))
+        assertEquals(R.string.send_solana_refused, NativeSendError.message(NativeSendException(NativeSendException.Code.PAYMENT_REFUSED)))
+        assertEquals(R.string.send_solana_expired_not_sent, NativeSendError.message(NativeSendException(NativeSendException.Code.PAYMENT_EXPIRED)))
+        assertEquals(R.string.send_solana_payment_unverified, NativeSendError.message(NativeSendException(NativeSendException.Code.PAYMENT_UNVERIFIED)))
+        assertEquals(R.string.send_solana_prior_expired, NativeSendError.message(NativeSendException(NativeSendException.Code.PRIOR_PAYMENT_EXPIRED)))
+        assertEquals(R.string.send_solana_prior_unverified, NativeSendError.message(NativeSendException(NativeSendException.Code.PRIOR_PAYMENT_UNVERIFIED)))
+        assertEquals(R.string.send_bitcoin_replaced, NativeSendError.message(NativeSendException(NativeSendException.Code.PAYMENT_REPLACED)))
+        assertEquals(R.string.send_bitcoin_prior_replaced, NativeSendError.message(NativeSendException(NativeSendException.Code.PRIOR_PAYMENT_REPLACED)))
+        assertEquals(R.string.send_bitcoin_dropped, NativeSendError.message(NativeSendException(NativeSendException.Code.PAYMENT_DROPPED)))
+        assertEquals(R.string.send_bitcoin_prior_dropped, NativeSendError.message(NativeSendException(NativeSendException.Code.PRIOR_PAYMENT_DROPPED)))
+        assertEquals(R.string.send_bitcoin_coin_unavailable, NativeSendError.message(BitcoinUtxoSelectionException(BitcoinUtxoSelectionException.Code.REQUIRED_COIN_UNAVAILABLE)))
         assertEquals(R.string.send_storage_unavailable, NativeSendError.message(WalletSendJournalException(WalletSendJournalException.Code.CORRUPT_RECORD)))
         assertEquals(R.string.fee_calculation_error, NativeSendError.message(IllegalArgumentException("untrusted provider text")))
         // Every declared protocol code has a safe resource mapping, including future generic failures.

@@ -4,7 +4,6 @@ import android.util.Base64
 import jp.co.soramitsu.common.data.network.ton.AccountStatus
 import jp.co.soramitsu.common.data.network.ton.TonAccountData
 import jp.co.soramitsu.common.utils.Punycode
-import jp.co.soramitsu.fearless_utils.extensions.toHexString
 import org.ton.bigint.BigInt
 import org.ton.block.AddrStd
 import org.ton.block.Coins
@@ -15,7 +14,6 @@ import org.ton.cell.Cell
 import org.ton.cell.CellBuilder
 import org.ton.cell.CellBuilder.Companion.beginCell
 import org.ton.cell.CellSlice
-import org.ton.crypto.SecureRandom
 import org.ton.tlb.loadTlb
 import java.math.BigInteger
 import kotlin.math.floor
@@ -135,7 +133,7 @@ fun AddrStd.isBounceable(): Boolean {
     return toString(userFriendly = true).isBounceable()
 }
 fun String.isBounceable(): Boolean {
-    return startsWith("0:") || startsWith("E")
+    return contains(':') || startsWith("E") || startsWith("k")
 }
 
 
@@ -171,34 +169,43 @@ fun CellSlice.loadOpCode(): TONOpCode {
 }
 
 fun isBounce(query: String, account: TonAccountData): Boolean {
-    if (account.status != AccountStatus.active && query.startsWith("EQ")) {
-        return false
-    }
-    val bounce = query.startsWith("EQ") || !query.startsWith("U")
-    if (!query.isValidTonAddress()) {
-        return !account.isWallet
-    }
-    return bounce
+    if (!query.isValidTonAddress(testnet = true)) return !account.isWallet
+    return query.isBounceable() || account.status == AccountStatus.active || account.status == AccountStatus.frozen
 }
 
-fun String.isValidTonAddress(): Boolean {
-    return try {
-        AddrStd(this)
-        true
-    } catch (e: Exception) {
-        false
-    }
+private val tonRawAddress = Regex("^-?[0-9]+:[0-9a-fA-F]{64}$")
+private const val TON_FRIENDLY_LENGTH = 48
+
+/** Validate the checksum and network flag before AddrStd strips the friendly address flags. */
+fun String.isValidTonAddress(testnet: Boolean): Boolean {
+    return runCatching {
+        if (tonRawAddress.matches(this)) {
+            AddrStd(this)
+            return@runCatching true
+        }
+        if (length != TON_FRIENDLY_LENGTH) return@runCatching false
+        val testOnly = startsWith("k") || startsWith("0")
+        if (testOnly && !testnet) return@runCatching false
+        val normalized = replace('+', '-').replace('/', '_')
+        val address = AddrStd(normalized)
+        address.toString(userFriendly = true, urlSafe = true, bounceable = isBounceable(), testOnly = testOnly) == normalized
+    }.getOrDefault(false)
 }
 
+/**
+ * A random unsigned 64-bit query_id for a jetton transfer. Until 4.3.2 this parsed a "0x"-prefixed hex string,
+ * which BigInteger rejects, so every transfer fell back to query_id 0.
+ */
 fun newWalletQueryId(): BigInteger {
     return try {
-        val randomBytes = SecureRandom.nextBytes(8)
-        val hexString = randomBytes.toHexString(true)
-        BigInteger(hexString, 16)
+        val randomBytes = ByteArray(QUERY_ID_BYTES).also(java.security.SecureRandom()::nextBytes)
+        BigInteger(1, randomBytes)
     } catch (e: Throwable) {
         BigInteger.ZERO
     }
 }
+
+private const val QUERY_ID_BYTES = 8
 
 fun getCommentForwardPayload(
     comment: String?
@@ -285,18 +292,6 @@ fun CellSlice.loadCoins(): Coins {
 fun CellBuilder.storeOpCode(opCode: TONOpCode) = apply {
     storeUInt(opCode.code, 32)
 }
-
-fun CellBuilder.storeSeqAndValidUntil(seqNo: Int, validUntil: Long) = apply {
-    if (seqNo == 0) {
-        for (i in 0 until 32) {
-            storeBit(true)
-        }
-    } else {
-        storeUInt(validUntil, 32)
-    }
-    storeUInt(seqNo, 32)
-}
-
 
 fun CellBuilder.storeQueryId(value: BigInteger) = apply {
     storeUInt(value, 64)

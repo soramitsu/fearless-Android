@@ -69,6 +69,8 @@ unsigned_environment=(
   CI=true
   ANDROID_UNSIGNED_RELEASE_BUILD=true
   RELEASE_COMMIT="$source_commit"
+  # A release artifact needs the publishable buy key (scripts/test-android-release-moonpay-key.sh).
+  MOONPAY_PRODUCTION_PUBLIC_KEY=pk_live_ci_stub
 )
 
 positive_count=0

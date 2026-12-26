@@ -47,8 +47,7 @@ class PolkaswapMutationKillSwitchContractTest {
             "chainRegistry.getRuntimeOrNull(chainId)",
             "moduleOrNull(required.pallet)?.calls?.get(required.call)",
             "accountRepository.getSelectedMetaAccount()",
-            "getChainAccountSecrets",
-            "getSubstrateSecrets",
+            "hasSigningMaterial",
             "expectedIdentity == null || identity == expectedIdentity",
             "chain.assets.singleOrNull { it.currencyId == currencyId }",
             "canonical.precision == requested.precision",
@@ -65,9 +64,18 @@ class PolkaswapMutationKillSwitchContractTest {
     }
 
     private fun assertSwapSubmissionBoundaryIsValidated(source: String) {
-        val submit = source.indexOf("extrinsicService.submitExtrinsic")
+        val submits = source.indicesOf("extrinsicService.submitTrackedExtrinsicForWallet")
+        assertTrue("Only the tracked swap boundary may send", submits.size == 1 && "extrinsicService.submitExtrinsic" !in source)
+        val submit = submits.single()
         val validatorDefinition = source.indexOf("private suspend fun validateSwapSubmission")
-        val gate = source.indexOf("check(featureToggleStore.polkaswapMutationsEnabled)", validatorDefinition)
+        val gate = source.indexOf("requireSwapEnabled()", validatorDefinition)
+        val authorizer = source.indexOf("private fun authorization(")
+        assertTrue(
+            "The tracked output guard must recheck the kill switch",
+            authorizer > submit && source.indexOf("requireSwapEnabled()", authorizer) in authorizer until validatorDefinition &&
+                "check(featureToggleStore.polkaswapMutationsEnabled)" in source &&
+                "authorize = ::authorization" in source && "tracking = tracking" in source
+        )
         val validationCallsBeforeSubmit = source.substring(0, submit).indicesOf("validateSwapSubmission(")
 
         assertTrue("Swap must have one final extrinsic boundary", submit >= 0)

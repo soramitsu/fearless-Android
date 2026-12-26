@@ -1,6 +1,8 @@
 package jp.co.soramitsu.runtime.multiNetwork.chain
 
 import jp.co.soramitsu.common.resources.ContextManager
+import jp.co.soramitsu.runtime.BuildConfig
+import jp.co.soramitsu.coredb.model.chain.OfflineFileChain
 import jp.co.soramitsu.coredb.dao.AssetDao
 import jp.co.soramitsu.coredb.dao.ChainDao
 import jp.co.soramitsu.coredb.dao.MetaAccountDao
@@ -24,6 +26,7 @@ class ChainSyncService(
     private val metaAccountDao: MetaAccountDao,
     private val assetsDao: AssetDao,
     private val contextManager: ContextManager,
+    private val nodeUrlPolicy: RemoteNodeUrlPolicy = RemoteNodeUrlPolicy.forBuild(BuildConfig.DEBUG),
     private val logger: (String) -> Unit = {}
 ) : XcmDiscoverySnapshotProvider {
 
@@ -49,7 +52,7 @@ class ChainSyncService(
         val fetchedChains = try {
             val fetched = chainFetcher.getChains()
             require(fetched.map { it.chainId }.toSet().size == fetched.size) { "Remote catalog parent identity is ambiguous" }
-            val enabled = fetched.filter { !it.disabled }
+            val enabled = fetched.filter { !it.disabled && it.chainId?.startsWith(OfflineFileChain.PREFIX) != true && it.ecosystem != OfflineFileChain.ECOSYSTEM }
             val (supported, unsupported) = enabled.partition { operationalEcosystemOrNull(it.ecosystem) != null }
             // Retain unambiguous unsupported observations even if another supported entry cannot map.
             // The offline fallback then preserves cached rows but still quarantines these exact IDs.
@@ -63,16 +66,18 @@ class ChainSyncService(
         }
         val accountChainIds = metaAccountDao.getJoinedMetaAccountsInfo()
             .flatMap { account -> account.chainAccounts.map { it.chainId } }
+        val recoveryNetworkIds = if (accountChainIds.any { it.startsWith(OfflineFileChain.PREFIX) }) metaAccountDao.offlineFileNetworkIds() else emptyList()
         val operation = dao.endpointMutationLane.admitCatalogReplacement()
         var remoteChains: List<Chain> = emptyList()
         var nativeIds: Set<String> = emptySet()
         var catalogSize = 0
+        val tonChains = tonWalletChains()
         val assetsToAdd = dao.replaceCatalog(operation) { freshLocal ->
             // Both fallback data and removals come from this transaction's fresh snapshot.
             // Network fetch and account reads have already finished outside the writer lane.
-            val preservedIds = freshLocal.map { it.chain.id } + accountChainIds + fetchedChains.orEmpty().map(Chain::id) +
+            val preservedIds = freshLocal.map { it.chain.id } + accountChainIds + recoveryNetworkIds + fetchedChains.orEmpty().map(Chain::id) +
                 unsupportedEcosystems.keys + malformedIds
-            val nativeChains = nativeWalletChains(preservedIds.toSet())
+            val nativeChains = nativeWalletChains(preservedIds.toSet()) + tonChains
             nativeIds = nativeChains.map(Chain::id).toSet()
             // Cached operational metadata can omit oversized values or contain unknown cached enums.
             // Keep it out of the domain round trip and preserve its stored catalog rows as a unit.
@@ -93,9 +98,13 @@ class ChainSyncService(
                 unsupportedEcosystemOverrides = unsupportedOverrides)
         }
         val remoteMapping = remoteChains.associateBy(Chain::id)
+        // A wallet restored after the catalog was cached can have a TON key but no balance
+        // rows. Receive works offline. INSERT OR IGNORE keeps existing balances and preferences.
+        val tonAssets = tonChains.flatMap { mapChainToChainLocal(it).assets }
+        val assetsToEnsure = (assetsToAdd + tonAssets).distinctBy { it.chainId to it.id }
         val newLocalAssets = metaAccountDao.getJoinedMetaAccountsInfo().flatMap { accountInfo ->
             val metaAccount = accountInfo.metaAccount
-            assetsToAdd.mapNotNull { asset ->
+            assetsToEnsure.mapNotNull { asset ->
                 val chain = remoteMapping[asset.chainId] ?: return@mapNotNull null
                 val chainAccount = accountInfo.chainAccounts.firstOrNull { it.chainId == chain.id }
                 val native = chain.isUniversalWalletBitcoin() || chain.isUniversalWalletSolana() || chain.isUniversalWalletIroha()
@@ -117,7 +126,7 @@ class ChainSyncService(
     // One malformed catalog entry (a missing name or address prefix, say) must not stop every chain from syncing:
     // it is skipped and logged, and the caller keeps its cached catalog row as it was.
     private fun ChainRemote.toChainOrSkip(malformedIds: MutableSet<String>): Chain? = try {
-        toChain()
+        withAdmittedNodes().toChain()
     } catch (failure: CancellationException) {
         throw failure
     } catch (failure: Exception) {
@@ -126,5 +135,16 @@ class ChainSyncService(
         id?.let(malformedIds::add)
         logger("skipped malformed remote chain $id: ${failure.message}")
         null
+    }
+
+    // Nodes the build may not connect to are dropped. A chain left without any is malformed: its cached row stays.
+    private fun ChainRemote.withAdmittedNodes(): ChainRemote {
+        val listed = nodes ?: return this
+        val ecosystem = requireNotNull(operationalEcosystemOrNull(ecosystem)) { "Unsupported chain ecosystem" }
+        val admitted = listed.filter { nodeUrlPolicy.admits(it.url, ecosystem) }
+        if (admitted.size == listed.size) return this
+        logger("dropped ${listed.size - admitted.size} node(s) of remote chain $chainId: not an encrypted endpoint")
+        require(admitted.isNotEmpty() || listed.isEmpty()) { "Remote chain $chainId has no encrypted node" }
+        return copy(nodes = admitted)
     }
 }

@@ -67,13 +67,13 @@ object JsonBuilder {
     fun connectEventSuccess(
         tonPublicKey: ByteArray,
         proof: TONProof.Result?,
-        proofError: BridgeError?
+        proofError: BridgeError?,
+        isTestnet: Boolean = false
     ): JSONObject {
         val senderSmartContract = V4R2WalletContract(tonPublicKey)
         val stateInit = senderSmartContract.stateInitCell().base64()
         val tonAddressItemReply = JSONObject()
         tonAddressItemReply.put("name", "ton_addr")
-        val isTestnet = false // to do remove from release
         tonAddressItemReply.put("address", tonPublicKey.tonAccountId(isTestnet))
         val network = if (isTestnet) "-3" else "-239"
         tonAddressItemReply.put("network", network)

@@ -14,10 +14,6 @@
         "type": "subsquid",
         "url": "https://squid.subsquid.io/fearless-polkadot/v/v3/graphql"
       },
-      "crowdloans": {
-        "type": "github",
-        "url": "https://raw.githubusercontent.com/soramitsu/fearless-Android/master/remote-config/production/crowdloan/polkadot.json"
-      },
       "explorers": [
         {
           "type": "subscan",
@@ -250,10 +246,6 @@
     "name": "Westend",
     "ecosystem": "substrate",
     "externalApi": {
-      "crowdloans": {
-        "type": "github",
-        "url": "https://raw.githubusercontent.com/soramitsu/fearless-Android/master/remote-config/production/crowdloan/westend.json"
-      },
       "explorers": [
         {
           "type": "subscan",
@@ -1242,12 +1234,12 @@
     },
     "nodes": [
       {
-        "url": "wss://api-karura.dwellir.com",
-        "name": "Dwellir node"
+        "url": "wss://karura-rpc-0.aca-api.network",
+        "name": "Acala Foundation 0 node"
       },
       {
-        "url": "wss://karura.polkawallet.io",
-        "name": "Polkawallet node"
+        "name": "Dwellir node",
+        "url": "wss://karura-rpc.n.dwellir.com"
       }
     ],
     "icon": "https://raw.githubusercontent.com/soramitsu/fearless-Android/master/remote-config/assets/icons/chains/white/Karura.svg",
@@ -6218,7 +6210,7 @@
       },
       {
         "isUtility": false,
-        "id": "0x40FD72257597aA14C7231A7B1aaa29Fce868F677",
+        "id": "0x1D03EbBd6bE00B805702dDe42313dcF44aC1a6Eb",
         "name": "sora",
         "symbol": "xor",
         "precision": 18,
@@ -7468,7 +7460,7 @@
     ]
   },
   {
-    "disabled": false,
+    "disabled": true,
     "chainId": "7001",
     "rank": 14,
     "name": "ZetaChain Testnet",
@@ -8599,7 +8591,7 @@
     "externalApi": {
       "history": {
         "type": "ton",
-        "url": "https://ti.soramitsu.io"
+        "url": "https://testnet.tonapi.io"
       },
       "explorers": [
         {
@@ -8608,7 +8600,7 @@
             "tonAccount",
             "tonTransaction"
           ],
-          "url": "https://tonviewer.com/{type}/{value}"
+          "url": "https://testnet.tonviewer.com/{type}/{value}"
         }
       ]
     },
@@ -8619,7 +8611,6 @@
         "name": "toncoin",
         "symbol": "ton",
         "precision": 9,
-        "priceId": "the-open-network",
         "icon": "https://raw.githubusercontent.com/soramitsu/fearless-Android/master/remote-config/assets/icons/tokens/coloured/TON.svg",
         "color": "0098EA",
         "tonType": "normal"
@@ -8628,7 +8619,7 @@
     "nodes": [
       {
         "url": "https://testnet.tonapi.io",
-        "name": "Keeper api testnet"
+        "name": "TON API Testnet"
       }
     ],
     "icon": "https://raw.githubusercontent.com/soramitsu/fearless-Android/master/remote-config/assets/icons/tokens/coloured/TON.svg",

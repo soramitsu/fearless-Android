@@ -10,16 +10,20 @@ import java.nio.charset.CodingErrorAction
 import java.security.MessageDigest
 import java.util.Base64
 
-/** Canonical FPBKGEN1 bytes. Digest/context validation does not unwrap a key or decrypt a backup. */
+/**
+ * Canonical FPBKGEN2 bytes. They hold no Google account name, storage key or wallet ID: a reader
+ * supplies the wallet from its authenticated head. Digest/context validation does not unwrap a key
+ * or decrypt a backup.
+ */
 object PasskeyBackupGenerationFormat {
     const val MAX_BYTES = 512 * 1024
-    private const val VERSION = 1
+    private const val VERSION = 2
     private const val HEX_RADIX = 16
     private const val IDENTIFIER_BYTES = 32
     private const val SHA256_HEX_LENGTH = 64
     private const val MAX_STRING_BYTES = 2048
     private const val MAX_WRAPPER_BYTES = 8192
-    private val MAGIC = "FPBKGEN1".toByteArray(Charsets.US_ASCII)
+    private val MAGIC = "FPBKGEN2".toByteArray(Charsets.US_ASCII)
     private val HEX = Regex("^[0-9a-f]{64}$")
     private val ID = Regex("^[A-Za-z0-9_-]{43}$")
 
@@ -29,13 +33,10 @@ object PasskeyBackupGenerationFormat {
             data.write(MAGIC)
             data.writeInt(VERSION)
             data.writeContext(generation.context)
-            val record = generation.envelope
-            data.writeText(record.storageKey)
-            data.writeText(record.walletId)
-            data.writeText(record.accountName)
-            data.writeLong(record.createdAtMillis)
-            data.writeInt(record.schemaVersion)
-            data.writeBytesWithLength(record.encryptedPayload)
+            val envelope = generation.envelope
+            data.writeLong(envelope.metadata.createdAtMillis)
+            data.writeInt(envelope.metadata.schemaVersion)
+            data.writeBytesWithLength(envelope.encryptedPayload)
             data.writeInt(generation.wrappers.size)
             val wrapper = PasskeyBackupCredentialKeyWrapper()
             generation.wrappers.forEach {
@@ -46,12 +47,56 @@ object PasskeyBackupGenerationFormat {
         return output.toByteArray().also { require(it.size <= MAX_BYTES) { "Generation is too large" } }
     }
 
-    /** Caller must obtain both expected values from its authenticated head or durable candidate journal. */
-    fun decode(
+    /**
+     * Checks exact canonical bytes against a context and digest. The bytes name no wallet, so the
+     * check needs none; a platform-local journal uses it before it holds a wallet identity.
+     */
+    fun requireCanonical(
         encoded: ByteArray,
         expectedContext: PasskeyBackupGeneration.Context,
         expectedSha256: String
+    ) {
+        parse(encoded, expectedContext, expectedSha256)
+    }
+
+    /**
+     * Caller must obtain the context and digest from its authenticated head or durable candidate
+     * journal, and [expectedWallet] from that head or its own expected wallet. A wrong wallet still
+     * decodes; it fails at unwrap and decryption, which bind it.
+     */
+    fun decode(
+        encoded: ByteArray,
+        expectedContext: PasskeyBackupGeneration.Context,
+        expectedSha256: String,
+        expectedWallet: PasskeyBackupExpectedWalletIdentity
     ): PasskeyBackupGeneration {
+        val parsed = parse(encoded, expectedContext, expectedSha256)
+        val metadata = PasskeyBackupGenerationEnvelopeMetadata(
+            expectedWallet.storageKey, expectedWallet.walletId, parsed.createdAtMillis, parsed.schemaVersion
+        )
+        val codec = PasskeyBackupCredentialKeyWrapper()
+        val wrappers = parsed.wrappers.map { (credentialId, record) ->
+            val expected = PasskeyBackupKeyWrapperContext(
+                parsed.context.ownerSubject, credentialId, parsed.context.keyEpoch, metadata
+            )
+            codec.decodeRecord(record, expected)
+        }
+        return PasskeyBackupGeneration(parsed.context, PasskeyBackupGenerationEnvelope(metadata, parsed.payload), wrappers)
+    }
+
+    private class Parsed(
+        val context: PasskeyBackupGeneration.Context,
+        val createdAtMillis: Long,
+        val schemaVersion: Int,
+        val payload: ByteArray,
+        val wrappers: List<Pair<String, ByteArray>>
+    )
+
+    private fun parse(
+        encoded: ByteArray,
+        expectedContext: PasskeyBackupGeneration.Context,
+        expectedSha256: String
+    ): Parsed {
         require(encoded.size in 1..MAX_BYTES) { "Invalid generation size" }
         requireSha256(expectedSha256)
         val snapshot = encoded.copyOf()
@@ -62,17 +107,15 @@ object PasskeyBackupGenerationFormat {
             }
             val context = data.readContext()
             require(context == expectedContext) { "Generation context mismatch" }
-            val storageKey = data.readText()
-            val walletId = data.readText()
-            val accountName = data.readText()
-            val createdAt = data.readLong()
+            val createdAt = PasskeyBackupContract.requireCreatedAtMillis(data.readLong())
             val schema = data.readInt()
-            val record = PasskeyBackupEncryptedPayload(
-                storageKey, walletId, accountName, createdAt, data.readBytesWithLength(MAX_BYTES), schema
-            )
-            val wrappers = data.readWrappers(context, record.envelopeMetadata())
+            require(schema == PasskeyBackupContract.SCHEMA_VERSION) { "Unsupported passkey backup schemaVersion: $schema" }
+            val payload = data.readBytesWithLength(MAX_BYTES)
+            PasskeyBackupContract.requireEncryptedPayload(payload)
+            PasskeyBackupEnvelopeV1Format.requireCanonical(payload)
+            val wrappers = data.readWrapperEntries()
             require(data.read() == -1) { "Trailing generation bytes" }
-            PasskeyBackupGeneration(context, record, wrappers)
+            Parsed(context, createdAt, schema, payload, wrappers)
         }
     }
 
@@ -122,20 +165,16 @@ object PasskeyBackupGenerationFormat {
         )
     }
 
-    private fun DataInputStream.readWrappers(
-        context: PasskeyBackupGeneration.Context,
-        metadata: PasskeyBackupEnvelopeMetadata
-    ): List<PasskeyBackupCredentialKeyWrapperRecord> {
+    private fun DataInputStream.readWrapperEntries(): List<Pair<String, ByteArray>> {
         val count = readInt()
         require(count in 1..PasskeyBackupGeneration.MAX_CREDENTIALS) { "Invalid generation wrapper count" }
         val codec = PasskeyBackupCredentialKeyWrapper()
         var previousId: String? = null
         return List(count) {
-            val id = readText()
+            val id = requireWrapperCredentialId(readText())
             require(previousId == null || id > requireNotNull(previousId)) { "Noncanonical generation wrapper order" }
             previousId = id
-            val expected = PasskeyBackupKeyWrapperContext(context.ownerSubject, id, context.keyEpoch, metadata)
-            codec.decodeRecord(readBytesWithLength(MAX_WRAPPER_BYTES), expected)
+            id to readBytesWithLength(MAX_WRAPPER_BYTES).also(codec::requireCanonicalRecord)
         }
     }
 

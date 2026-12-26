@@ -180,6 +180,107 @@ class FinalizedExtrinsicReaderTest {
         rejects(f)
     }
 
+    @Test fun `dispatch binds events to the inclusion and metadata to its verified parent`() = runBlocking {
+        val f = Fixture()
+        f.bodies[8] = listOf("0xab", SIGNED)
+        val match = checkNotNull(f.reader.search(CHAIN, SIGNED).inclusion)
+        val stateReads = mutableListOf<Pair<String, List<Any?>>>()
+        f.override = { method, params, result ->
+            if (method.startsWith("state_")) stateReads += method to params
+            result
+        }
+        val result = f.reader.dispatchEvents(CHAIN, match)
+        assertEquals("0x6d6574610e", result.parentMetadata)
+        assertEquals("0x0400", result.events)
+        assertEquals(listOf(
+            "state_getStorage" to listOf("0x26aa394eea5630e07c48ae0c9558cef780d41e5e16056765bc8461851072c9d7", hash(8)),
+            "state_getMetadata" to listOf(hash(7))
+        ), stateReads)
+        assertTrue(f.methods.all { it.startsWith("chain_get") || it.startsWith("state_get") })
+    }
+
+    @Test fun `missing state altered parent or reconnected chain cannot supply dispatch evidence`() = runBlocking {
+        val f = Fixture()
+        f.bodies[8] = listOf(SIGNED)
+        val match = checkNotNull(f.reader.search(CHAIN, SIGNED).inclusion)
+        for (reason in listOf("state_getStorage", "state_getMetadata", "parent", "genesis", "included", "head")) {
+            var read = false
+            f.override = { method, params, result ->
+                if (method == "state_getStorage") read = true
+                when {
+                    method == reason -> null
+                    method == "chain_getHeader" && reason == "parent" -> header(8) + ("parentHash" to hash(99))
+                    method == "chain_getBlockHash" && read && reason == "genesis" && params == listOf(0L) -> hash(99)
+                    method == "chain_getBlockHash" && reason == "included" && params == listOf(8L) -> hash(99)
+                    method == "chain_getBlockHash" && reason == "head" && params == listOf(10L) -> hash(99)
+                    else -> result
+                }
+            }
+            assertTrue(reason, runCatching { f.reader.dispatchEvents(CHAIN, match) }.isFailure)
+        }
+        assertTrue(runCatching { f.reader.dispatchEvents(CHAIN, match.copy(extrinsicIndex = -1)) }.isFailure)
+        assertTrue(runCatching { f.reader.dispatchEvents(CHAIN, match.copy(genesisHash = hash(1))) }.isFailure)
+    }
+
+    @Test fun `the account nonce is read in the state of the finalized anchor, u32 or u64`() = runBlocking {
+        val f = Fixture()
+        val anchor = f.reader.anchor(CHAIN)
+        val calls = mutableListOf<List<Any?>>()
+        f.override = { method, params, result ->
+            if (method == "state_call") calls += params
+            result
+        }
+        val account = ByteArray(32) { 7 }
+        assertEquals(BigInteger.valueOf(0x0605), f.reader.accountNonceAt(anchor, account))
+        assertEquals(listOf(listOf<Any?>("AccountNonceApi_account_nonce", account.toHexString(withPrefix = true), hash(10))), calls)
+        f.override = { method, _, result -> if (method == "state_call") "0x0100000000000001" else result }
+        assertEquals(BigInteger("72057594037927937"), f.reader.accountNonceAt(anchor, ByteArray(20) { 7 }))
+    }
+
+    @Test fun `a malformed nonce, a changed anchor or a bad account never yields a nonce`() {
+        val f = Fixture()
+        val anchor = runBlocking { f.reader.anchor(CHAIN) }
+        for (reply in listOf(null, "0x05", "0x0506", "0xzz000000", "0x050600000000")) {
+            f.override = { method, _, result -> if (method == "state_call") reply else result }
+            assertTrue(reply.toString(), runCatching { runBlocking { f.reader.accountNonceAt(anchor, ByteArray(32)) } }.isFailure)
+        }
+        f.override = { _, _, result -> result }
+        val moved = anchor.copy(blockHash = hash(9))
+        assertTrue(runCatching { runBlocking { f.reader.accountNonceAt(moved, ByteArray(32)) } }.isFailure)
+        assertTrue(runCatching { runBlocking { f.reader.accountNonceAt(anchor, ByteArray(19)) } }.isFailure)
+        f.rpcError = RpcError(1, "unknown method")
+        assertTrue(runCatching { runBlocking { f.reader.accountNonceAt(anchor, ByteArray(32)) } }.isFailure)
+    }
+
+    @Test fun `the finalized nonce comes with the head it was read at, also when the header has fields the app does not know`() = runBlocking<Unit> {
+        val f = Fixture()
+        val account = ByteArray(32) { 7 }
+        val stateReads = mutableListOf<List<Any?>>()
+        // Avail adds a data-availability extension to the header, so its hash cannot be computed from these fields.
+        f.override = { method, params, result ->
+            if (method == "state_call") stateReads += params
+            if (method == "chain_getHeader") (result as Map<*, *>) + ("extension" to mapOf("V3" to emptyMap<String, Any>())) + ("digest" to mapOf("logs" to emptyList<String>())) else result
+        }
+
+        assertEquals(FinalizedExtrinsicReader.FinalizedNonce(BigInteger.TEN, BigInteger.valueOf(0x0605)), f.reader.finalizedNonce(CHAIN, account))
+
+        assertEquals(listOf(listOf<Any?>("AccountNonceApi_account_nonce", account.toHexString(withPrefix = true), hash(10))), stateReads)
+    }
+
+    @Test fun `no finalized nonce is read from another network or from a head that is not canonical`() {
+        for (change in listOf<(String, List<Any?>, Any?) -> Any?>(
+            { method, params, result -> if (method == "chain_getBlockHash" && params == listOf(0L)) hash(1) else result },
+            { method, params, result -> if (method == "chain_getBlockHash" && params == listOf(10L)) hash(9) else result },
+            { method, _, result -> if (method == "chain_getHeader") null else result },
+            { method, _, result -> if (method == "chain_getFinalizedHead") "0x12" else result },
+            { method, _, result -> if (method == "state_call") null else result }
+        )) {
+            val f = Fixture()
+            f.override = change
+            assertTrue(runCatching { runBlocking { f.reader.finalizedNonce(CHAIN, ByteArray(32)) } }.isFailure)
+        }
+    }
+
     @Test fun `independent polkadot js fixture includes scale digest logs in header hash`() = runBlocking {
         val f = Fixture()
         f.bodies[5] = listOf(SIGNED)
@@ -247,6 +348,9 @@ class FinalizedExtrinsicReaderTest {
                             val number = height(requested)
                             mapOf("block" to mapOf("header" to header(number), "extrinsics" to bodies[number].orEmpty()))
                         }
+                        "state_getStorage" -> "0x0400"
+                        "state_getMetadata" -> "0x6d6574610e"
+                        "state_call" -> "0x05060000"
                         else -> error("Unexpected mutating RPC ${request.method}")
                     }
                     callback.onNext(RpcResponse("2.0", override(request.method, params, result), request.id, rpcError))

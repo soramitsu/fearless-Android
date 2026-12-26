@@ -5,6 +5,8 @@ import com.google.gson.stream.JsonToken
 import com.google.gson.stream.JsonWriter
 import java.io.StringReader
 import java.io.StringWriter
+import jp.co.soramitsu.common.data.storage.envelope.WalletSecretEnvelopes
+import jp.co.soramitsu.common.data.storage.envelope.WalletSecretLockedException
 import jp.co.soramitsu.fearless_utils.ss58.SS58Encoder.toAccountId
 
 /**
@@ -29,6 +31,12 @@ class WalletSecretMutationJournalStore(
         RESTORE_ARCHIVE,
         ADD_EVM,
         ADD_TON,
+        /**
+         * Swaps a password wallet's universal TON root for the key its BIP39 passphrase derives.
+         * The only operation that overwrites an existing secret; the old key re-derives from the
+         * wallet's words, which its Substrate or Ethereum secret keeps.
+         */
+        REPLACE_TON,
         DELETE
     }
 
@@ -70,7 +78,8 @@ class WalletSecretMutationJournalStore(
         val selectedMetaIdAfterDelete: Long?,
         val chainAccountIdsHex: Set<String>,
         val secretKeysToPut: Set<String>,
-        val secretKeysToRemove: Set<String>
+        val secretKeysToRemove: Set<String>,
+        val restoredChains: List<RestoredChainAccount> = emptyList()
     )
 
     data class StagedMutation(
@@ -119,10 +128,15 @@ class WalletSecretMutationJournalStore(
         }
 
         journal.secretKeysToPut.forEach { secretKey ->
-            if (encryptedPreferences.hasKey(secretKey)) {
+            // A replacement targets exactly the key it replaces; every other mutation a new key.
+            if (encryptedPreferences.hasKey(secretKey) != (journal.operation == Operation.REPLACE_TON)) {
                 fail(
                     FailureReason.CONFLICT,
-                    "A target wallet-secret key already exists"
+                    if (journal.operation == Operation.REPLACE_TON) {
+                        "A replaced wallet-secret key does not exist"
+                    } else {
+                        "A target wallet-secret key already exists"
+                    }
                 )
             }
         }
@@ -180,6 +194,16 @@ class WalletSecretMutationJournalStore(
     @Synchronized
     fun loadStagedMutation(): StagedMutation? {
         return loadValidated()
+    }
+
+    /**
+     * The validated active journal without reading any staged secret value,
+     * for passes that must know which keys a pending mutation owns while the
+     * wallet is locked and its staged values may be sealed.
+     */
+    @Synchronized
+    fun loadIntent(): Journal? {
+        return loadValidatedJournal()
     }
 
     /**
@@ -456,7 +480,7 @@ class WalletSecretMutationJournalStore(
                         FailureReason.CONFLICT,
                         "A validated staged wallet secret disappeared before clear"
                     )
-            if (secretSnapshot.plaintext != expectedPlaintext) {
+            if (WalletSecretEnvelopes.open(secretSnapshot.plaintext) != expectedPlaintext) {
                 fail(
                     FailureReason.CONFLICT,
                     "A staged wallet secret changed after public-image validation"
@@ -585,6 +609,14 @@ class WalletSecretMutationJournalStore(
     }
 
     private fun loadValidated(): StagedMutation? {
+        val journal = loadValidatedJournal() ?: return null
+        return StagedMutation(
+            journal = journal,
+            secretPlaintexts = loadStagedSecrets(journal)
+        )
+    }
+
+    private fun loadValidatedJournal(): Journal? {
         val journalExists = try {
             encryptedPreferences.hasKey(JOURNAL_KEY)
         } catch (failure: WalletSecureStorageUnavailableException) {
@@ -629,7 +661,16 @@ class WalletSecretMutationJournalStore(
             journal = journal,
             failureReason = FailureReason.MALFORMED_STORED_JOURNAL
         )
+        return journal
+    }
 
+    /**
+     * Staged values are opened right after they are read, outside the
+     * malformed-journal conversion: a value sealed while the wallet was
+     * unlocked throws [WalletSecretLockedException] while it is locked, so the
+     * replay waits for the PIN instead of declaring the journal broken.
+     */
+    private fun loadStagedSecrets(journal: Journal): Map<String, String> {
         val secretPlaintexts = linkedMapOf<String, String>()
         journal.secretKeysToPut.sorted().forEach { secretKey ->
             val secretExists = try {
@@ -661,22 +702,19 @@ class WalletSecretMutationJournalStore(
                     cause = failure
                 )
             }
+            val opened = secretPlaintext?.let { WalletSecretEnvelopes.open(it) }
             if (
-                secretPlaintext.isNullOrEmpty() ||
-                secretPlaintext.length > MAX_SECRET_PLAINTEXT_CHARS
+                opened.isNullOrEmpty() ||
+                opened.length > MAX_SECRET_PLAINTEXT_CHARS
             ) {
                 fail(
                     FailureReason.MALFORMED_STORED_JOURNAL,
                     "A staged wallet secret is empty, unreadable, or oversized"
                 )
             }
-            secretPlaintexts[secretKey] = secretPlaintext
+            secretPlaintexts[secretKey] = opened
         }
-
-        return StagedMutation(
-            journal = journal,
-            secretPlaintexts = secretPlaintexts
-        )
+        return secretPlaintexts
     }
 
     /**
@@ -734,6 +772,11 @@ class WalletSecretMutationJournalStore(
         if (journal.metaId <= 0) {
             fail(failureReason, "A wallet-secret mutation requires a positive wallet id")
         }
+        if (journal.restoredChains.isNotEmpty() && (journal.operation != Operation.CREATE ||
+                journal.restoredChains.size > RestoredChainAccount.MAX_ROWS ||
+                journal.restoredChains.distinctBy { it.chainId }.size != journal.restoredChains.size)) {
+            fail(failureReason, "Invalid restored wallet chain identities")
+        }
         if (journal.secretKeysToPut.size > MAX_SECRET_KEYS_TO_PUT) {
             fail(failureReason, "A wallet-secret mutation adds too many secret keys")
         }
@@ -786,7 +829,7 @@ class WalletSecretMutationJournalStore(
                 }
                 requireExactSecretKeys(
                     actual = journal.secretKeysToPut,
-                    expected = expectedSecretKeys,
+                    expected = expectedSecretKeys + journal.restoredChains.filter { it.hasSecret }.map { it.secretKey(journal.metaId) },
                     failureReason = failureReason
                 )
                 requireExactSecretKeys(
@@ -846,6 +889,22 @@ class WalletSecretMutationJournalStore(
                     afterImage.copy(tonPublicKeyHex = null) != beforeImage
                 ) {
                     fail(failureReason, "A TON addition must only fill a previously absent TON identity")
+                }
+                requireExactSecretKeys(journal.secretKeysToPut, setOf(secretKey(journal.metaId, TON_SECRET_SUFFIX)), failureReason)
+                requireExactSecretKeys(journal.secretKeysToRemove, emptySet(), failureReason)
+            }
+
+            Operation.REPLACE_TON -> {
+                val beforeImage = journal.beforeImage ?: fail(failureReason, "A TON replacement requires a before-image")
+                val afterImage = journal.afterImage ?: fail(failureReason, "A TON replacement requires an after-image")
+                validateAfterImage(beforeImage, failureReason)
+                validateAfterImage(afterImage, failureReason)
+                requireCommonNonDeleteFields(journal, failureReason)
+                if (beforeImage.tonPublicKeyHex == null || afterImage.tonPublicKeyHex == null ||
+                    beforeImage.tonPublicKeyHex == afterImage.tonPublicKeyHex ||
+                    afterImage.copy(tonPublicKeyHex = beforeImage.tonPublicKeyHex) != beforeImage
+                ) {
+                    fail(failureReason, "A TON replacement must only change an existing TON identity")
                 }
                 requireExactSecretKeys(journal.secretKeysToPut, setOf(secretKey(journal.metaId, TON_SECRET_SUFFIX)), failureReason)
                 requireExactSecretKeys(journal.secretKeysToRemove, emptySet(), failureReason)
@@ -1410,6 +1469,11 @@ class WalletSecretMutationJournalStore(
             journal.afterImage?.let { writer.writePublicImage(it) } ?: writer.nullValue()
             writer.name(FIELD_SELECTED_META_ID_AFTER_DELETE)
             journal.selectedMetaIdAfterDelete?.let(writer::value) ?: writer.nullValue()
+            if (journal.restoredChains.isNotEmpty()) {
+                writer.name("restoredChains").beginArray()
+                journal.restoredChains.forEach { writer.value(it.encode()) }
+                writer.endArray()
+            }
             writer.name(FIELD_CHAIN_ACCOUNT_IDS_HEX)
             writer.beginArray()
             journal.chainAccountIdsHex.sorted().forEach(writer::value)
@@ -1473,6 +1537,7 @@ class WalletSecretMutationJournalStore(
                 var beforeImage: PublicAfterImage? = null
                 var afterImage: PublicAfterImage? = null
                 var selectedMetaIdAfterDelete: Long? = null
+                var restoredChains: List<RestoredChainAccount> = emptyList()
                 var chainAccountIdsHex: Set<String>? = null
                 var secretKeysToPut: Set<String>? = null
                 var secretKeysToRemove: Set<String>? = null
@@ -1508,6 +1573,8 @@ class WalletSecretMutationJournalStore(
                         FIELD_SELECTED_META_ID_AFTER_DELETE -> {
                             selectedMetaIdAfterDelete = reader.nextNullableCanonicalLong(field)
                         }
+                        "restoredChains" -> restoredChains = reader.readUniqueStrings(field, RestoredChainAccount.MAX_ROWS)
+                            .map(RestoredChainAccount::decode)
                         FIELD_CHAIN_ACCOUNT_IDS_HEX -> {
                             chainAccountIdsHex = reader.readUniqueStrings(
                                 field = field,
@@ -1531,7 +1598,7 @@ class WalletSecretMutationJournalStore(
                 }
                 reader.endObject()
                 reader.requireToken(JsonToken.END_DOCUMENT, "end of journal")
-                requireExactFields(seenFields, JOURNAL_FIELDS, "journal")
+                requireExactFields(seenFields - "restoredChains", JOURNAL_FIELDS, "journal")
 
                 return Journal(
                     version = requireNotNull(version),
@@ -1542,6 +1609,7 @@ class WalletSecretMutationJournalStore(
                     afterImage = afterImage,
                     selectedMetaIdAfterDelete = selectedMetaIdAfterDelete,
                     chainAccountIdsHex = requireNotNull(chainAccountIdsHex),
+                    restoredChains = restoredChains,
                     secretKeysToPut = requireNotNull(secretKeysToPut),
                     secretKeysToRemove = requireNotNull(secretKeysToRemove)
                 )
@@ -1736,6 +1804,9 @@ class WalletSecretMutationJournalStore(
             )
         } catch (failure: WalletSecureStorageUnavailableException) {
             throw failure
+        } catch (failure: WalletSecretLockedException) {
+            // The commit happened; its read-back waits for the PIN. Replay finishes it after unlock.
+            throw failure
         } catch (failure: Exception) {
             throw JournalException(
                 reason = FailureReason.AMBIGUOUS_DURABILITY,
@@ -1796,7 +1867,7 @@ class WalletSecretMutationJournalStore(
         private const val MAX_JOURNAL_PLAINTEXT_CHARS = 262_144
         private const val MAX_SECRET_PLAINTEXT_CHARS = 1_048_576
         private const val MAX_CHAIN_ACCOUNT_IDS = 512
-        private const val MAX_SECRET_KEYS_TO_PUT = 3
+        private const val MAX_SECRET_KEYS_TO_PUT = 3 + RestoredChainAccount.MAX_ROWS
         private const val MAX_LEGACY_SECRET_CANDIDATES = 4_096
         private const val MAX_LEGACY_SECRET_KEY_BYTES = 256
         private const val MAX_LEGACY_SECRET_CANDIDATE_BYTES = 524_288

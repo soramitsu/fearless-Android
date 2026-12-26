@@ -81,57 +81,53 @@ class IrohaBalanceLoader(
         val network = chain.universalWalletIrohaNetwork() ?: return emptyList()
         val baseUrl = chain.externalApi?.history
             ?.takeIf { it.type == Chain.ExternalApi.Section.Type.IROHA }
-            ?.url
+            ?.url?.takeIf(String::isNotBlank) ?: IrohaToriiRoutes.requireToriiBaseUrl(network)
 
         scanStateStore?.scanStarted(metaAccount.id, chain.id, AssetDiscoveryCoverage.Complete)
         return try {
+            val native = network.nativeAsset
+            val configured = chain.assets.single { it.isNative == true }
+            require(configured.id == native.id && configured.symbol == native.symbol && configured.precision == native.decimals) {
+                "Unexpected native Iroha asset"
+            }
             val accountAssets = loadAllAccountAssets(address, baseUrl, network)
-            accountAssets.forEach { balance ->
-                require(balance.quantity.decimalScaleOrNull() != null) {
-                    "Malformed Iroha quantity for ${balance.definitionId() ?: "unknown asset"}"
+            // Scope uniqueness is per account, across every page. An incomplete or
+            // contradictory response must not zero a previously saved balance.
+            val seenAccountAssetScopes = mutableSetOf<Pair<String, String>>()
+            for (item in accountAssets) {
+                if (item.accountId != address) error("Unexpected account in Iroha asset page")
+                val presentItemAsset = requireNotNull(item.asset)
+                val canonicalItemAsset = IrohaToriiRoutes.normalizeAssetDefinitionId(presentItemAsset)
+                require(item.assetId == null || item.assetId == canonicalItemAsset) { "Conflicting Iroha asset IDs" }
+                val canonicalScope = requireNotNull(item.scope)
+                if (canonicalScope != "global") {
+                    val number = canonicalScope.removePrefix("dataspace:")
+                    require(number != canonicalScope && number.toULongOrNull()?.toString() == number) { "Invalid Iroha scope" }
                 }
+                require(item.quantity.decimalScaleOrNull() != null) { "Malformed Iroha quantity for $canonicalItemAsset" }
+                require(seenAccountAssetScopes.add(canonicalItemAsset to canonicalScope)) { "Duplicate Iroha asset scope" }
             }
 
-            val knownAssetIds = chain.assets.flatMap { listOfNotNull(it.id, it.currencyId) }.toSet()
-            val definitionsById = loadAllAssetDefinitions(baseUrl).flatMap { definition ->
-                listOfNotNull(definition.id, definition.name, definition.alias)
-                    .map { id -> id to definition }
-            }.toMap()
-            val discoveredAssets = accountAssets
-                .filter { it.matchesAccount(address) }
-                .groupBy { it.definitionId() }
-                .filterKeys { it != null && it !in knownAssetIds }
-                .mapNotNull { (assetId, balances) ->
-                    assetId ?: return@mapNotNull null
-                    val definition = definitionsById[assetId]
-                    val precision = definition?.precisionOrNull()
-                        ?: balances.maxOfOrNull { requireNotNull(it.quantity.decimalScaleOrNull()) }
-                        ?: 0
-                    val total = balances.map { balance ->
-                        requireNotNull(balance.quantity.toPlanksOrNull(precision)) {
-                            "Iroha quantity precision mismatch for $assetId"
-                        }
-                    }.fold(BigInteger.ZERO, BigInteger::add)
-                    if (total.signum() <= 0) return@mapNotNull null
-                    balances.first().toUnverifiedIrohaAsset(assetId, precision, definition)
-                }
+            val knownAssetIds = chain.assets.map(Asset::id).toSet()
+            val definitionsById = loadAllAssetDefinitions(baseUrl)
+            // Only the ledger's NumericSpec can attest the native unit. Display metadata and
+            // observed digits must not stand in for a missing or conflicting native definition.
+            val nativeScale = definitionsById[native.id]?.spec?.get("scale") as? Number
+            require(nativeScale?.toDouble() == native.decimals.toDouble()) { "Unexpected native Iroha definition" }
+            val holdings = accountAssets.groupBy { it.asset }
+            val discoveredAssets = holdings.mapNotNull { (assetId, balances) ->
+                if (assetId in knownAssetIds) return@mapNotNull null
+                val definition = definitionsById[assetId]
+                val precision = definition?.precisionOrNull()
+                    ?: balances.maxOf { requireNotNull(it.quantity.decimalScaleOrNull()) }
+                val total = balances.totalInPlanks(precision)
+                if (total.signum() <= 0) return@mapNotNull null
+                balances.first().toUnverifiedIrohaAsset(assetId, precision, definition)
+            }
 
             val availableAssets = (chain.assets + discoveredAssets).distinctBy(Asset::id)
             val updates = availableAssets.map { asset ->
-                val matchingBalances = accountAssets.filter {
-                    it.matchesAccount(address) && it.matchesAsset(asset)
-                }
-                val freeInPlanks = if (matchingBalances.isEmpty()) {
-                    // Only a fully parsed, paginated response may establish authoritative
-                    // omission and reconcile a previously held definition to zero.
-                    BigInteger.ZERO
-                } else {
-                    matchingBalances.map { balance ->
-                        requireNotNull(balance.quantity.toPlanksOrNull(asset.precision)) {
-                            "Iroha quantity precision mismatch for ${asset.id}"
-                        }
-                    }.fold(BigInteger.ZERO, BigInteger::add)
-                }
+                val freeInPlanks = holdings[asset.id].orEmpty().totalInPlanks(asset.precision)
 
                 IrohaAssetBalanceUpdate(
                     balance = AssetBalanceUpdateItem(
@@ -171,7 +167,8 @@ class IrohaBalanceLoader(
         network: jp.co.soramitsu.common.model.UniversalWalletRegistry.IrohaNetwork
     ): List<IrohaAccountAssetListItem> {
         val result = mutableListOf<IrohaAccountAssetListItem>()
-        var offset = 0L
+        val seenCursors = mutableSetOf<String>()
+        var cursor: String? = null
         var pages = 0
 
         do {
@@ -179,14 +176,13 @@ class IrohaBalanceLoader(
                 accountId = address,
                 baseUrl = baseUrl,
                 limit = IrohaToriiRoutes.MAX_LIMIT,
-                offset = offset,
-                countMode = IrohaToriiRoutes.CountMode.Bounded,
+                cursor = cursor,
                 network = network
             )
-            result += response.items
-            if (!response.hasMore) break
-            check(response.items.isNotEmpty()) { "Iroha pagination returned an empty continuation page" }
-            offset += response.items.size
+            val items = checkNotNull(response.items) { "Iroha asset page is missing items" }
+            result += items
+            cursor = response.nextCursor ?: break
+            check(seenCursors.add(cursor)) { "Iroha pagination repeated a cursor" }
             pages += 1
             check(pages < MAX_PAGES) { "Iroha pagination exceeded the safety limit" }
         } while (true)
@@ -196,25 +192,25 @@ class IrohaBalanceLoader(
 
     private suspend fun loadAllAssetDefinitions(
         baseUrl: String?
-    ): List<IrohaAssetDefinitionListItem> {
-        val result = mutableListOf<IrohaAssetDefinitionListItem>()
-        val seenPageSignatures = mutableSetOf<List<String>>()
-        var offset = 0L
+    ): Map<String, IrohaAssetDefinitionListItem> {
+        val result = mutableMapOf<String, IrohaAssetDefinitionListItem>()
+        val seenCursors = mutableSetOf<String>()
+        var cursor: String? = null
         var pages = 0
 
         do {
             val response = toriiClient.assetDefinitionsPage(
                 baseUrl = baseUrl,
                 limit = IrohaToriiRoutes.MAX_LIMIT,
-                offset = offset,
-                countMode = IrohaToriiRoutes.CountMode.Bounded
+                cursor = cursor
             )
-            val signature = response.items.map(IrohaAssetDefinitionListItem::id)
-            check(seenPageSignatures.add(signature)) { "Iroha definition pagination repeated a page" }
-            result += response.items
-            if (!response.hasMore) break
-            check(response.items.isNotEmpty()) { "Iroha definition pagination returned an empty continuation page" }
-            offset += response.items.size
+            val items = checkNotNull(response.items) { "Iroha definition page is missing items" }
+            for (item in items) {
+                val id = IrohaToriiRoutes.normalizeAssetDefinitionId(item.id)
+                check(result.put(id, item) == null) { "Duplicate Iroha asset definition" }
+            }
+            cursor = response.nextCursor ?: break
+            check(seenCursors.add(cursor)) { "Iroha definition pagination repeated a cursor" }
             pages += 1
             check(pages < MAX_PAGES) { "Iroha definition pagination exceeded the safety limit" }
         } while (true)
@@ -222,21 +218,15 @@ class IrohaBalanceLoader(
         return result
     }
 
-    private fun IrohaAccountAssetListItem.matchesAccount(address: String): Boolean {
-        val itemAccount = accountId?.takeIf(String::isNotBlank) ?: return true
-        return chain.normalizedIrohaAddress(itemAccount) == address
-    }
-
-    private fun IrohaAccountAssetListItem.matchesAsset(chainAsset: Asset): Boolean {
-        val assetIds = setOfNotNull(chainAsset.id, chainAsset.currencyId)
-        val itemIds = setOfNotNull(asset, assetId, assetName, assetAlias)
-
-        return itemIds.any { it in assetIds }
-    }
-
-    private fun IrohaAccountAssetListItem.definitionId(): String? {
-        return listOf(assetId, asset, assetName)
-            .firstOrNull { it?.isNotBlank() == true }
+    private fun List<IrohaAccountAssetListItem>.totalInPlanks(precision: Int): BigInteger {
+        require(precision in 0..255) { "Invalid Iroha asset precision" }
+        return fold(BigInteger.ZERO) { total, item ->
+            val value = requireNotNull(item.quantity.toPlanksOrNull(precision)) {
+                "Iroha quantity precision mismatch for ${item.asset}"
+            }
+            if (value > maxBalanceInPlanks.subtract(total)) error("Iroha balance exceeds Numeric range")
+            total.add(value)
+        }
     }
 
     private fun IrohaAccountAssetListItem.toUnverifiedIrohaAsset(
@@ -275,7 +265,7 @@ class IrohaBalanceLoader(
     }
 
     private fun IrohaAssetDefinitionListItem.precisionOrNull(): Int? {
-        val raw = metadata?.entries?.firstOrNull { (key, _) ->
+        val raw = spec?.get("scale") ?: metadata?.entries?.firstOrNull { (key, _) ->
             key.equals("precision", ignoreCase = true) ||
                 key.equals("scale", ignoreCase = true) ||
                 key.equals("decimals", ignoreCase = true)
@@ -295,16 +285,13 @@ class IrohaBalanceLoader(
     }
 
     private fun String.decimalScaleOrNull(): Int? {
-        if (!DECIMAL_QUANTITY.matches(trim())) return null
-        return runCatching { BigDecimal(trim()).scale().coerceAtLeast(0) }.getOrNull()
+        if (length > MAX_QUANTITY_LENGTH || !DECIMAL_QUANTITY.matches(this)) return null
+        return substringAfter('.', "").length.takeIf { it <= 255 }
     }
 
     private fun String.toPlanksOrNull(precision: Int): BigInteger? {
-        val normalized = trim()
-        if (!DECIMAL_QUANTITY.matches(normalized)) return null
-
         return runCatching {
-            BigDecimal(normalized).movePointRight(precision).toBigIntegerExact()
+            BigDecimal(this).movePointRight(precision).toBigIntegerExact()
         }.getOrNull()?.takeIf { it.signum() >= 0 }
     }
 
@@ -315,6 +302,9 @@ class IrohaBalanceLoader(
 
     private companion object {
         val DECIMAL_QUANTITY = Regex("^(0|[1-9][0-9]*)(\\.[0-9]+)?$")
+        // Up to 154 decimal digits in a positive signed 512-bit mantissa.
+        val maxBalanceInPlanks = BigInteger.ONE.shiftLeft(511).subtract(BigInteger.ONE)
+        const val MAX_QUANTITY_LENGTH = 154 + 1 + 255
         const val MAX_PAGES = 1_000
     }
 }

@@ -91,6 +91,7 @@ import kotlinx.coroutines.launch
 private const val SLIPPAGE_TOLERANCE = 1.35
 private const val CURRENT_ICON_SIZE = 16
 private const val CROSS_CHAIN_ED_SAFE_TRANSFER_MULTIPLIER = 1.1
+private const val QUICK_AMOUNT_DECIMALS = 5
 
 @HiltViewModel
 class CrossChainSetupViewModel @Inject constructor(
@@ -917,8 +918,11 @@ class CrossChainSetupViewModel @Inject constructor(
             val valuesMap = quickInputsStateFlow.first { !it.isNullOrEmpty() }.cast<Map<Double, BigDecimal>>()
             val amount = valuesMap[input] ?: return@launch
 
-            visibleAmountFlow.value = amount.setScale(5, RoundingMode.HALF_DOWN).stripTrailingZeros()
-            enteredAmountBigDecimalFlow.value = amount
+            // The field shows five decimals, and the transfer must send exactly what it shows.
+            // Rounding down never sends more than the share the button computed.
+            val shown = amount.setScale(QUICK_AMOUNT_DECIMALS, RoundingMode.DOWN).stripTrailingZeros()
+            visibleAmountFlow.value = shown
+            enteredAmountBigDecimalFlow.value = shown
         }
     }
 

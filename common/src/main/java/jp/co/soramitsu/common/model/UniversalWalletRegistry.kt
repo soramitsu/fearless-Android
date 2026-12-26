@@ -1,5 +1,7 @@
 package jp.co.soramitsu.common.model
 
+import jp.co.soramitsu.common.utils.IrohaDataModel
+
 object UniversalWalletRegistry {
     const val BITCOIN_MAINNET_INDEXER_BASE_URL = "https://blockstream.info/api"
     const val BITCOIN_TESTNET_INDEXER_BASE_URL = "https://blockstream.info/testnet/api"
@@ -77,25 +79,40 @@ object UniversalWalletRegistry {
         )
     )
 
+    const val TAIRA_XOR_ASSET_DEFINITION_ID = "6TEAJqbb8oEPmLncoNiMRbLEK6tw"
+    const val MINAMOTO_XOR_ASSET_DEFINITION_ID = "6QkzMtaz7jvBUWnMcuqmR59X4JU2"
+    const val LEGACY_TAIRA_CHAIN_ID = "iroha3-taira"
+
     val taira = IrohaNetwork(
         id = "taira-testnet",
-        chainId = "iroha3-taira",
+        chainId = "fc56984b-2be7-431d-840e-21514d1883f0",
+        legacyIds = setOf(LEGACY_TAIRA_CHAIN_ID),
+        // The ledger that taira.sora.org has answered for since October 2026, again since 25 December 2026.
+        // The one of the 22 December restart (data model 5, COMMITTED) moved to reset.sorafs.taira.sora.org.
+        networkId = "hash:4978D0BD15FC32B834672B27BBD8A03653B1DF060A1EEE7E9374D29AF3886D91#6774",
+        dataModel = IrohaDataModel.KEYED,
+        nativeAsset = UniversalWalletRegistryAsset(TAIRA_XOR_ASSET_DEFINITION_ID, "XOR", 9, "XOR"),
         chainDiscriminant = 369,
         toriiBaseUrl = "https://taira.sora.org",
-        mcpPath = "/v1/mcp",
         enabledByDefault = true,
-        features = listOf("transfer")
+        features = emptyList()
     )
 
     val nexus = IrohaNetwork(
         id = "sora-nexus-mainnet",
         chainId = "sora:nexus:global",
+        networkId = "hash:92BA5E1F9D6327C0CF8591C9F879D9F2F2A87C2B43EFEC86B3717138B6719BD3#FE85",
+        // Its migration to COMMITTED is planned (hyperledger-iroha specs/account_id_commitment.md, 9.3).
+        dataModel = IrohaDataModel.KEYED,
+        nativeAsset = UniversalWalletRegistryAsset(MINAMOTO_XOR_ASSET_DEFINITION_ID, "XOR", 9, "XOR"),
         chainDiscriminant = 753,
         toriiBaseUrl = "https://minamoto.sora.org",
-        mcpPath = "/v1/mcp",
+        // Production activation stays gated. The wallet explicitly lists the read-only endpoint.
         enabledByDefault = false,
-        features = listOf("transfer", "offline-cash", "sccp", "governance")
+        features = emptyList()
     )
+
+    val irohaNetworks = listOf(taira, nexus)
 
     val bitcoinMainnetRegistryEntry = bitcoinMainnet.toRegistryEntry()
     val bitcoinTestnetRegistryEntry = bitcoinTestnet.toRegistryEntry()
@@ -122,6 +139,20 @@ object UniversalWalletRegistry {
             )
         )
     )
+    val tonTestnetRegistryEntry = tonMainnetRegistryEntry.copy(
+        id = "ton-testnet",
+        chainId = "ton:testnet",
+        displayName = "TON Testnet",
+        enabledByDefault = false,
+        endpoints = listOf(
+            UniversalWalletRegistryEndpoint(
+                id = "ton-testnet-indexer",
+                kind = UniversalWalletRegistryEndpointKind.Indexer,
+                url = "https://testnet.tonapi.io",
+                readOnly = true
+            )
+        )
+    )
     val solanaMainnetRegistryEntry = solanaMainnet.toRegistryEntry(
         derivationPath = UniversalWalletDerivationPaths.SOLANA_DEFAULT,
         slip44CoinType = 501
@@ -130,13 +161,14 @@ object UniversalWalletRegistry {
         derivationPath = UniversalWalletDerivationPaths.SOLANA_DEFAULT,
         slip44CoinType = 501
     )
-    val tairaRegistryEntry = taira.toRegistryEntry(displayName = "Taira Testnet")
-    val nexusRegistryEntry = nexus.toRegistryEntry(displayName = "SORA Nexus")
+    val tairaRegistryEntry = taira.toRegistryEntry(displayName = "SORA Taira Testnet")
+    val nexusRegistryEntry = nexus.toRegistryEntry(displayName = "SORA Minamoto Mainnet")
     val chainRegistry = UniversalWalletChainRegistry(
         chains = listOf(
             bitcoinMainnetRegistryEntry,
             bitcoinTestnetRegistryEntry,
             tonMainnetRegistryEntry,
+            tonTestnetRegistryEntry,
             solanaMainnetRegistryEntry,
             solanaDevnetRegistryEntry,
             tairaRegistryEntry,
@@ -149,10 +181,23 @@ object UniversalWalletRegistry {
         val chainId: String,
         val chainDiscriminant: Int,
         val toriiBaseUrl: String?,
-        val mcpPath: String,
         val enabledByDefault: Boolean,
-        val features: List<String>
-    )
+        val features: List<String>,
+        /** The genesis. A payment is signed only for it, and only while the node reports [dataModel]. Change both together. */
+        val networkId: String,
+        val dataModel: IrohaDataModel,
+        val nativeAsset: UniversalWalletRegistryAsset,
+        val legacyIds: Set<String> = emptySet(),
+        /**
+         * Names the balances this ledger holds: the genesis they started from. A migration that carries the balances into
+         * a new genesis keeps this name, so that a payment left open before it still holds a second one. A ledger that
+         * starts with new balances, as Taira does after a reset, takes its own genesis.
+         */
+        val balancesOrigin: String = networkId
+    ) {
+        /** Catalog aliases share a ledger. The genesis hash remains independent of the storage key. */
+        val chainIds = setOf(id, chainId) + legacyIds
+    }
 
     data class BitcoinNetwork(
         val id: String,
@@ -255,16 +300,17 @@ object UniversalWalletRegistry {
         chainId = chainId,
         displayName = displayName,
         enabledByDefault = enabledByDefault,
+        nativeAsset = nativeAsset,
         derivationPath = UniversalWalletDerivationPaths.IROHA_DEFAULT,
         slip44CoinType = 617,
         features = features,
         endpoints = toriiBaseUrl?.let { baseUrl ->
             listOf(
                 UniversalWalletRegistryEndpoint(
-                    id = "$id-torii-mcp",
-                    kind = UniversalWalletRegistryEndpointKind.ToriiMcp,
-                    url = baseUrl.removeSuffix("/") + mcpPath,
-                    readOnly = false
+                    id = "$id-torii",
+                    kind = UniversalWalletRegistryEndpointKind.Torii,
+                    url = baseUrl.removeSuffix("/"),
+                    readOnly = true
                 )
             )
         } ?: emptyList()

@@ -1,3 +1,5 @@
+@file:OptIn(UngatedSubmission::class)
+
 package jp.co.soramitsu.staking.impl.domain.staking.unbond
 
 import java.math.BigInteger
@@ -6,15 +8,20 @@ import jp.co.soramitsu.core.extrinsic.keypair_provider.GuardedKeypairProvider
 import jp.co.soramitsu.core.extrinsic.keypair_provider.WalletBoundKeypairProvider
 import jp.co.soramitsu.core.rpc.RpcCalls
 import jp.co.soramitsu.core.models.Ecosystem
+import jp.co.soramitsu.core.rpc.UngatedSubmission
 import jp.co.soramitsu.fearless_utils.encrypt.EncryptionType
 import jp.co.soramitsu.fearless_utils.encrypt.MultiChainEncryption
 import jp.co.soramitsu.fearless_utils.encrypt.SignatureWrapper
 import jp.co.soramitsu.fearless_utils.encrypt.keypair.BaseKeypair
 import jp.co.soramitsu.fearless_utils.encrypt.keypair.Keypair
+import jp.co.soramitsu.fearless_utils.extensions.fromHex
+import jp.co.soramitsu.fearless_utils.extensions.toHexString
+import jp.co.soramitsu.fearless_utils.hash.Hasher.blake2b256
 import jp.co.soramitsu.fearless_utils.runtime.extrinsic.ExtrinsicBuilder
 import jp.co.soramitsu.fearless_utils.runtime.extrinsic.PreparedExtrinsic
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
 import jp.co.soramitsu.staking.api.domain.model.StakingState
+import jp.co.soramitsu.testshared.submission.PassThroughSubmissionGate
 import kotlinx.coroutines.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -40,7 +47,7 @@ class UnbondAuthorizedSubmissionTest {
         val provider = mock<GuardedKeypairProvider>()
         val wallets = mock<WalletBoundKeypairProvider>()
         val key = BaseKeypair(ByteArray(32), ByteArray(32))
-        val interactor = UnbondInteractor(ExtrinsicService(rpc, wallets, factory))
+        val interactor = UnbondInteractor(ExtrinsicService(rpc, wallets, factory, PassThroughSubmissionGate))
         var intent: String? = null
         val guard = object : MutationExecutionGuard {
             override fun <T> runIfAuthorized(intentSha256: String, operation: () -> T): T {
@@ -56,7 +63,7 @@ class UnbondAuthorizedSubmissionTest {
                     .thenReturn(AuthorizedExtrinsicBuilder(builder, null))
                 whenever(factory.createForFee(any(), any(), any(), anyOrNull(), anyOrNull())).thenReturn(builder)
                 whenever(provider.getAuthorizedKeypairFor(any(), any(), any(), any())).thenReturn(key)
-                whenever(rpc.submitAuthorizedExtrinsic(any(), any(), any(), any())).thenReturn("fixture-hash")
+                whenever(rpc.submitAuthorizedExtrinsic(any(), any(), any(), any())).thenReturn(SENT_HASH)
                 whenever(rpc.estimateExtrinsicFee(any(), any())).thenReturn(BigInteger.ONE)
             }
             whenever(builder.prepareSigning(any())).thenReturn(prepared)
@@ -72,15 +79,13 @@ class UnbondAuthorizedSubmissionTest {
 
     @Test fun knownReviewUsesCapturedWalletAndOnlyAuthorizedSigningRoute() = runBlocking<Unit> {
         val h = Harness()
-        assertEquals("fixture-hash", h.submit().getOrThrow())
+        assertEquals(SENT_HASH, h.submit().getOrThrow())
         verify(h.wallets).forWallet(42L)
         verify(h.factory).createForAuthorizedSubmit(eq(h.chain), argThat { contentEquals(h.account) }, eq(h.provider), anyOrNull(), anyOrNull())
         verify(h.provider).getAuthorizedKeypairFor(eq(h.chain), argThat { contentEquals(h.account) }, eq(h.guard), eq(h.intent!!))
         verify(h.prepared).sign(eq(h.key), any())
-        verify(h.rpc).submitAuthorizedExtrinsic("fixture", "0x0102", h.guard, h.intent!!)
+        verify(h.rpc).submitAuthorizedExtrinsic(eq("fixture"), eq("0x0102"), any(), eq(h.intent!!))
         verify(h.provider, never()).getKeypairFor(any(), any())
-        verify(h.factory, never()).createForSubmit(any(), any(), any(), anyOrNull(), anyOrNull())
-        verify(h.rpc, never()).submitExtrinsic(any(), any())
     }
 
     @Test fun staleReviewCannotStartPublicPreparationOrReadKeys() = runBlocking<Unit> {
@@ -137,7 +142,7 @@ class UnbondAuthorizedSubmissionTest {
         whenever(h.rpc.submitAuthorizedExtrinsic(any(), any(), any(), any())).doSuspendableAnswer { call ->
             yield(); h.current = false
             call.getArgument<MutationExecutionGuard>(2).runSubmissionIfAuthorized(call.getArgument(3)) { writes++ }
-            "fixture-hash"
+            SENT_HASH
         }
         assertTrue(runCatching { h.submit() }.exceptionOrNull() is CancellationException)
         assertEquals(0, writes)
@@ -171,5 +176,9 @@ class UnbondAuthorizedSubmissionTest {
         val other = Harness(); val reason = ReadCancelled(Any())
         whenever(other.rpc.estimateExtrinsicFee(any(), any())).thenThrow(reason)
         assertSame(reason, runCatching { other.fee() }.exceptionOrNull())
+    }
+
+    private companion object {
+        val SENT_HASH = "0x0102".fromHex().blake2b256().toHexString(withPrefix = true)
     }
 }

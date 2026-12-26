@@ -1,7 +1,7 @@
 package jp.co.soramitsu.common.utils
 
 import jp.co.soramitsu.common.model.UniversalWalletDerivationPaths
-import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters
+import org.bouncycastle.math.ec.rfc8032.Ed25519
 import java.math.BigInteger
 import java.nio.ByteBuffer
 import javax.crypto.Mac
@@ -28,7 +28,11 @@ object SolanaKeyDerivation {
     ): SolanaAccount {
         val normalizedMnemonic = normalizeMnemonic(mnemonic)
         val seed = bip39Seed(normalizedMnemonic, passphrase)
-        val key = derivePrivateKey(seed, derivationPath)
+        val key = try {
+            derivePrivateKey(seed, derivationPath)
+        } finally {
+            seed.fill(0)
+        }
         val publicKey = publicKeyFromPrivateKey(key.privateKey)
 
         return SolanaAccount(
@@ -45,33 +49,35 @@ object SolanaKeyDerivation {
 
         val nodes = parseHardenedDerivationPath(derivationPath)
         var digest = hmacSha512(ED25519_SEED_KEY.toByteArray(Charsets.UTF_8), seed)
-        var privateKey = digest.copyOfRange(0, PRIVATE_KEY_LENGTH)
-        var chainCode = digest.copyOfRange(PRIVATE_KEY_LENGTH, digest.size)
-
-        nodes.forEach { index ->
-            val data = ByteArray(1 + PRIVATE_KEY_LENGTH + UINT_32_BYTES)
-            data[0] = 0
-            privateKey.copyInto(data, destinationOffset = 1)
-            ByteBuffer
-                .allocate(UINT_32_BYTES)
-                .putInt((index + HARDENED_OFFSET).toInt())
-                .array()
-                .copyInto(data, destinationOffset = 1 + PRIVATE_KEY_LENGTH)
-
-            digest = hmacSha512(chainCode, data)
-            privateKey = digest.copyOfRange(0, PRIVATE_KEY_LENGTH)
-            chainCode = digest.copyOfRange(PRIVATE_KEY_LENGTH, digest.size)
+        // Keep a single chain-code / private-key pair alive during SLIP-10 derivation.
+        // The caller owns the two final arrays and is responsible for clearing them.
+        try {
+            nodes.forEach { index ->
+                val data = ByteArray(1 + PRIVATE_KEY_LENGTH + UINT_32_BYTES)
+                val chainCode = digest.copyOfRange(PRIVATE_KEY_LENGTH, digest.size)
+                try {
+                    digest.copyInto(data, destinationOffset = 1, endIndex = PRIVATE_KEY_LENGTH)
+                    ByteBuffer.wrap(data, 1 + PRIVATE_KEY_LENGTH, UINT_32_BYTES)
+                        .putInt((index + HARDENED_OFFSET).toInt())
+                    val child = hmacSha512(chainCode, data)
+                    digest.fill(0)
+                    digest = child
+                } finally {
+                    data.fill(0)
+                    chainCode.fill(0)
+                }
+            }
+            return DerivedPrivateKey(digest.copyOfRange(0, PRIVATE_KEY_LENGTH), digest.copyOfRange(PRIVATE_KEY_LENGTH, digest.size))
+        } finally {
+            digest.fill(0)
         }
-
-        return DerivedPrivateKey(privateKey, chainCode)
     }
 
     fun publicKeyFromPrivateKey(privateKey: ByteArray): ByteArray {
         require(privateKey.size == PRIVATE_KEY_LENGTH) { "Solana Ed25519 private key seed must be 32 bytes" }
 
-        return Ed25519PrivateKeyParameters(privateKey, 0)
-            .generatePublicKey()
-            .encoded
+        // Avoid retaining a second seed in a non-destroyable private key parameter object.
+        return ByteArray(PUBLIC_KEY_LENGTH).also { Ed25519.generatePublicKey(privateKey, 0, it, 0) }
     }
 
     fun addressFromPublicKey(publicKey: ByteArray): String {
@@ -110,18 +116,21 @@ object SolanaKeyDerivation {
         return words.joinToString(" ")
     }
 
+    // BIP39: both the words and the passphrase are NFKD-normalised before PBKDF2.
     private fun bip39Seed(mnemonic: String, passphrase: String): ByteArray {
-        val spec = PBEKeySpec(
-            mnemonic.toCharArray(),
-            "mnemonic$passphrase".toByteArray(Charsets.UTF_8),
-            BIP39_ROUNDS,
-            BIP39_SEED_LENGTH_BITS
-        )
-
-        return SecretKeyFactory
-            .getInstance("PBKDF2WithHmacSHA512")
-            .generateSecret(spec)
-            .encoded
+        val words = UniversalWalletPassphrase.normalize(mnemonic).toCharArray()
+        val salt = UniversalWalletPassphrase.normalize("mnemonic$passphrase").toByteArray(Charsets.UTF_8)
+        val spec = try {
+            PBEKeySpec(words, salt, BIP39_ROUNDS, BIP39_SEED_LENGTH_BITS)
+        } finally {
+            words.fill('\u0000')
+            salt.fill(0)
+        }
+        return try {
+            SecretKeyFactory.getInstance("PBKDF2WithHmacSHA512").generateSecret(spec).encoded
+        } finally {
+            spec.clearPassword()
+        }
     }
 
     private fun hmacSha512(key: ByteArray, data: ByteArray): ByteArray {

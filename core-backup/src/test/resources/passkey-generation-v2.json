@@ -1,0 +1,34 @@
+{
+  "description": "Synthetic public cross-platform FPBKGEN2 vector; not production key material.",
+  "context": {
+    "ownerSubject": "owner:ERERERERERERERERERERERERERERERERERERERERERE",
+    "backupNamespace": "backup:iIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIg",
+    "generationId": "mZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZk",
+    "parentHeadRevision": "6",
+    "parentHeadSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "keyEpoch": "7",
+    "storageAccountBinding": "a5b6fab414ef8a7721025c657815ec11b8723cfdc62ec716623270b6caacb490"
+  },
+  "wallet": {
+    "storageKey": "wallet-1234",
+    "walletId": "wallet-001"
+  },
+  "createdAtMillis": "1767225600000",
+  "schemaVersion": 1,
+  "v1AccountName": "alice@example.com",
+  "credentialId": "IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI",
+  "prfOutputHex": "6666666666666666666666666666666666666666666666666666666666666666",
+  "backupKeyHex": "7777777777777777777777777777777777777777777777777777777777777777",
+  "plaintext": "cross-platform-passkey-backup",
+  "envelopeNonceHex": "000102030405060708090a0b",
+  "prfSaltHex": "3333333333333333333333333333333333333333333333333333333333333333",
+  "hkdfSaltHex": "4444444444444444444444444444444444444444444444444444444444444444",
+  "wrapperNonceHex": "555555555555555555555555",
+  "envelopeBase64Url": "RlBCS0FFQUQBAQwQAAAAHQABAgMEBQYHCAkKC83JBCkpwJEyw__KPV-GpFaKNXesucIWrPbymd1fQeNEWAdr4FXqC0xTJc7uYA",
+  "wrapperContextBase64Url": "RlBCS1dSQVAyAAAAAgAAABFmZWFybGVzc3dhbGxldC5pbwAAADFvd25lcjpFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFAAAAC3dhbGxldC0xMjM0AAAACndhbGxldC0wMDEAAAGbdtqoAAAAAAEAAAArSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSQAAAAAAAAAH",
+  "wrapperBase64Url": "RlBCS1dSUDIAAAACMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzNERERERERERERERERERERERERERERERERERERERERERFVVVVVVVVVVVVVVVRHah1j7pcgXrsHjbmWLCkIZ8-zZ8wgwVdXs0MaLcBraaxaZTpmBY66nM_1zF2H1Sw",
+  "wrapperSha256": "bdb20b73eaff40af14e544951eb0a15419fcba375a6555a5f916af3915225f2a",
+  "encodedBase64Url": "RlBCS0dFTjIAAAACAAAAMW93bmVyOkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkUAAAAyYmFja3VwOmlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWcAAAArbVptWm1abVptWm1abVptWm1abVptWm1abVptWm1abVptWm1abVptWm1aawAAAAAAAAAGAaqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqAAAAAAAAAAeltvq0FO-KdyECXGV4FewRuHI8_cYuxxZiMnC2yqy0kAAAAZt22qgAAAAAAQAAAElGUEJLQUVBRAEBDBAAAAAdAAECAwQFBgcICQoLzckEKSnAkTLD_8o9X4akVoo1d6y5whas9vKZ3V9B40RYB2vgVeoLTFMlzu5gAAAAAQAAACtJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJAAAAiEZQQktXUlAyAAAAAjMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzRERERERERERERERERERERERERERERERERERERERERERVVVVVVVVVVVVVVVUR2odY-6XIF67B425liwpCGfPs2fMIMFXV7NDGi3Aa2msWmU6ZgWOupzP9cxdh9Us",
+  "encodedBytes": 527,
+  "sha256": "ca21af5ce35bba33ed6b523dfafc0b9b5f28a04391727c037c3f25773066b36b"
+}

@@ -24,7 +24,7 @@ object TonConnectStorageKeys {
     private const val LONG_BYTES = 8
     private val DOMAIN = "fearless-ton-connect-row-secret:v1"
         .toByteArray(Charsets.UTF_8)
-    private val VALID_SOURCES = setOf("QR", "WEB")
+    private val VALID_SOURCES = setOf("QR", "WEB", "QR_TESTNET", "WEB_TESTNET")
 
     fun scoped(
         metaId: Long,
@@ -162,5 +162,14 @@ object TonConnectStorageKeys {
 
 /** One process-wide lock for every Room + encrypted-preference mutation. */
 object WalletCrossStoreMutationMutex {
+    val instance = Mutex()
+}
+
+/**
+ * Held while a wallet's TON root is replaced, from staging the new key until Room names it and
+ * the journal clears, so a reader can re-check an identity it read earlier against a settled
+ * one. Taken after [WalletCrossStoreMutationMutex] whenever both are held.
+ */
+object WalletTonRootReplacementMutex {
     val instance = Mutex()
 }

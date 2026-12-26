@@ -1,6 +1,736 @@
+## MoonPay key in release builds — 25 December 2026
+
+The policy script pins the MoonPay-only list and its key check in `provideBuyTokenIntegration`. The build step of `android-release.yml` does not pass `MOONPAY_PRODUCTION_PUBLIC_KEY`, so it now stops there; pass the live key (`pk_live_...`) if that workflow is used again, as every other way of building a release must. Run `bash scripts/test-android-release-moonpay-key.sh` with the other release guard tests.
+
+## MoonPay country eligibility
+
+When a verified country source becomes available, pass its current ISO 3166-1 alpha-2 code to `MoonPayProvider.trustedCountryCode` through the wallet module. Verify USDT and PYUSD in the Buy picker and at checkout for an EEA account, a non-EEA account and an unknown region. Check that a change of country while the address sheet is open prevents a newly restricted purchase.
+
+## Coinbase in Buy — 24 December 2026
+
+Coinbase needs a Fearless server that requests a `sessionToken` for each purchase with the Coinbase credentials and the user's address. When it exists, add the token to the link in `CoinbaseProvider`, register the provider in `provideBuyTokenIntegration`, pin the new list in the policy script, and check on a device that KSM and ETH reach a quote.
+
+## Ramp in Buy — 24 December 2026
+
+Ask Ramp for a working host token. Then set `RAMP_TOKEN_RELEASE`, register `RampProvider` first in `provideBuyTokenIntegration`, pin the new list in the policy script, and check on a device that Ramp shows its quote for DOT.
+
+## Taira on data model 4 again — 25 December 2026
+
+On a device, upgrade a wallet from build 245 and check that Taira shows its `testuﾛ1…` address on Receive and in history again, with its balance, and that a `testQ…` address is refused on Send. Pair test.tonswap.org with Iroha Connect, review a small bridge transfer from Taira to TON Testnet, compare its amount, recipient and route revision with the site, and check that the TON recipient gets it.
+
+## SORA addresses of data model 5 — 23 December 2026
+
+The app pins no ledger of data model 5 now. When Taira or SORA Nexus moves to it, follow "After a ledger restarts or migrates" in the [send readiness document](iroha-production-send-readiness.md) and run the tests that the present pin skips. Then on a device, open an upgraded wallet and check that the network shows a `testQ…` or `soraQ…` address on Receive and in history, and that a saved contact of the earlier format is refused on Send with the message about the network update. Repeat the [offline Android wire check](iroha-production-send-readiness.md#verify-the-android-app-codec-on-an-isolated-emulator) on an emulator: its last receipt is from before data model 5. Pair a dApp that uses an SDK of data model 5 with `live.sh`.
+
+A per-byte fee can have no stable value: the fee is part of the bytes it is charged for, and dropping its trailing zeros can make the transaction shorter again. The app then refuses the quote. Both ledgers charge nothing per byte today. Settle this with the browser wallet and Apple apps before a ledger sets such a fee.
+
+## Bitcoin payment that every service dropped — 23 December 2026
+
+On testnet, with one wallet that has two confirmed coins, send BTC through a proxy that keeps the broadcast from the services and cuts the connection, so that both of them answer "Transaction not found". Check that another payment is refused, move the phone's clock 24 hours ahead and check that the next confirmation says the earlier payment cannot be verified and shows its hash, says it again after the app was killed, and that the one after the message was seen spends the same coin and shows its fee in the review. Repeat with a send of everything, with the status check in Recent payment, and with the same words in a second wallet. Then offer the kept bytes of the first payment to a node before the second one is mined, and check that only one of the two lands and that the app says so when it is the first one. Let the proxy answer 503 for one service and check that the wait is 14 days.
+
+## Bitcoin payment that every service refused — 23 December 2026
+
+With one Bitcoin testnet wallet on two devices, prepare a payment on both, send it on the first one, wait for a block and then confirm the other. Check that the second device says that the network refused it, and that its next payment sends. Repeat with the second device's answer cut off just after the broadcast: check that the next confirmation says that another transaction spent its coins, that its history row says failed, and that the one after that sends.
+
+## First TON transfer expires — 22 December 2026
+
+With a new TON testnet wallet, send TON once and keep the message's BOC from the proxy. Send all in another app with the option that deletes the account, wait three minutes, fund the wallet again and post the kept BOC. Check that the network refuses it and the balance stays. Check that the first transfer of a new wallet still deploys it.
+
+## TON wallet whose number starts again — 22 December 2026
+
+With one TON testnet wallet in this app and in another one, send TON here and cut the connection just after the broadcast, then send all in the other app with the option that deletes the account. Fund the wallet again. Check that another payment is refused for six minutes at most, that the next confirmation then says the earlier one cannot be verified and shows its hash, and that the one after the message was seen is processed and deploys the wallet again.
+
+## EVM payment behind another app's transaction — 22 December 2026
+
+On Sepolia with one account in two wallets, send from the other wallet with a tip and a cap so low that it is never included, then send an EVM payment here and cut the connection just after the broadcast. Check that the same payment is offered again and another one is refused. Move the phone's clock 24 hours ahead and check that the next confirmation says the earlier payment cannot be verified and shows its hash, says it again after the app was killed, and that the one after the message was seen sends. Repeat with the cancel, the status check in Recent payment and a website's transaction. Check that signing the payment again starts the 24 hours anew.
+
+## TON message nobody can verify — 22 December 2026
+
+On a device behind a proxy, send TON and approve a TON Connect request, and cut the connection just after each broadcast. Let the proxy keep answering the old seqno. Check that the same payment sends the same message again for six minutes and another one is refused, that the next confirmation then says the earlier one cannot be verified and shows its hash, also after the app was killed, and that the confirmation after the message was seen sends. Install 4.3.10, send TON, update and check that the next TON payment stops once at most. Set the phone's clock back an hour after a lost answer and check that the wallet does not stay blocked.
+
+## EVM payment without a receipt — 22 December 2026
+
+On a device behind a proxy that answers `eth_getTransactionReceipt` and `eth_getTransactionByHash` with null, send an EVM payment and an NFT, and approve a transaction of a website. Cut the connection just after each broadcast, wait for a block and confirm the same again. Check that the app takes about six seconds, says that the earlier one cannot be verified and shows its hash, says it again after the app was killed, and sends at the next confirmation after the message was seen. Repeat after cancelling the payment, and with the status check in Recent payment. Let the proxy answer the third read and check that the payment is reported as sent.
+
+## Removed Substrate account — 21 December 2026
+
+On a device, send all of a Westend account's balance, accept the warning that the account will be removed, and cut the connection just after the broadcast. Fund the account again after the validity window and confirm the same payment. Check that the app says it cannot verify the earlier one and shows its hash, and that the confirmation after that sends.
+
+## Earlier payment told before the next one — 21 December 2026
+
+On a device, for a Bitcoin, Solana, ETH, TON and DOT payment and for bond extra and a swap: cut the connection just after the broadcast, close the app, wait for the network to confirm it and confirm the same payment again. Check that it is refused with the earlier hash, that killing the app at that moment makes the next confirmation say it again, and that the one after the message was seen sends. Lock the app with the PIN while the message is open and check that it is said again. Check that a payment whose success sheet was seen never stops the next one.
+
+## Signed transactions sent once — 21 December 2026
+
+On a device behind a proxy that forwards a broadcast and then closes the connection, send Bitcoin, Solana, TON and an EVM payment through an HTTP node. Check that the proxy sees each signed transaction once per server, that the payment is shown as unconfirmed, and that another one is refused until it settles.
+
+## Bitcoin payment that can never confirm — 21 December 2026
+
+On two devices with the same Bitcoin testnet words, load the send screen on both, pay from the first and wait for a block, then confirm on the second. Check that the second says the network refused the payment and that a new one goes out after a refresh. Repeat with the second device losing its connection just after the broadcast, and check that Recent payment releases it once the first payment is in a block, not before. Replacing a payment that waits at a low fee is not supported yet.
+
+## Cross-chain record of an earlier version — 21 December 2026
+
+On a device, install a debug build of 4.3.10 with cross-chain transfers enabled, cut the connection just after broadcasting one, and update. Check that bond extra on that network is refused until the transfer is finalized, that it is then reported once and the next confirmation sends, also from another wallet with the same account, and that the cross-chain screen still shows the transfer.
+
+## Bitcoin and Solana payment of one account in two wallets — 21 December 2026
+
+On a device, import the same words into two wallets, cut the connection just after broadcasting a Solana payment from the first and send another one from the second. Check that it is refused, that Recent payment in the second wallet shows the first one and can check it, and that the second wallet sends again once it is settled. Repeat with Bitcoin, and after deleting and importing again the wallet that paid.
+
+## Solana single-host expiry check — 21 December 2026
+
+On a device whose Solana nodes are reduced to one reachable host, let a payment's blockhash expire after a lost broadcast. Check that Recent payment shows it as expired but possibly landed, without a retry button, that another payment is refused, and that it is released once a second host is reachable again.
+
+## dApp error text check — 21 December 2026
+
+In the dApp browser, open a TON Connect page with the network off and check that a failed connect and a failed `tonapi.fetch` reject with "unknown client error" in the page's console, and that declining a connection or a transaction still reports the user's refusal.
+
+## Account transaction gate checks — 21 December 2026
+
+On a device, cut the connection just after broadcasting an add-liquidity, a Demeter deposit, a bond extra, a pool unbond and a swap. Check that each shows its hash as unconfirmed, that any other operation of the account on that network is refused, also from another wallet with the same account, and that the earlier one is reported once and the next goes through when it is finalized. Update a build that holds an unsettled DOT transfer and check that the hold remains.
+
+## EVM refused re-send check — 21 December 2026
+
+On a device with two nodes for one EVM network, lose the reply to a payment's broadcast on the first, then make the second refuse the same payment sent again (for example with a base fee above its cap). Check that another payment is still refused until the first settles. Repeat for an NFT transfer and a WalletConnect request.
+
+## EVM send cancel checks — 21 December 2026
+
+On a device, make an ETH payment's first broadcast fail to reach any node, then check that the next send is refused with "Cancel earlier payment". Cancel it, check that the confirmation shows the fee, and that once the cancel lands the next send says the earlier payment was cancelled and then goes through. Repeat on Arbitrum and for an NFT transfer and a WalletConnect request.
+
+## Retry double-pay checks — 21 December 2026
+
+On a device, cut the connection just after broadcasting an ETH payment, an ERC-1155 NFT, a WalletConnect transaction, a DOT transfer, a TON payment and a TON Connect request. Check that each shows its hash, that a changed retry is refused, that the same retry pays once, and that the next send goes through once the network settles the first. Show the unconfirmed hash in the TON Connect browser.
+
+## Lean proof fix checks — 20 December 2026
+
+On a device, check that the send and cross-chain quick amounts send the value shown and that the cross-chain confirmation shows full fees. Sign a WalletConnect transaction, typed data and a personal message, send ETH and an NFT, and compare the signatures and addresses with the previous build. Before enabling passkey backup, define FPBKGEN2 with the account name, wallet ID and storage key out of plain text, ship the Android and iOS readers first and publish new test vectors.
+
+## Android TON release checks — 14 December 2026
+
+On an isolated device, upgrade a wallet with existing TON Connect sessions. Confirm they stay on mainnet and that a testnet approval survives restart. Exercise both QR and browser connections and check that removing one network's session preserves the other. Verify the selected network on the Receive QR, history explorer, fee review and transaction confirmation. Confirm testnet holdings never contribute to fiat totals. Retain the APK digest and device results with the tested source revision.
+
+## Android SORA release qualification — 13 December 2026
+
+Repeat the [offline Android wire check](iroha-production-send-readiness.md#verify-the-android-app-codec-on-an-isolated-emulator) after codec or dependency changes. Compare the same two public vectors with the next reviewed SDK and matching address validator. Retain a separate full release app result on a device, including signing, interruption and recovery, before considering activation. Require an authorized settlement receipt for each network.
+
+## WalletConnect transaction recovery — 12 December 2026
+
+Verify interrupted WalletConnect Ethereum payments and bridge calls after a restart. A finalized same-nonce cancellation or reverted replacement must close the old requests without signing or forwarding the old hash. Repeat with a successful speed-up, an unavailable node and a legacy hash-only receipt. Each must retain the guard. Reopen a new request after proven cancellation and verify that the wallet requests fresh approval.
+
+## Payment verification — 12 December 2026
+
+Check Android Bitcoin balances and history on a device with deposits at later BIP84 receive addresses and change from a payment. Repeat with an earlier password wallet. Verify that locking and changing accounts during discovery stops further reads, that More resumes each account feed and that a failed page keeps cached activity. Before adding BIP49, cover the migration funds probe, wallet-specific consent, input fees, signing, review and revocation together.
+
+On a device, compare finalized Solana history with Solscan for an existing associated account, a second owned token account and a legacy SPL payment. Check More after a page containing only unrelated transactions. Verify that a Token-2022 recipient sees the amount after withholding. Confirm the explorer link remains available during RPC outages. Keep unsupported extensions blocked for sending.
+
+On a device, scan Bitcoin payment requests on each network, including a wrong-network request. Check the displayed maximum and fees for every supported recipient type. Verify that changing the network clears a pending Receive request. Check both existing and newly created Token-2022 associated accounts with extension-free mints. Keep unreviewed extensions blocked.
+
+Verify a complete network-bound Minamoto Connect session from the Android app against the public relay. Validate a price feed against the exact Minamoto ledger and XOR definition before showing fiat. Replay a production history response with a settled fee receipt and check both a direct fee and an unrelated sponsored fee.
+
+On the next authorized Android settlement, retain the public entrypoint and signed transaction hashes, the optional transaction hash alias, the final state and the block height. Verify every supplied hash against the local intent. Confirm that a missing or conflicting receipt leaves a single pending payment through restart. Run the isolated data model v4 checks in `docs/iroha-production-send-readiness.md` against the next published SDK and its matching native validator. Retain the source and artifact hashes before considering any change to the production signer.
+
+Keep native payments paused until the Android readiness audit’s release criteria are met. Review provider scratch buffers, JVM key copies and signer lifetime on Android. Verify SDK and deployed wire compatibility, fee mapping, provenance and the pinned SDK hash defect. Run the full R8 release app on device through review, submission, interruption and restart. Record live Android settlement and matching transaction hashes separately for Taira and Minamoto before enabling each network. The previous Taira JVM settlement predates the updated rejection handling. The optimized Android 16 harness verified the updated behavior offline.
+
+## Send sound checks — 12 December 2026
+
+On a device, check that an accepted send plays the Yatagarasu call once. Repeat after relaunch with Sound effects off, in silent and vibrate modes, and with the wallet in the background. Check that a failed or unsettled send stays silent.
+
+## Native network follow-up — 12 December 2026
+
+Check a fresh installation and an upgraded wallet on a device, including Taira visibility, Minamoto account selection and switching among the four Receive QR codes. Before enabling a SORA send, verify the signer, fee quote, signature, submission and finality against the selected ledger with disposable test accounts. Keep IrohaConnect pairing and signing checks separate from wallet balance and history reads.
+
+## WalletConnect proposal checks
+
+On a test relay, delay an approval response and tap Approve twice. Fail the response and confirm the progress indicator clears. Close the error and verify the relay received one approval and one rejection.
+
+## WalletConnect EVM transaction checks
+
+Test an accepted WalletConnect call with the relay offline. Restart the app and make fee estimation unavailable. Confirm that Retry response returns the original hash and never asks for a key. Check the same call under a new request ID, a revoked account, a different transaction, repeated relay failures, and a late acknowledgement. A new session must never receive the original hash.
+
+For Polkaswap, tap Confirm twice and press Back during submission. Interrupt the app just before a socket write, after admission and after node acceptance. Reopen the quote and preview screens on both SORA networks. Verify that the original account can check its hash without a quote and that no second signature or write occurs. Test exact inclusion, changed accounts, incomplete or pruned history, and a complete expired window spanning a restart. Verify both dispatch results on either side of a runtime change. Keep the result unknown for wrong-index, conflicting or unavailable events. Retry from inclusion after a restart and confirm that a later miss cannot become expiry. Only a terminal result may be dismissed. A new swap requires a fresh review.
+
+For native Ethereum Send, check a token with different decimals from its network currency. Change the gas price or gas limit during review and verify that the signed maximum stays within the confirmed amount. Test a dynamic-fee node without a legacy gas price.
+
+Simulate a lost reply and restart the app. Verify the pending hash in history, on the asset screen and in a matching draft. A status check must never sign or submit another payment. Test both outcomes of a canonical receipt and a finalized replacement that either reverted or canceled the original payment. Verify that the review closes and history updates for each resolved payment.
+
+Keep the matching transfer blocked for stale receipts, missing hashes alone, unavailable finalized state, a higher nonce without the replacement, successful payment replacements and a network change during lookup. Upgrade a device with an older hash-only entry and verify that it still requires the original receipt.
+
+On a device, interrupt fee estimation and retry it. Let a quote expire, refresh it and check that signing requires a new tap. Simulate a lost submission response on a test network. Check the hash notice and verify that checking status does not submit a second transaction.
+
+On a device, verify that no signature is available while a fee is pending, and that the reviewed maximum cost matches the signed call when the node price changes. Check the localized refusal for unsupported access lists.
+
+Recheck contract calls on a newly connected network, with a legacy gas-price provider and with explicit EIP-1559 caps. Compare the reviewed limits and calldata with the signed envelope. Keep response retries bound to the original bytes.
+
+## Android catalog follow-up
+
+Kabocha and the private SORA test endpoints need new network evidence. Review the proposed history and explorer mappings against current services before replacing the current catalog entries. The broader November catalog branch remains available for review.
+
+## TON Connect catalog rollout
+
+After code-owner review and publication of the signed catalog, exercise a fresh Android QR or deep-link connection through the public bridge. Existing sessions on the retired bridge require reconnection.
+
+## Ethereum XOR rollout
+
+After code-owner review and publication of the signed catalog, verify the token address on a refreshed Android installation. The next Android package will carry the corrected bundled catalog.
+
+## Encrypted wallet backup qualification
+
+On a test phone, enroll one new and one previously configured NFC YubiKey, cancel a scan, and try a duplicate key. Save an off-device copy, add a spare to a saved Android file, then restore the same signing addresses independently with each key on a replacement Android phone. Use a disposable wallet and test keys for PIN setup. Then set `WalletFileBackupReleaseConfig.WALLET_FILE_BACKUP_ENABLED` to `true` and restore the NFC permission and feature in the app manifest and the release permission allowlist; `WalletFileBackupManifestContractTest` checks that they agree.
+
+## Android 4.3.10 (242)
+
+The signed bundle and local 241-to-242 upgrade have passed. Check 242's Vitals after Play publication. Read the stack traces of the clusters `docs/releases/4.3.10.md` lists as not
+established before changing their code.
+
+## Android 4.3.9 (241)
+
+Check the signed bundle for the optional portrait feature and rehearse the upgrade from build 240 on a landscape display.
+
+## Android 4.3.8 — 24 November 2026
+
+Qualify the crash fixes from the 4.3.7 Play reports: the EVM recipient and EVM-only wallet icon, the TON Connect bridge and the NFT page mapper. Check in-place upgrades from 4.3.7, 4.2.0 and 3.7.4. Still open: the saved network filter waits up to 60 seconds for a network that was retired; resolve it against the current catalog without dropping a valid filter during startup.
+
+## TON Connect wallets list: Android
+
+Android reaches the connect flow from the wallets-list universal link and `tc://` (21 November 2026). Ship it in a Play release, with #1284's connect.ton.org bridge live in the catalog, then add `android` to `platforms` in the Fearless entry of ton-connect/wallets-list#370. Not done: returning to the dApp's app after a reply (`ret`), and SignData (the device features advertise SendTransaction only).
+
+## Story progress release checks
+
+Exercise timed advance, press-and-hold, both tap directions and completion on the next release candidate. Keep production and IAS locks paired without adding another repository for this view.
+
+## Retire published crowdloan credentials
+
+Coordinate issuer revocation and check older clients first. Only `remote-config/production/crowdloan/polkadot.json` contains nonempty provider keys (lines 14–15 and 36–37). Remove those fields and update its `ownedSha256` record in `config/remote-config-imports.json` (retain the original import hash). Sign the next sequence of `remote-config/remote-config-manifest.json` with the existing owner key: `manifest.files["production/crowdloan/polkadot.json"]` must hash the sanitized bytes. Kusama's fields are empty; its digest need not change unless removing the empty fields too. Publish the manifest and files together; removing a public value does not revoke it.
+
+## Nomis removal follow-ups
+
+Revoke the Nomis client ID and API key with Nomis and delete the `FL_NOMIS_API_KEY` and `FL_NOMIS_CLIENT_ID` repository secrets; no build reads them now. Drop the unused `nomis_wallet_score` table only in a planned schema change with its own migration. Installed apps keep the old `nomis_cache` HTTP cache and the `nomis_multichain_score_enabled` preference until Android clears the cache or the user clears app data; nothing reads either.
+
+## Android 4.3.7 — 19 November 2026
+
+Qualify the Switch node fix from the chain accounts sheet, including back stacks saved by previous versions, and check the in-place upgrade from 4.3.6.
+
+## Android 4.3.6 release preparation — 17 November 2026
+
+The 238 candidate includes the integrated 16 November source and the signed Liberland fallback configuration. Its release ledger records the unchanged database schema 84. A release test caught a stale “Connected” banner during rapid network loss; the fix refreshes its text and prevents obsolete recovery animations from hiding it. Exact local release validation and store receipts are retained in the parent workspace under `output/production-release-20261117/android/`. See `docs/releases/4.3.6.md`.
+
+Local release qualification is complete. Submit the exact signed 238 artifact to Google Play Production at the documented initial 10% rollout; store upload, review and managed publication remain pending. Preserve the required source review and the explicit emulator/baseline limitations in the release evidence; do not promote the old 237 rollout merely to unblock creation of 238.
+
 > Historical qualification receipts named in this document are retained in the local consolidation recovery archive, outside the public source tree. They are not current release approval. See `docs/public-source-qualification.md` for the published source checks and remaining release gates.
 
 # Roadmap & Technical Debt
+
+## IrohaConnect follow-ups — 21 November 2026
+
+- **Background sessions:** the session lives in the app process. On the same device the person switches to the browser
+  to use the dApp, and Android may freeze the wallet's process there, so pings stop and requests wait until the wallet is
+  in front again. A foreground service (with its notification) would keep the relay socket served; measure first whether
+  Torii keeps a frozen wallet's socket open.
+- **SORA Nexus:** links stay refused until Nexus's genesis NetworkId is pinned in both wallets (the browser's
+  `UNIVERSAL_WALLET_IROHA_NETWORKS.nexus` and `IrohaConnectProfiles.nexus`) and minamoto.sora.org serves a matching
+  certificate.
+- **Raw signing:** answered with `SIGNING_KEY_REQUIRED` until an SDK can register an off-chain signing key
+  (`SetAccountSigningKeyV1`); then sign raw requests only with that key, inside its envelope.
+- **More reviewable instructions:** only asset transfers and contract-call batches are reviewed; native instructions
+  need a decoder that does not depend on the SDK's native code.
+
+## One-list wallet home: follow-ups — 16 November 2026
+
+- The home search covers the rows the portfolio shows (zero balances included once searched). Hidden assets and
+  reviewed tokens the wallet does not hold yet are still found by the toolbar's full search; folding them into the home
+  search, as the extension's 3.0.10 search did, is a separate change.
+- The collapsed-network preference (a saved key, still read) and Manage's `network:` sections are no longer used;
+  they can be removed with their tests once no saved state needs them. `PortfolioListItem.NetworkHeader` and its
+  toggle were removed on 18 November.
+- A list state without a wallet id still renders one section per network (`AssetsList`); the view model always
+  supplies the wallet id, so only previews and tests reach it. The network sync labels live only there.
+- Network chips show names only; the web chips also show each network's logo.
+
+## SORA pools: open items from the coverage-campaign fixes — 16 November 2026
+
+- **Demeter**: "Transaction submitted: <hash>" is cleared at once by the refresh the submission starts.
+- **All pools** shows a blank " APY" label for pools without a strategic-bonus yield; the full pool list now shows no
+  APY for them.
+
+## Coverage-campaign bugs: open items — 16 November 2026
+
+- **`.ton` names in sends** are refused by recipient validation; if DNS names are ever accepted, `TonTransferService`
+  must resolve them before `MsgAddressInt.parse`.
+
+## Automatic balances: open items — 13 November 2026, updated 16 November 2026
+
+Described in `docs/status.md`. Not done:
+
+- **A first deposit the Receive screen did not announce appears at the next sweep, not live.** Since 16 November the
+  network shown on the Receive screen stays in background sync while the screen is open and for 30 minutes after, so
+  a deposit there is stored as it arrives. A first deposit on any other network outside background sync (sent without
+  the Receive screen, or arriving later than that) is still found by the daily sweep or a pull-to-refresh, which read
+  one network at a time (24 per batch, up to 45 s each). Keeping every network subscribed, or reading the catalog in
+  parallel or more often, costs data and battery; not changed.
+
+## Branded production candidate 4.3.5 (237)
+
+Qualify the 4.3.5 (237) combined release and follow its Google Play Production rollout.
+
+## 4.3.4 (236): open items — 13 November 2026
+
+- **Rollout (owner's call):** 236 is live at 20% since 13 November 2026 10:27 KST; 235's rollout was replaced. Raising
+  it is the owner's decision, after its Vitals. Until then most devices still run 4.2.0 (229), the source of nearly every
+  crash Play reports.
+- **Pendulum metadata hash:** Pendulum spec 27 accepts transactions signed with Mode::Enabled and this app's hash
+  (live check, 13 November 2026), so its `MetadataHashExemptions` entry is no longer needed. 4.3.4 keeps it. The
+  removal, a signing change for Pendulum only, ships in 4.3.11 (see `docs/status.md`).
+- **`getChain` after a network leaves the catalogue:** 4.2.0 crashed in `ChainsRepository.getChain` from a screen Play's
+  trace does not name. 4.3.4 catches it in the history panel; other screens that ask for a missing network still wait
+  60 seconds and fail in their own way.
+- **Play crash traces 21 to 28** were not read (Chrome access dropped). They are single events on old versions or rare
+  4.2.0 paths, all listed in `docs/releases/4.3.4.md`.
+
+## Yatagarasu brand: open items — 10 November 2026
+
+Described in `docs/status.md`. Not yet done:
+
+- **Play listing:** the store icon (`png/android/play-store-512.png` in the brand kit) is uploaded in Play Console with
+  the release; the repository carries no listing assets.
+- **Wallet bust:** the kit's transparent `hero/bust` may sit at the trailing edge of the balance card where the hero has
+  room (spec item 8). The hero keeps its centred crest badge for now.
+- **Legacy palette colours:** `FW_PALETTE=legacy` (the rollback build) keeps the frozen pre-redesign colours, including
+  `#EE0077`; only its marks follow the new brand.
+
+## 4.3.3 (235): open items — 9 November 2026
+
+The candidate is described in `docs/status.md` and `docs/releases/4.3.3.md`.
+
+- **Rollout:** the owner approved raising 234 after its Vitals gate passes. The 10 November read has one crash but
+  lacks rates and a 234 active-device count, so the gate is not established and 234 remains at 20%. 233's running staged rollout went
+  to halted when 234 was saved on 9 November 2026, most likely because of the save (Play states no cause), and no device
+  receives either version until the new one is published. Every open Android PR is folded into one PR from
+  `release/consolidated-20261110`, which needs a code-owner approval.
+- **Devices:** no physical phone has run the redesign. Shadow cost on API 26-27 and low-end GPUs is below.
+- **Eight surfaces:** recovery, manage assets, pickers, unavailable, signing, appearance, mnemonic and staking are
+  restyled in 4.3.3 too, because `release/consolidated-20261110` folds in PR #1276. The walks of the signed 4.3.3
+  builds above were made without them, so they need a new signed build and their own device pass.
+- **New wallet total while Liberland is down (owner's call):** a new wallet now reads every network within a few minutes
+  (`docs/status.md`), but shows "Balance unavailable" while one network the total counts cannot be read. On 10
+  November that is Liberland: its only catalog node, `wss://mainnet.liberland.org`, refused connections on 9 November at
+  22:15 KST and on 10 November at 01:36 KST. Its other public endpoints tried on 9 November did not work either (HTTP 400,
+  a certificate mismatch; Dwellir's needs the release key and was not tried). The total counts the three unread rows as
+  unknown on purpose ("absence never becomes zero"). Two ways out, neither taken: a working node in the production
+  catalog (a signed remote-config change), or a total that treats a newly created wallet's unread rows as zero (a change
+  to how the total is computed). The daily sweep and pull-to-refresh read Liberland again once its node answers.
+
+- **Seen in the walk of the second signed build, not changed:** the staking page's scrolled content runs under the
+  transparent status bar (its container pads for the status bar inside the scroll view, as in 4.3.2; staking surface);
+  the one-time first-start scroll to Manage assets (FLW-4511) now hides the hero and total on the one-page home; the asset
+  picker of Receive and Buy ends its list in a hard cut above the navigation bar (pickers surface); the liquidity pools list
+  shows "APY" without a value while SORA's strategic-bonus APY is unavailable.
+- **A currency added to `fiats.json` after a build:** the chooser lists it, but money shows its id (`xyz0.09`) until a
+  build bundles it, because symbols come only from the bundled list. No currency is affected today: the fetched file and
+  the bundled one are the same (`56ba0460…`). Reading `GetAvailableFiatCurrencies` as well wouldn't settle it, since a
+  context captured before its first fetch keeps its unit. `RemoteConfigStore.lastVerified` is available from the first
+  frame, so read it before the bundled list if a currency is ever added between builds.
+- **Root-dialog regression qualification:** the candidate explicitly routes TON signing, TON pairing and Google
+  backup through the root stack, and restores the product graph after the backup PIN check. This fixes the routes
+  previously refused while tabs were mounted, including pairing from Portfolio. The 24-case navigation suite and
+  final artifact validation are pending; live TON bridge and Google-account OAuth behavior are separate from the
+  tested navigation boundary.
+- **Idle lock:** after the 20-minute idle lock and the PIN, a new `MainFragment` opens over the old one, which stays on the
+  root's back stack with its tab stack (a Connections sheet was still there on API 34). Taps inside sheets don't reset the
+  idle timer, because a dialog's touches never reach `Activity.onUserInteraction`, so 20 minutes spent in sheets locks the
+  wallet. Neither is new in 4.3.3.
+- **A submission that never answers:** while a confirm sheet submits, system Back waits (`KeepSheetOpenOnBack`), and a
+  tap outside is the way out if the call hangs. Closing that way clears the ViewModel, so the result screen is lost; the
+  chain may still have the transaction. A timeout with a clear message on the submission would make the way out safe.
+- **Member pool confirmations during a submission:** `ConfirmCreatePoolFragment`, `ConfirmPoolBondMoreFragment`,
+  `ConfirmPoolClaimFragment`, `ConfirmPoolRedeemFragment` and `ConfirmPoolUnbondFragment` still close on system Back during
+  a submission. That is their reviewed policy (`PoolJoinRecoverySystemBackInstrumentedTest`, and their reviews revoke
+  and record a known success), so it was left as it is. They could take `KeepSheetOpenOnBack` for one rule everywhere.
+
+## Sun-lit redesign: open items — 9 November 2026
+
+Described in `docs/status.md`.
+
+Recovery button painting and accessibility now share the same paragraph layout; the Japanese double-size regression
+and the clipping-negative controls remain part of the local device qualification. Appearance saves preserve tap order,
+and deterministic tests cover competing writes, stale failure reports and retry.
+
+Not yet done (the 4.3.3 line fixed the fiat unit in `35c768411`, the asset row identity in `2d4da42b0` and system Back
+on the pool staking sheets in its sheet Back work):
+
+- **WalletConnect request sheets:** a transaction request is titled "Sign this message?", and Back leaves the request
+  unanswered until it expires instead of rejecting it. (Preview's Back closing the request is fixed by `fff99c2c9`.)
+- The optional tilt-shifted key light (sensor) is not implemented.
+- The complete compile-time appearance rollback matrix remains separate from the default-palette
+  local UI qualification. Paint expectations now describe the sun-lit surfaces; device checks include
+  Full/Lite/Reduced/Calm/high-contrast behavior and preserve focus/error state colors.
+- Physical-device review of shadow cost on API 26-27 (no hardware blur; flat fallback) and on low-end GPUs.
+
+## 4.3.2 (234): open items — 8 November 2026
+
+The candidate is described in `docs/status.md` and `docs/releases/4.3.2.md`. The migration/keyring replacement race is fixed in `07d06681c`; its three regressions failed on the preceding source. The final validation and artifact receipts are under `build/android-432/evidence/final-a168420d9b12/` in the workspace. The earlier `7dc7512e5` and `ba5642e46` signed bundles are superseded and must not be uploaded. Open before or after release:
+
+- **Play:** Production 234 is published at 20% since 9 November 2026, 00:05 UTC, and the other 80% stay on 229. Read
+  Android Vitals on real phones, then raise the rollout. 234 replaced 233 (`docs/releases/4.3.1.md`).
+- **Owner:** back up the remote-configuration signing key (`~/.fearless-release/remote-config-signing-ed25519.key`)
+  and approve PR #1275 so the signed `remote-config/remote-config-manifest.json` reaches master;
+  until then 4.3.2 uses the configuration snapshot bundled into the APK, and remote kill switches and node repairs
+  do not reach it.
+- **Devices:** qualify on physical phones (Class 3 biometric unlock and re-enrollment, the PIN keyring's
+  Argon2id time on a mid-range phone, the source-built `libsr25519java.so` on every ABI, Drive sign-in in
+  Chrome, Firefox and Samsung Internet), and run the PIN envelope's API 30/31/36 compatibility matrix.
+  Emulator runs covered API 26 and 34.
+- **Forward compatibility:** every later release must read `fse1:` envelopes and never replace SK while its
+  sealing mark exists and a sealable value is unreadable; no hotfix may ship from a pre-4.3.2 line with a
+  higher versionCode.
+- **Hosted release workflow:** its checksum-locked SDK lacks NDK r30, Rust 1.99.1 and cargo-ndk 4.1.2, so
+  release AABs are built locally (AGENTS.md: no CI release gate).
+- **Limits by design:** Polkadot dApp payloads with Mode::Disabled commit to no metadata, so their call can
+  only be shown as decoded; refusing them would break most dApps. Drive sign-in shares the iOS OAuth client
+  (Google keeps 100 refresh tokens per account and client). Passkey backup needs an open attestation design.
+
+### Metadata hash and signed remote configuration
+
+Fixes the 2026-11-07 audit finding that a hostile RPC node or a changed remote configuration could get a
+different Substrate call signed than the one shown.
+
+- Own transactions on a network whose runtime lists `CheckMetadataHash` are signed with Mode::Enabled and
+  the RFC 78 metadata hash (`runtime-utils/.../metadata/hash`, ported from merkleized-metadata 0.5.1,
+  MIT OR Apache-2.0). The transaction is built from the V15 metadata the hash is computed from
+  (`MetadataHashSigningRuntimeSource`); if the hash cannot be computed nothing is signed
+  (`MetadataHashUnavailableException`, shown as "Couldn't verify the network"). Fees are still estimated
+  with the V14 runtime. Networks without the extension sign as before. Pendulum and AvN list the extension
+  but were built without a hash (they answer Mode::Enabled with `CannotLookup`), so they are compiled-in
+  exemptions (`MetadataHashExemptions`) and sign Mode::Disabled. Pendulum's spec 27 has a hash; its exemption
+  is removed from 4.3.11 by the change of 13 November 2026 (see the 4.3.4 open items above).
+- The hash matches the Rust crate byte for byte on the V15 metadata of all 27 catalog chains with the
+  extension (`runtime-utils/src/test/resources/metadata-hash`); signed transfers match py-scale-codec;
+  `LiveMetadataHashValidateTest` (opt-in) checks live runtimes answer `Invalid(Payment)`.
+- Remote configuration is used only when `remote-config/remote-config-manifest.json`, signed with Ed25519,
+  lists its SHA-256; otherwise the last verified copy or the snapshot bundled into the APK is used.
+  Signing: `scripts/sign-remote-config.py` (docs/security/remote-config-signing.md). Every configuration
+  change must be signed before it reaches 4.3.2+ clients.
+- dApp (WalletConnect) Polkadot payloads keep the mode the dApp chose. One with Mode::Enabled is read with
+  the runtime of the V15 metadata the wallet hashed itself and signed only when its hash is that hash
+  (`PolkadotSigningRuntimes`, refusal `OtherMetadata`); Mode::Disabled payloads are read as before.
+
+### sr25519 from source
+
+- Add NDK `30.0.16248370`, Rust 1.99.1 (from `rust-toolchain.toml`) and
+  cargo-ndk 4.1.2 to the checksum-locked SDK of `android-release.yml`; until
+  then release AABs that compile `libsr25519java.so` are built locally.
+- Qualify the source-built `libsr25519java.so` on devices (all four ABIs) before
+  release: import, derive, sign and the AndroidTest sr25519 suites.
+
+### Google Drive backup without Google SDKs: follow-ups
+
+- Register an Android OAuth client with custom URI schemes in project 621183184145 if the owner
+  wants Android off the iOS client; set `GOOGLE_DRIVE_OAUTH_CLIENT_ID`, the release pin and the
+  AAB identity redirect scheme together.
+- Passkey backup needs an open app-attestation design before it can be enabled.
+- Qualify the browser sign-in on devices (Chrome, Firefox, Samsung Internet; process death while
+  the browser is open) and a Drive round trip with 4.3.1, iOS and extension backups.
+
+### WalletConnect without the Reown SDK
+
+The Reown WalletConnect SDK (WalletConnect Community License, not open source) is
+gone. `feature-walletconnect-impl` now holds the wallet side of WalletConnect v2
+(package `protocol`): pairing URIs, session proposal, approval and rejection,
+settlement, requests and their answers, ping, update, extend, event and delete in
+both directions, pairing ping and delete, and expiry. Crypto is BouncyCastle
+(X25519, HKDF-SHA256, ChaCha20-Poly1305, Ed25519 for the relay JWT and `did:key`,
+P-256 for Verify); the relay is an OkHttp WebSocket to `relay.walletconnect.org`
+with `relay.walletconnect.com` as failover, connected only while a pairing or
+session exists and the app is in the foreground. Envelopes of type 0 and 1,
+message de-duplication across restarts and reconnects with resubscription are
+covered. One-click sign-in (`wc_sessionAuthenticate`) is declined with
+WC_METHOD_UNSUPPORTED, so dApps fall back to the session proposal they send with
+it.
+
+- Verify API v2: attestations are checked with ES256 against the Verify server's
+  published key and bound to the message they came with. The proposal and
+  request screens show the attested site; an unverified or mismatching site gets
+  one short warning; a site Verify lists as a scam is refused.
+- Requests for methods the session did not approve or the wallet does not sign,
+  for chains outside the session, expired, oversized or beyond 20 pending per
+  session are answered with an error before any screen opens. Sessions offer only
+  the methods Fearless signs. The existing request binding, summaries and the
+  Polkadot/EVM signing kill switches are unchanged and still decide every
+  signature.
+- Storage: pairings, sessions and their keys live in the `walletconnect_v2`
+  preferences file, sealed with the app's wallet encryption key (`EncryptionUtil`,
+  AES-256-GCM); WalletConnect never writes into `fearless_prefs`.
+- Upgrade: `WalletConnectStarter` runs `LegacyWalletConnectImport` on a
+  background thread before the client loads its state, then starts the client.
+  The old SDK's `WalletConnectAndroidCore.db`, `WalletConnectV2.db`,
+  `WalletConnectV2_notify.db`, `wc_key_store`, `db_key_store` and Keystore keys
+  `wc_keystore_key` and `_wc_db_key_` are deleted only when the import reports
+  IMPORTED or NOTHING_TO_IMPORT. `ReownLegacyWalletConnectImport` (bound in
+  `ReownLegacyImportModule`) carries every keyed Reown session and pairing over
+  with its symmetric key, and the relay identity, so connected dApps keep
+  working. It runs no Reown or SQLCipher code: the SQLCipher 4 databases are
+  decrypted in Kotlin and read in memory (`docs/walletconnect-reown-migration.md`).
+  It reports FAILED, which keeps every legacy file, when it could not read, save
+  or read back everything, when it left a live record out over the client's
+  limits, or when the starter's 60 s timeout cancelled it. It makes three attempts
+  per app version. Wallet data is never touched.
+- Removed with the SDK: Firebase Cloud Messaging and its Firebase/datatransport
+  components, the `POST_NOTIFICATIONS`, `WAKE_LOCK` and C2DM permissions, SQLCipher
+  (`libsqlcipher.so`), kethereum, multibase and Scarlet from JitPack. The AAB
+  identity gate and its tests list the smaller surface.
+- No library drops below 4.3.1 (233): the 87 the SDK had raised (web3j
+  crypto/abi/utils/rlp 4.9.8-hotfix, OkHttp 5.1.0, Kotlin stdlib 2.2.10,
+  coroutines 1.10.2, serialization 1.7.3, Compose 1.7.8, security-crypto
+  1.1.0-alpha06, Tink 1.8.0 and others) are held at least at their 233 versions
+  by dependency constraints in the root `build.gradle`; every other release
+  library resolves exactly as in 233.
+
+### Key-path cryptography in this repository
+
+Done on `claude/432-crypto-libs`: SpongyCastle and EdDSA-Java out of runtime-utils,
+TON keys on in-repo BouncyCastle code, polkaj-scale built from source,
+curve25519-kotlin no longer packaged. Still open:
+
+- SpongyCastle and kethereum leave with the Reown SDK (separate lane).
+- ton-kotlin hashes cells and BOCs with kotlinx-crypto (same single maintainer as
+  curve25519-kotlin); cells are in scope to stay for 4.3.2.
+- sr25519 JSON backups are checked only up to the decrypted PKCS8 secret in unit
+  tests; the keypair itself needs the native library (device tests).
+
+### The PIN inside the encryption of wallet secrets
+
+Audit of 4.3.1, 7 November 2026 (Medium): every wallet secret sat under one device
+key that needs no user authentication, and the PIN was stored under that key and
+compared as plaintext. 4.3.2 (lane `pin-envelope`):
+
+- Wallet secrets (active, quarantine, archive, V1 and 0.4 copies; an allowlist,
+  never the PIN, TON Connect, WalletConnect or journals) get an inner envelope,
+  `fse1:` + AES-256-GCM under a random key SK, inside the unchanged outer layer.
+- SK records live in plain preferences (`wallet_secret_keyring_v1:`): a PIN wrap
+  (Argon2id 32 MiB, 2 passes, mixed with HMAC under a 32-byte factor kept under
+  the existing device key; the keyring adds no Keystore key) and one backup wrap
+  per wallet root. Opening the PIN wrap is the PIN check; the legacy `pin_code`
+  is deleted once every secret is sealed.
+- PIN guessing needs the device key, which file copies do not have. Code that
+  runs as the app can unwrap it and guess offline at the Argon2id cost, so a
+  longer PIN is stronger. The factor is lost only with the device key, when
+  every wallet secret is unreadable anyway, as in 4.3.1.
+- The first unlock creates the keyring; sealing runs after every unlock, one key
+  at a time with compare-and-set and a verified read-back. Before the PIN no pass
+  quarantines, archives, converts or rewrites a sealed value; the account journal
+  replay waits for the unlock.
+- "Forgot PIN?" on the unlock screen: proving one wallet's backup opens SK and
+  sets a new PIN. A keyring whose PIN wrap cannot open while nothing is sealed
+  falls back to the legacy PIN and starts a new SK: no lockout while unsealed.
+  A value that cannot be read counts as sealed once SK has begun sealing (a mark
+  stored before the first seal), so a new SK never strands a value that reads
+  again when its device key returns.
+- Kill switch: `WALLET_SECRET_SEALING_ENABLED` and the remote veto
+  `wallet_secret_sealing_enabled` stop new sealing only.
+- Every later build must read envelopes: a build without this code would treat
+  sealed values as corrupt.
+
+## Production release 4.3.1 (233): Asset Hub staking — 30 October 2026
+
+4.3.1 brings back Polkadot and Kusama staking, which 4.3.0 could not offer because
+the Asset Hub migration moved it off the relays. It is release 4.3.0 plus the
+Asset Hub staking line (Codex `codex/android-validator-search-repair-20261029`,
+selected commits, not merged wholesale), versionCode 233, database 84.
+
+- Staking and nomination pools for the native DOT of Polkadot Asset Hub and KSM
+  of Kusama Asset Hub: bond (no controller), nominate, bond more, unbond,
+  rebond, withdraw, reward destination, paged payouts (`payout_stakers_by_page`,
+  discovered on chain from `ErasStakersPaged` and `ClaimedRewards`), slash
+  warnings from `ValidatorSlashInEra` and `UnappliedSlashes`, and the era clock
+  from the relay (`Babe`, `Session`) with `BondedEras`. The unbonding period is
+  read per account (`NominatorFastUnbondDuration` for nominators the runtime does
+  not slash); when it cannot be read, the full `BondingDuration` is shown.
+  Rewards are estimated from completed-era budgets, not relay inflation, and an
+  unreadable history gives a zero estimate. Validator identities come from the
+  People chains. Payouts are offered from the Manage menu on the Hubs, only
+  from validators that are still bonded. The validator choice screens and the balance screen's unbonding list
+  offer a retry when they cannot be loaded, and Redeem waits for a successful
+  ledger refresh.
+- Activation: the catalogue marks those two assets with `"staking": "assetHub"`.
+  4.3.0 maps that value to unsupported (shown with 4.3.0's own compiled mapping),
+  so older builds keep staking off; removing it turns 4.3.1's Hub staking off.
+  The relays never offer staking, pools or crowdloans again.
+- A DOT or KSM staking choice saved before the upgrade opens the matching Hub
+  when the wallet uses the same account on the relay and the Hub; otherwise,
+  or without the switch, it opens the chooser.
+- Signing: each signed extension is checked against the runtime's portable
+  metadata (from fearless-utils `fc9719e`/`05d20f2`), and Hub staking calls
+  require the complete signing context.
+- Also ported: the validator search catalogue and cache ownership repair, and
+  the JSON export reading the wallet once.
+
+Not included: reward history on the Hubs (no indexer answers with Hub rewards)
+and a Westend Asset Hub (not in the catalogue). Release record:
+`docs/releases/4.3.1.md`.
+
+## Production release 4.3.0 (232) — 29 October 2026
+
+Master plus #1265–#1269 becomes the 4.3.0 production candidate (versionCode 232,
+database 84). Networks and features that no longer work are removed:
+
+- 40 enabled production networks that stopped producing blocks or have no
+  reachable node, and every disabled entry; production keeps 50 of 116. Wallet
+  rows for a removed network stay on the device.
+- Relay staking, nomination pools and crowdloans on Polkadot, Kusama and
+  Westend: their relays hold no staking state since the Asset Hub migration.
+- The unreachable crowdloan contribution flow and its partner integrations;
+  legacy crowdloan recovery remains.
+- History indexers, staking indexers and nodes that cannot answer.
+
+The release review also fixed: sends bound to the reviewed account and never
+reported failed after the network accepted them; EIP-1559 tips and amount-aware
+fee estimates; Google backups with the confirmed password and reviewed paths; an
+added account no longer marking the wallet backed up; dApp-signing pause
+rechecks; the stuck staking screen; exact payouts; and Guava 33.7.2.
+
+Release signing pins the replacement upload certificate
+`AD:6C:1D:07:…:57:C1:BD:E8`. Evidence and the release record:
+`docs/releases/4.3.0.md`. Not included: Asset Hub staking, so Polkadot and
+Kusama staking is unavailable in this version.
+
+## Taira balance paging and build verification — 29 October 2026
+
+Torii account, account-asset and definition lists now send `limit` and opaque
+`cursor` tokens. The balance loader follows `next_cursor`, including empty
+continuation pages, and rejects cursor cycles, missing items and scans exceeding
+1,000 pages before publishing any balance updates. Saved balances remain intact
+when any page fails. Unsupported offset/count-mode and asset/scope query options
+were removed from the client contract; history continues using Torii REST.
+
+JUnit BOM 5.11.0-M2 and 5.11.2 Gradle module metadata now have strict SHA-256 pins.
+Their bytes match Maven Central's published hashes and its second endpoint;
+strict local dependency verification accepts both. No verification rule was relaxed.
+
+Local cursor and malformed-response regressions and the existing Iroha/Bitcoin
+wallet tests are the validation gates for this follow-up. Live read-only Taira
+replay accepted the new list requests and rejected the old query parameters.
+Nexus remains covered by unit tests; no device or release artifact is qualified here.
+The stale unbond confirmation regression also awaits its background fee projection
+before asserting the rejected state; its no-sign/no-submit assertions are unchanged.
+
+## Build 231 security port — 29 October 2026
+
+The security and fund-safety fixes of the 4.2.0 build 231 Play testing line that
+master did not have are ported; the WalletConnect part came with the entry below.
+
+- Signing: the wallet's own EVM transfers are always signed with the chain id
+  (EIP-155 also for legacy transactions). TON Connect `sendTransaction` requests are
+  checked before they are shown and again when signed (mainnet only, `from` is the
+  connection's wallet, unexpired, one to four well-formed messages), the signed
+  message expires within five minutes, every message is signed exactly as sent,
+  bridge requests reach the wallet at most once, a new connection is bound to the
+  wallet whose key the reply gave, and the in-app bridge answers only the dApp's own
+  main-frame page. The sign screen shows a decoded summary of what the request does
+  and stays disabled until it exists.
+- Startup and secrets: the exported launcher passes only the allowlisted VIEW data
+  into the wallet; phrase, seed, keystore, import, PIN and recovery screens hold
+  FLAG_SECURE through SecureScreenGuard; Android 12+ device transfer and cloud backup
+  exclude all app data; keystore exports are shared from internal storage only;
+  wrong-PIN delays escalate to five minutes on the since-boot clock and the PIN
+  screen shows the wait; pre-installed wallet import is compiled off in release;
+  Nomis credentials come from build secrets.
+- Data APIs: the history client does not follow redirects, OKLink accepts only its
+  HTTPS endpoint, GraphQL cursors and Reef reward pagination are bounded, and Nomis
+  calls follow the scoring preference.
+- Dependencies: Beacon (integration and SDK) is removed; Java-WebSocket 1.6.0
+  (TLS hostname verification), bcprov 1.85, lz4-java 1.11.4 (maintained fork),
+  commons-beanutils 1.11.0, Jackson 2.18.11, Guava 33.x, commons-lang3 3.18.0 and the
+  Drive/Google API/OAuth 2.x clients, with locks and strict checksums.
+- Solana and Bitcoin sends: the send screen accepts their recipients; Solana reads
+  fail over between ordered endpoints and pace the rate-limited public node by host;
+  Token-2022 sends are refused; broadcasts are classified before any release, a
+  pending payment is released only on a proven expiry, and the history row closes as
+  failed only when two distinct hosts proved it (see `docs/solana-send.md`).
+- Iroha: transfer history comes from Torii REST (`/v1/accounts/{id}/history`, cursor
+  paging, transfer filter); the app no longer calls the MCP endpoint, and the
+  send-readiness audit fails on `/v1/mcp` or `tools/call` in main sources. Torii scans
+  about 500 blocks per request, so after ten empty pages the screen shows what was
+  found and keeps the cursor instead of an error, as the web wallet does.
+
+Unit tests (debug, before -> after): app 189 -> 206, common 768 -> 846,
+account 915 -> 953 and its API 106, TON Connect 96 -> 168 and its API 13 -> 23,
+wallet 718 -> 752 and its API 130, WalletConnect 161, runtime 396 -> 407, staking
+1,315 -> 1,318, core-backup 372 -> 378, core-db 521, core-api 133, runtime-utils
+432, runtime-websocket 114; no failures, skips unchanged. Detekt is clean, but its
+configuration excludes common, core modules, account, staking, wallet, runtime and app,
+so of the changed modules it checks only TON Connect and core-backup.
+
+Open: the replaced Play upload certificate is not pinned on master (owner decision);
+the Nomis key that was in the source should be revoked (Nomis was removed on
+21 November 2026); no device or emulator run
+covers this port. The Taira balance paging defect is fixed in the follow-up above.
+
+## dApp signing and cross-chain hardening — 29 October 2026
+
+WalletConnect signs only with the account the session approved on the request's
+network, refuses malformed params and dApps Reown Verify flags, binds the preview
+and the signature to the request shown, and signs `polkadot_signMessage` wrapped in
+`<Bytes>`. `polkadot_signTransaction` reads every field strictly, decodes the call
+with the network's runtime and lays out the signed bytes itself, signed extensions
+included (CheckMetadataHash mode and hash, ChargeAssetTxPayment), bound to the
+metadata's runtime version. Ordinary polkadot.js requests now produce valid
+signatures: the Polkadot, Kusama, Statemint and Westend parity payloads are rebuilt
+byte for byte. Immortal eras, other genesis hashes or runtimes, unknown signed
+extensions and calls that do not decode exactly are refused before any key is read;
+a regression test reproduces crafted fields that spelled an XCM teleport payload.
+Previews decode Polkadot calls (also inside batches, proxies and multisig), EVM
+token calls and EIP-712 permits, show every cross-chain call with destination,
+beneficiary and amount, mark XCM programs high risk, and refuse destinations that
+no longer deliver: SORA bridge burns toward its halted parachains and Liberland,
+relay reserve transfers of the relay token, and XCM to Moonbeam, Parallel,
+Moonriver and the SORA parachains.
+
+The production chain catalog and app configs are owned by the security team, and a
+snapshot test pins the production XCM route membership. Type registry overrides are
+debug-only, release builds drop plaintext nodes from the remote catalog, and a
+release bridge flag other than false fails Gradle configuration. The retired CBDC
+QR payment flow is removed. A cross-chain transfer proven included stays on record
+until Done, so a confirm screen restored after another process death never resends
+it; sending it again takes an explicit choice.
+
+Unit tests: walletconnect 161, common 768, runtime 396 (10 unchanged skips), wallet
+API 130, wallet 718 debug and 726 release, app 189, no failures; Detekt clean. Open:
+there is no remote veto for dApp signing; the wallet does not compute RFC-78
+metadata hashes itself. (The TON Connect and Beacon items are done; see the entry above.)
+
+## dApp signing kill switches — 29 October 2026
+
+Closes the open "no remote veto for dApp signing" item of the entry above. The
+`feature_toggle` file has one veto per dApp family: `polkadot_dapp_signing_enabled`
+(WalletConnect `polkadot_*`), `evm_dapp_signing_enabled` (WalletConnect `eth_*` and
+`personal_sign`) and `ton_dapp_signing_enabled` (TON Connect `sendTransaction` and
+`ton_proof`). They follow the send switches' rules: on by default, an explicit
+`false` is remembered across restarts, offline launches and fetches without the key,
+and only an explicit `true` lifts it. A paused request is shown with the reason and
+Sign disabled; the wallet refuses it right before signing and the dApp gets an
+error, also for an `eth_sendTransaction` signed before the pause. The owned-config
+verifier refuses switch values that are not JSON booleans. See
+`docs/remote-feature-switches.md`.
+
+## Substrate node failover — 29 October 2026
+
+Auto select now moves a Substrate network off a catalog node after three failed
+connection attempts in a row, through the endpoint mutation lane (see
+`docs/status.md`). Remaining:
+
+- A connection that hangs without failing is not counted: the app's
+  `WebSocketFactory` sets no connect timeout.
+- Networks with a single catalog node stay down until the catalog lists a live
+  one.
+- Device or emulator run against a dead first node.
+
+## EVM catalog refresh on installed wallets
+
+Play 4.3.7 can keep an open Atleta Olympia connection on a retired WebSocket
+after fetching an updated node list. Restarting the wallet applies the saved
+list. When qualifying the next Android release, keep Atleta connected during a
+catalog refresh and confirm that the next block read uses the surviving HTTPS
+node in the same process.
+Repeat this check with asset discovery already in progress and confirm that its
+cleanup leaves the connection available to background sync.
 
 ## Local app instrumentation profiles — 26 October 2026
 
@@ -1741,3 +2471,11 @@ Candidate-v2 SHA `0667a85ceb7c48f840cfb75d8a0ad0ad8406ded290f170a36b50898554c65f
 Selection ownership follows actual selectionItem emissions, not every wallet/registry/preference intent; prior relay publication admission remains separate. Non-cooperative work can delay progress until it returns. New actual-root recovery tests cover relay and pool, not a fresh parachain round trip. Retained root-alert callbacks, equal-text alert adapter rebinding and action-to-info holder reuse are next source-based candidates requiring controlled baselines. The optional payout listener is unchanged; current-selection reads alone do not establish wrong-identity writes. Automatic root-alert/registry freshness, full native/design, migration, physical-device, signing/store and release gates remain open.
 
 Integration verified at `d9a40d065fb091f2a42c91aa410a755d08f51a29`: whole4,347-file executable tree,376utils/84transport and944evidence pins exact; verification `18147baf25141426aa423e777dcf2ae504e18291322e039729c8b5021bab738b`. No additional build or native run is claimed.
+
+## Unbond confirmation regression scheduling — 29 October 2026
+
+The stale-source confirmation test now awaits both the immediate rejection and
+the background error-fee projection. Its existing no-builder and no-submission
+assertions still protect the old review from authorization. Retain local test
+results against the exact source and patch digests; release qualification remains
+separate from this fixture repair.

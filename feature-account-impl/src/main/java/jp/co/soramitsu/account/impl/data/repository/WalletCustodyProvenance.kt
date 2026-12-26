@@ -31,12 +31,15 @@ internal object WalletCustodyProvenance {
         UniversalWalletRegistry.solanaMainnet.chainId,
         UniversalWalletRegistry.solanaDevnet.id,
         UniversalWalletRegistry.solanaDevnet.chainId,
+        UniversalWalletRegistry.LEGACY_TAIRA_CHAIN_ID,
         UniversalWalletRegistry.taira.id,
         UniversalWalletRegistry.taira.chainId,
         UniversalWalletRegistry.nexus.id,
         UniversalWalletRegistry.nexus.chainId,
         UniversalWalletRegistry.tonMainnetRegistryEntry.id,
-        UniversalWalletRegistry.tonMainnetRegistryEntry.chainId
+        UniversalWalletRegistry.tonMainnetRegistryEntry.chainId,
+        UniversalWalletRegistry.tonTestnetRegistryEntry.id,
+        UniversalWalletRegistry.tonTestnetRegistryEntry.chainId
     )
 
     fun classify(

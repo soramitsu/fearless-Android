@@ -9,6 +9,8 @@ import jp.co.soramitsu.common.data.secrets.v3.EthereumSecretStore
 import jp.co.soramitsu.common.data.secrets.v3.SubstrateSecretStore
 import jp.co.soramitsu.common.data.secrets.v3.SubstrateSecrets
 import jp.co.soramitsu.common.data.secrets.v3.TonSecretStore
+import jp.co.soramitsu.common.data.secrets.v3.TonSecrets
+import jp.co.soramitsu.common.utils.TonKeyDerivation
 import jp.co.soramitsu.common.data.storage.encrypt.EncryptedPreferences
 import jp.co.soramitsu.common.data.storage.encrypt.EncryptedPreferenceSnapshot
 import jp.co.soramitsu.common.data.storage.encrypt.WalletPublicIdentityRecovery
@@ -288,6 +290,36 @@ class KeyPairRepositoryTest {
         }
     }
 
+    @Test
+    fun `a signer that read the TON key before a universal swap committed never quarantines the new key`() = runBlocking {
+        installRealStores()
+        val legacy = TonKeyDerivation.deriveAccount(TON_WORDS)
+        val protected = TonKeyDerivation.deriveAccount(TON_WORDS, "TREZOR")
+        val reviewed = META_ACCOUNT.copy(tonPublicKey = legacy.publicKey)
+        tonSecretStore.put(META_ID, tonSecrets(legacy))
+        var reads = 0
+        whenever(accountRepository.getMetaAccount(META_ID)).doSuspendableAnswer {
+            if (reads++ == 0) {
+                // The swap stages, commits and clears its journal right after this read.
+                tonSecretStore.put(META_ID, tonSecrets(protected))
+                reviewed
+            } else {
+                reviewed.copy(tonPublicKey = protected.publicKey)
+            }
+        }
+
+        val stale = runCatching { reviewedWalletProvider().getKeypairFor(TON_CHAIN, legacy.publicKey) }.exceptionOrNull()
+
+        assertEquals("The reviewed wallet no longer owns this signing account", stale?.message)
+        assertTrue(WalletSecretQuarantine.keyFor("$META_ID:TON_SECRETS") !in encryptedPreferences.snapshot())
+        assertArrayEquals(protected.publicKey, reviewedWalletProvider().getKeypairFor(TON_CHAIN, protected.publicKey).publicKey)
+    }
+
+    private fun tonSecrets(account: TonKeyDerivation.TonAccount) = TonSecrets(
+        TON_WORDS.encodeToByteArray(),
+        jp.co.soramitsu.common.data.Keypair(account.publicKey, account.privateKey)
+    )
+
     private fun installRealStores() {
         secretStoreV2 = SecretStoreV2(encryptedPreferences)
         substrateSecretStore = SubstrateSecretStore(encryptedPreferences)
@@ -345,6 +377,57 @@ class KeyPairRepositoryTest {
         org.mockito.Mockito.verify(substrateSecretStore).hasSecret(META_ID)
         org.mockito.Mockito.verifyNoMoreInteractions(substrateSecretStore)
         verifyNoInteractions(ethereumSecretStore, tonSecretStore)
+    }
+
+    @Test
+    fun `an unbound read uses the selected wallet whatever order the wallet list has`() = runBlocking {
+        val other = META_ACCOUNT.copy(id = META_ID - 1, isSelected = false)
+        stubUnboundRootReads(other.id, META_ID)
+        // Only the wallet not in use needs recovery; it must never decide whether the selected wallet signs.
+        encryptedPreferences.putEncryptedString(
+            WalletSecretQuarantine.keyFor("${other.id}:SUBSTRATE_SECRETS"), QUARANTINED_CIPHERTEXT)
+        for (wallets in listOf(listOf(other, META_ACCOUNT), listOf(META_ACCOUNT, other))) {
+            `when`(accountRepository.allMetaAccounts()).thenReturn(wallets)
+            assertArrayEquals(KEYPAIR_PRIVATE_KEY, repository.getKeypairFor(SUBSTRATE_CHAIN, ACCOUNT_ID).privateKey)
+        }
+        verify(substrateSecretStore, org.mockito.Mockito.times(2)).get(META_ID, SUBSTRATE_PUBLIC_KEY, CryptoType.ECDSA, ACCOUNT_ID)
+        verify(substrateSecretStore, org.mockito.Mockito.never()).get(other.id, SUBSTRATE_PUBLIC_KEY, CryptoType.ECDSA, ACCOUNT_ID)
+        Unit
+    }
+
+    @Test
+    fun `unbound key presence and crypto type come from the selected wallet`() = runBlocking {
+        val other = META_ACCOUNT.copy(id = META_ID - 1, isSelected = false, substrateCryptoType = CryptoType.SR25519)
+        `when`(accountRepository.allMetaAccounts()).thenReturn(listOf(other, META_ACCOUNT))
+        // A database lookup by account alone returns whichever row comes first.
+        `when`(accountRepository.findMetaAccount(ACCOUNT_ID)).thenReturn(other)
+        stubUnboundRootReads(other.id, META_ID)
+        `when`(substrateSecretStore.hasSecret(META_ID)).thenReturn(true)
+        assertTrue(repository.hasLocalSubstrateKey(SUBSTRATE_CHAIN, ACCOUNT_ID))
+        assertEquals(CryptoType.ECDSA, repository.getCryptoTypeFor(SUBSTRATE_CHAIN, ACCOUNT_ID))
+        verify(substrateSecretStore, org.mockito.Mockito.never()).hasSecret(other.id)
+        Unit
+    }
+
+    @Test
+    fun `an address held by two wallets not in use signs for neither`() = runBlocking {
+        val first = META_ACCOUNT.copy(id = META_ID - 1, isSelected = false)
+        val second = META_ACCOUNT.copy(isSelected = false)
+        stubUnboundRootReads(first.id, second.id)
+        `when`(accountRepository.allMetaAccounts()).thenReturn(listOf(first, second))
+        val failure = runCatching { repository.getKeypairFor(SUBSTRATE_CHAIN, ACCOUNT_ID) }.exceptionOrNull()
+        assertTrue(failure is IllegalStateException)
+        assertTrue(failure?.message.orEmpty().none { it.isDigit() })
+        assertEquals(false, repository.hasLocalSubstrateKey(SUBSTRATE_CHAIN, ACCOUNT_ID))
+        verifyNoInteractions(substrateSecretStore, ethereumSecretStore, tonSecretStore)
+    }
+
+    private suspend fun stubUnboundRootReads(vararg walletIds: Long) {
+        for (id in walletIds) {
+            `when`(secretStoreV2.hasChainSecrets(id, ACCOUNT_ID)).thenReturn(false)
+            `when`(substrateSecretStore.get(id, SUBSTRATE_PUBLIC_KEY, CryptoType.ECDSA, ACCOUNT_ID))
+                .thenReturn(SubstrateSecrets(substrateKeyPair = Keypair(SUBSTRATE_PUBLIC_KEY, KEYPAIR_PRIVATE_KEY)))
+        }
     }
 
     @Test
@@ -765,6 +848,17 @@ class KeyPairRepositoryTest {
         }
 
         const val META_ID = 42L
+        const val TON_WORDS = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+        val TON_CHAIN = object : IChain {
+            override val id = "test-ton"
+            override val paraId: String? = null
+            override val assets: List<Asset> = emptyList()
+            override val nodes: List<ChainNode> = emptyList()
+            override val addressPrefix = 0
+            override val isEthereumBased = false
+            override val parentId: String? = null
+            override val ecosystem = Ecosystem.Ton
+        }
         const val QUARANTINED_CIPHERTEXT = "ciphertext-preserved-for-recovery"
 
         val ROOT_ECDSA_KEYPAIR = EthereumKeypairFactory.createWithPrivateKey(

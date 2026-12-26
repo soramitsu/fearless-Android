@@ -2,6 +2,7 @@ package jp.co.soramitsu.xcm
 
 import jp.co.soramitsu.core.extrinsic.ExtrinsicBuilderFactory
 import jp.co.soramitsu.core.extrinsic.ExtrinsicService
+import jp.co.soramitsu.core.extrinsic.ExtrinsicSubmissionGate
 import jp.co.soramitsu.core.extrinsic.ExtrinsicSubmissionTracking
 import jp.co.soramitsu.core.extrinsic.MutationExecutionGuard
 import jp.co.soramitsu.core.extrinsic.keypair_provider.KeypairProvider
@@ -74,6 +75,7 @@ interface XcmExtrinsicSubmitter {
 class ExtrinsicServiceXcmSubmitter(
     private val rpcCalls: RpcCalls,
     private val extrinsicBuilderFactory: ExtrinsicBuilderFactory,
+    private val submissionGate: ExtrinsicSubmissionGate,
     private val mortalityConstructor: MortalityConstructor,
     private val authorize: (String) -> MutationExecutionGuard = { error("Mutation authorization is unavailable") }
 ) : XcmExtrinsicSubmitter {
@@ -130,7 +132,8 @@ class ExtrinsicServiceXcmSubmitter(
     private fun extrinsicService(keypairProvider: KeypairProvider) = ExtrinsicService(
         rpcCalls = rpcCalls,
         keypairProvider = keypairProvider,
-        extrinsicBuilderFactory = extrinsicBuilderFactory
+        extrinsicBuilderFactory = extrinsicBuilderFactory,
+        gate = submissionGate
     )
 
     private fun ExtrinsicBuilder.applyXcmCall(call: XcmExtrinsicCall) {

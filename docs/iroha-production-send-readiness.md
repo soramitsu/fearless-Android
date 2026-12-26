@@ -6,6 +6,31 @@ claim. SORA Nexus remains `enabledByDefault = false`, and
 a caller explicitly supplies a test signer. The staged bridge is not an app or
 production runtime dependency.
 
+Both pinned ledgers have data model 4. SORA Taira started again on 22 December
+2026 with data model 5: an account ID commits to its key instead of containing
+it, and a signed transaction names the key in a field of its own
+(`authority_witness`). By 25 December 2026 https://taira.sora.org answered for
+the earlier ledger again, and the reset ledger is under
+`reset.sorafs.taira.sora.org`. The app pins the ledger of the public host and
+keeps the code for data model 5, for that ledger and for the planned migration
+of SORA Nexus (Minamoto). The tests that need a pinned ledger of data model 5
+are skipped until then. `UniversalWalletRegistry.IrohaNetwork.dataModel` pins the
+format of each ledger together with its genesis. The app reads an address,
+quotes or signs only while the node reports both.
+
+After a ledger restarts or migrates:
+
+1. Read `/v1/accounts/capabilities` (genesis, prefix) and
+   `/v1/node/capabilities` (`data_model_version`) from the pinned Torii root.
+2. Change `networkId` and `dataModel` in the registry together. Set
+   `balancesOrigin` to the earlier genesis when the ledger kept its balances,
+   so that a payment left open before the change still holds the next one.
+3. Regenerate the IrohaConnect vectors and the signed transfer
+   (`feature-irohaconnect-impl/src/test/vector-generator`), and update the
+   hashes in `scripts/check-iroha-android-wire.py` and its two Java probes.
+4. Copy `fixtures/account/{id_commitment,rekey}_vectors.json` of the ledger's
+   Iroha revision into `common/src/test/resources/iroha/`.
+
 ## Pinned upstream evidence
 
 The pinned integration target is the official Hyperledger Iroha release
@@ -49,10 +74,13 @@ SDK's Kotlin 2.3 metadata does not enter a Kotlin compile classpath. App debug
 and release runtime graphs are resolved and checked to exclude both staged
 modules and `org.hyperledger.iroha.sdk`.
 
+The pinned SDK writes data model 4, the model of the pinned Taira ledger. The
+bridge stays as evidence about that SDK only.
+
 The bridge is deliberately Taira-only. It requires canonical Taira I105 input,
 binds the authority controller to the derived Ed25519 key, creates a wire-framed
 transfer with the upstream builder, signs the upstream Iroha prehash, emits
-versioned Norito, and computes the current source entrypoint hash. Nexus, multisig,
+versioned Norito, and computes the release-tag entrypoint hash. Nexus, multisig,
 non-Ed25519, key mismatch, malformed amount, legacy asset aliases, and
 noncanonical inputs fail closed. Golden, tamper, concurrency, cleanup, and
 wrong-network tests run only after explicit materialization:
@@ -109,8 +137,8 @@ must resolve the authoritative live ID, precision, and fee policy at the
 reviewed registry boundary. Neither identifier may be hard-coded as the
 production answer.
 
-The exact 565-byte Java golden decodes and re-encodes in the current local
-native host; payload prehash and Ed25519 signature parity pass. Separate source
+The exact 565-byte Java golden decoded and re-encoded in the original local
+native host check. Payload prehash and Ed25519 signature parity passed. Separate source
 inspection at release-tag commit `4f8cfbdd17aa6a3b049e619f23ec02501e5297b6`
 shows that the Rust entrypoint uses a variant-0 `u32`, minimal ULEB128 length,
 and the bare signed transaction. Both paths produce
@@ -131,6 +159,71 @@ The independent standard-library verifier recomputes Blake2b-256 plus the
 Iroha prehash marker from the shared 565-byte fixture. Its self-test covers 29
 malformed, drifted, fixed-`u64`, and overlong cases plus 11 ULEB128 boundaries;
 the same fixture is consumed by the Java golden test.
+
+## Check a current SDK build separately
+
+The corrected reference vector for SDK 3 uses compact framing around the
+older bare signed envelope. Data models 4 and 5
+use the external tag and compact **payload** as the transaction identity.
+The Ed25519 signature covers the marked payload digest. Changing the signature
+alone must invalidate authorization while preserving that identity.
+
+On data model 5 the envelope ends with the authority's key. It is outside the
+signature and the identity, and inside the size that a per-byte fee is charged for.
+
+The app test `IrohaNativeTransferCodecTest` reproduces two public test fixtures.
+The independent JDK 21 consumer `scripts/IrohaSdkWireParity.java` asks a candidate
+SDK to build each transfer from the public keys, ledger identity, clock, amount
+and fee. It compares payload bytes, versioned envelopes and both SDK entrypoint
+hash methods, checks the signature with SunEC, and rejects malformed envelopes.
+It operates entirely offline. An SDK writes one data model, so run it with
+`taira` or `nexus` and an SDK of data model 4, or with `taira-reset` and one of
+data model 5. The `taira-reset` run has not been done yet.
+
+From the Android repository root, use a separately built and reviewed candidate
+SDK runtime classpath in `SDK_CP` and the absolute directory containing its
+matching host `connect_norito_bridge` in `IROHA_NATIVE_LIBRARY_PATH`. This
+native validator is required for account admission in the current upstream
+source. Keep the host library and SDK outside the app and staged bridge.
+
+```bash
+./gradlew :feature-irohaconnect-impl:testDebugUnitTest --tests '*IrohaNativeTransferCodecTest'
+java -Djava.library.path="${IROHA_NATIVE_LIBRARY_PATH:?}" -cp "${SDK_CP:?}" scripts/IrohaSdkWireParity.java "${LEDGER:?taira, nexus or taira-reset}"
+```
+
+The SDK 3 release blocker stays in effect until a fixed publication and its
+source, artifact, device and settlement evidence have been reviewed.
+
+## Verify the Android app codec on an isolated emulator
+
+Use JDK 21, Python 3.9 or later and an Android SDK with platform 36 and
+platform tools in `ANDROID_HOME`. Build the debug APK in this checkout.
+The probe checks Gradle lockfiles and verification metadata before using the
+cached Android Gradle plugin compiler and runtime dependencies. Use a
+disposable Android 16 emulator with airplane mode on, Wi-Fi disabled and no
+default network. Supply its serial and AVD name explicitly. Choose a new
+receipt file and retain it alongside the source and APK hashes.
+
+```bash
+./gradlew :app:assembleDebug
+python3 -B scripts/test-iroha-android-wire.py
+python3 -B scripts/check-iroha-android-wire.py \
+  --serial "${EMULATOR_SERIAL:?}" --avd "${EMULATOR_AVD:?}" --output "${RECEIPT:?}"
+```
+
+The probe recomputes both intent hashes from the compact payload fields and
+compares each public envelope byte for byte on the JVM, in the debug APK and
+in an isolated R8 build of the codec. Both ART runs use the debug APK for
+library dependencies. Each run checks the quoted fee, the frame size and
+rejection of an altered proof, future creation time, expired approval, changed
+fee, wrong ledger and wrong data model. The probe uses public signatures, checks copied hashes
+and removes the scratch directory. It installs no packages and sends no
+transactions.
+
+The JSON receipt records the source revision, inputs, generated artifacts,
+emulator build and results. This check covers the app codec only. SDK
+qualification, full release app testing, signer review and live settlement
+remain separate requirements.
 
 ## Enforced blocker
 
@@ -158,29 +251,31 @@ does **not** make Iroha send production-ready.
 - The release archive has no bundled LICENSE/NOTICE, SBOM, provenance, or
   `core-jvm` sources JAR, and the release tag is not cryptographically signed.
   Source/license/provenance publication and review remain required.
-- Wallet assets still use the display alias `xor#sora`; the wire encoder
-  requires a canonical Base58 definition. The release-tag fixture uses
-  `61CtjvNd9T3THAR65GsMVHr82Bjc`, while the current live Taira registry reports
-  `6TEAJqbb8oEPmLncoNiMRbLEK6tw`. A reviewed authoritative registry mapping must
-  replace hard-coded test knowledge without hard-coding either ID. Display
-  amounts must likewise use live authoritative precision, and fee policy must
-  be resolved and tested before signing.
-- Bouncy Castle's `Ed25519PrivateKeyParameters` makes an internal private-key
-  copy and offers no destruction API. Caller and temporary arrays are wiped,
-  but that provider-owned residual copy is a production risk that must be
-  accepted or removed.
+- The staged app codec checks the selected ledger's `xor#universal` alias,
+  asset definition and precision at its pinned Torii endpoint. It resolves
+  `root_fees_v1` and checks the reviewed charge limit. On data model 5 it also
+  reads whether the ledger holds the sender's key (`controller.status` of
+  `GET /v1/accounts/{id}`). An account's first transaction writes the key and
+  pays 143 gas more, so its fee is 0.01715 XOR instead of 0.01, and the node
+  refuses a lower limit. A production SDK adapter must pass the same live checks
+  on device.
+- The staged bridge uses Bouncy Castle's Ed25519 byte-array signing API. It
+  clears the caller buffer immediately after taking a snapshot and wipes the
+  working seed on every exit. The readiness audit rejects reintroducing the
+  provider's private key wrapper. Provider scratch space, JVM copies and the
+  full application signing lifecycle still need review.
 - Production DI still uses `UnavailableIrohaTransferSigner`. A future wallet
   adapter must derive locally, pass canonical identifiers/amounts, compare the
   local source hash with Torii's receipt, and pass Android release R8/device
   tests.
 - The pinned SDK has a confirmed fixed-`u64` transaction-hasher defect. The
   staged compact hasher matches inspected release-tag Rust framing and the
-  current local native-host diagnostic, but the host binary's build provenance
+  original local native-host diagnostic, but the host binary's build provenance
   is unproven. A fixed upstream SDK must be published and reviewed, and the
   Android result must match a funded live Taira Torii receipt. The local
   diagnostic is not deployment or live-network evidence.
-- The deployed Taira node reports version `2.0.0-rc.2.0` at commit prefix
-  `039af2d`, while the staged SDK release tag points at
+- The original Taira assessment recorded version `2.0.0-rc.2.0` at commit
+  prefix `039af2d`. The staged SDK release tag points at
   `4f8cfbdd17aa6a3b049e619f23ec02501e5297b6`. Wire, hash, registry, and fee
   compatibility across that revision gap has not been proven.
 - Nexus stays disabled, and neither network may be enabled for production send

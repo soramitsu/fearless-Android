@@ -18,7 +18,7 @@ data class PasskeyBackupKeyWrapperContext(
     val ownerSubject: String,
     val credentialId: String,
     val keyEpoch: Long,
-    val envelopeMetadata: PasskeyBackupEnvelopeMetadata
+    val envelopeMetadata: PasskeyBackupGenerationEnvelopeMetadata
 ) {
     init {
         require(
@@ -27,9 +27,7 @@ data class PasskeyBackupKeyWrapperContext(
         ) {
             "Passkey backup owner subject is invalid"
         }
-        require(canonicalBase64Url(credentialId, MIN_CREDENTIAL_BYTES, MAX_CREDENTIAL_BYTES)) {
-            "Passkey backup credential ID is invalid"
-        }
+        requireWrapperCredentialId(credentialId)
         require(keyEpoch >= 0) { "Passkey backup key epoch is invalid" }
     }
 
@@ -66,21 +64,32 @@ class PasskeyBackupCredentialKeyWrapper(
 ) {
     fun newPrfSalt(): ByteArray = ByteArray(PRF_SALT_BYTES).also(secureRandom::nextBytes)
 
-    /** Canonical opaque v1 record; it contains only public context and encrypted key material. */
+    /**
+     * Canonical FPBKWRP2 record: salts, nonce and the sealed key, 136 bytes. Its context is never
+     * stored; the reader rebuilds it, and the KEK and AAD bind it, so a wrong context fails unwrap.
+     */
     fun encodeRecord(record: PasskeyBackupCredentialKeyWrapperRecord): ByteArray {
-        val context = contextBytes(record.context)
-        val output = ByteArrayOutputStream(RECORD_FIXED_BYTES + context.size)
+        contextBytes(record.context)
+        val output = ByteArrayOutputStream(RECORD_BYTES)
         DataOutputStream(output).use { data ->
             data.write(RECORD_DOMAIN)
             data.writeInt(WRAPPER_FORMAT_VERSION)
-            data.writeInt(context.size)
-            data.write(context)
             data.write(record.prfSalt)
             data.write(record.hkdfSalt)
             data.write(record.nonce)
             data.write(record.ciphertextAndTag)
         }
-        return output.toByteArray()
+        return output.toByteArray().also { check(it.size == RECORD_BYTES) }
+    }
+
+    /** Checks the record's layout alone; it needs no context because the record stores none. */
+    fun requireCanonicalRecord(encoded: ByteArray) {
+        require(encoded.size == RECORD_BYTES) { "Passkey backup key wrapper record size is invalid" }
+        val magic = encoded.copyOfRange(0, RECORD_DOMAIN.size)
+        val version = DataInputStream(ByteArrayInputStream(encoded, RECORD_DOMAIN.size, Int.SIZE_BYTES)).readInt()
+        require(MessageDigest.isEqual(magic, RECORD_DOMAIN) && version == WRAPPER_FORMAT_VERSION) {
+            "Passkey backup key wrapper record format is invalid"
+        }
     }
 
     /** The verified owner/credential/backup manifest supplies [expectedContext]. */
@@ -88,22 +97,10 @@ class PasskeyBackupCredentialKeyWrapper(
         encoded: ByteArray,
         expectedContext: PasskeyBackupKeyWrapperContext
     ): PasskeyBackupCredentialKeyWrapperRecord {
-        val expectedBytes = contextBytes(expectedContext)
-        require(encoded.size == RECORD_FIXED_BYTES + expectedBytes.size) {
-            "Passkey backup key wrapper record size is invalid"
-        }
+        contextBytes(expectedContext)
+        requireCanonicalRecord(encoded)
         return DataInputStream(ByteArrayInputStream(encoded)).use { data ->
-            val magic = ByteArray(RECORD_DOMAIN.size).also(data::readFully)
-            require(MessageDigest.isEqual(magic, RECORD_DOMAIN) && data.readInt() == WRAPPER_FORMAT_VERSION) {
-                "Passkey backup key wrapper record format is invalid"
-            }
-            require(data.readInt() == expectedBytes.size) {
-                "Passkey backup key wrapper context size is invalid"
-            }
-            val context = ByteArray(expectedBytes.size).also(data::readFully)
-            require(MessageDigest.isEqual(context, expectedBytes)) {
-                "Passkey backup key wrapper context mismatch"
-            }
+            data.readFully(ByteArray(RECORD_DOMAIN.size + Int.SIZE_BYTES))
             val prfSalt = ByteArray(PRF_SALT_BYTES).also(data::readFully)
             val hkdfSalt = ByteArray(HKDF_SALT_BYTES).also(data::readFully)
             val nonce = ByteArray(GCM_NONCE_BYTES).also(data::readFully)
@@ -211,7 +208,6 @@ class PasskeyBackupCredentialKeyWrapper(
             data.writeCanonicalUtf8(context.ownerSubject)
             data.writeCanonicalUtf8(metadata.storageKey)
             data.writeCanonicalUtf8(metadata.walletId)
-            data.writeCanonicalUtf8(metadata.accountName)
             data.writeLong(metadata.createdAtMillis)
             data.writeInt(metadata.schemaVersion)
             data.writeCanonicalUtf8(context.credentialId)
@@ -258,13 +254,13 @@ class PasskeyBackupCredentialKeyWrapper(
     }
 
     private companion object {
-        val CONTEXT_DOMAIN = "FPBKWRAP1".toByteArray(Charsets.US_ASCII)
-        val RECORD_DOMAIN = "FPBKWRP1".toByteArray(Charsets.US_ASCII)
-        val HKDF_INFO_DOMAIN = "FPBK-PRF-KEK-v1".toByteArray(Charsets.US_ASCII)
-        val AAD_DOMAIN = "FPBK-WRAP-AAD-v1".toByteArray(Charsets.US_ASCII)
-        const val WRAPPER_FORMAT_VERSION = 1
+        val CONTEXT_DOMAIN = "FPBKWRAP2".toByteArray(Charsets.US_ASCII)
+        val RECORD_DOMAIN = "FPBKWRP2".toByteArray(Charsets.US_ASCII)
+        val HKDF_INFO_DOMAIN = "FPBK-PRF-KEK-v2".toByteArray(Charsets.US_ASCII)
+        val AAD_DOMAIN = "FPBK-WRAP-AAD-v2".toByteArray(Charsets.US_ASCII)
+        const val WRAPPER_FORMAT_VERSION = 2
         const val MAX_CONTEXT_BYTES = 4096
-        const val RECORD_FIXED_BYTES = 8 + 4 + 4 + PRF_SALT_BYTES + HKDF_SALT_BYTES + GCM_NONCE_BYTES + WRAPPED_KEY_BYTES
+        const val RECORD_BYTES = 8 + 4 + PRF_SALT_BYTES + HKDF_SALT_BYTES + GCM_NONCE_BYTES + WRAPPED_KEY_BYTES
     }
 }
 
@@ -278,6 +274,14 @@ private const val HKDF_SALT_BYTES = 32
 private const val GCM_NONCE_BYTES = 12
 private const val WRAPPED_KEY_BYTES = BACKUP_KEY_BYTES + 16
 private const val GCM_TAG_BITS = 128
+
+/** The credential ID rule a wrapper context applies; checkable before any context exists. */
+internal fun requireWrapperCredentialId(credentialId: String): String {
+    require(canonicalBase64Url(credentialId, MIN_CREDENTIAL_BYTES, MAX_CREDENTIAL_BYTES)) {
+        "Passkey backup credential ID is invalid"
+    }
+    return credentialId
+}
 
 private fun canonicalBase64Url(
     value: String,

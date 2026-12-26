@@ -20,6 +20,8 @@ interface AccountRouter : SecureRouter {
 
     fun openBackupWalletScreen(metaAccountId: Long)
 
+    fun openWalletFileExport(walletId: Long, onboarding: Boolean, createPin: Boolean)
+
     /** Opens a locked, offline screen; this call never authorizes reading its records. */
     fun openSavedEndpoints()
 
@@ -41,6 +43,8 @@ interface AccountRouter : SecureRouter {
     fun openMain()
 
     fun openCreatePincode()
+
+    fun openInitialCheckPincode()
 
     fun openMnemonicScreen(
         accountName: String,
@@ -76,6 +80,8 @@ interface AccountRouter : SecureRouter {
 
     fun openLanguages()
 
+    fun openAppearance()
+
     fun openAccountDetails(metaAccountId: Long)
 
     fun openNodeDetails(payload: NodeDetailsPayload)
@@ -101,11 +107,7 @@ interface AccountRouter : SecureRouter {
 
     fun openChangePinCode()
 
-    fun openBeacon(qrContent: String? = null)
-
     fun openOnboardingNavGraph(chainId: ChainId, metaId: Long, isImport: Boolean)
-
-    fun openExperimentalFeatures()
 
     fun openOptionsAddAccount(metaId: Long, type: WalletEcosystem)
 
@@ -114,6 +116,9 @@ interface AccountRouter : SecureRouter {
     fun openCreateWalletDialogFromGoogleBackup()
 
     fun openCreateBackupPasswordDialogWithResult(payload: SaveBackupPayload?): Flow<Int>
+
+    /** Opens the backup password dialog for an existing wallet only after the PIN check; emits its result. */
+    fun openCreateBackupPasswordDialogAfterPinCheck(payload: SaveBackupPayload, pinCodeTitleRes: Int? = null): Flow<Int>
 
     fun openMnemonicAgreementsDialogForGoogleBackup(
         accountName: String,
@@ -127,8 +132,6 @@ interface AccountRouter : SecureRouter {
     fun openConnectionsScreen()
     fun openTonConnectionsScreen()
     fun openManageAssets()
-
-    fun openScoreDetailsScreen(metaId: Long)
 
     fun openEcosystemAccountsOptions(walletId: Long, type: WalletEcosystem)
 

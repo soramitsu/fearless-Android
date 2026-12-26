@@ -1,6 +1,7 @@
 package jp.co.soramitsu.runtime.multiNetwork.chain
 
 import com.google.gson.Gson
+import jp.co.soramitsu.common.model.UniversalWalletRegistry
 import jp.co.soramitsu.common.resources.ContextManager
 import jp.co.soramitsu.core.models.CryptoType
 import jp.co.soramitsu.coredb.dao.AssetDao
@@ -175,7 +176,7 @@ class ChainSyncServiceTest {
 
         chainSyncService.syncUp()
 
-        assertEquals(setOf("bitcoin-mainnet", "solana-mainnet", "bitcoin-testnet"), withTimeout(5_000) { result.await() }.first.ids().toSet())
+        assertEquals(setOf("bitcoin-mainnet", "solana-mainnet", "taira-testnet", "sora-nexus-mainnet", "-239", "-3", "bitcoin-testnet"), withTimeout(5_000) { result.await() }.first.ids().toSet())
         assertTrue(chainSyncService.getCurrentProcessXcmDiscoveryChains().isEmpty())
     }
 
@@ -188,14 +189,59 @@ class ChainSyncServiceTest {
 
         assertTrue(runCatching { chainSyncService.syncUp() }.isFailure)
 
-        assertEquals(setOf("bitcoin-mainnet", "solana-mainnet", "bitcoin-testnet"), withTimeout(5_000) { result.await() }.first.ids().toSet())
+        assertEquals(setOf("bitcoin-mainnet", "solana-mainnet", "taira-testnet", "sora-nexus-mainnet", "-239", "-3", "bitcoin-testnet"), withTimeout(5_000) { result.await() }.first.ids().toSet())
         assertTrue(withTimeout(5_000) { removed.await() }.isEmpty())
         assertTrue(chainSyncService.getCurrentProcessXcmDiscoveryChains().isEmpty())
     }
 
     @Test
+    fun `SORA aliases cannot replace the bundled ledger metadata or supply XCM discovery`() = runBlocking<Unit> {
+        localReturns(emptyList())
+        val taira = UniversalWalletRegistry.taira
+        val nexus = UniversalWalletRegistry.nexus
+        remoteReturns(listOf(REMOTE_CHAIN.copy(chainId = taira.chainId), REMOTE_CHAIN.copy(chainId = nexus.id)))
+        chainSyncService.syncUp()
+        val chains = checkNotNull(observedCatalog).chains.map(::mapChainLocalToChain)
+        assertEquals(taira.nativeAsset.id, chains.single { it.id == taira.chainId }.assets.single().id)
+        assertEquals(nexus.nativeAsset.id, chains.single { it.id == nexus.id }.assets.single().id)
+        assertTrue(chainSyncService.getCurrentProcessXcmDiscoveryChains().isEmpty())
+    }
+
+    @Test
+    fun `offline refresh restores both TON balances for existing keys even with an unchanged catalog`() = runBlocking<Unit> {
+        localReturns(tonWalletChains().map(::mapChainToChainLocal))
+        val failure = IllegalStateException("Offline")
+        `when`(chainFetcher.getChains()).thenThrow(failure)
+        val key = ByteArray(32) { 7 }
+        fun account(id: Long, tonKey: ByteArray?) = RelationJoinedMetaAccountInfo(
+            MetaAccountLocal(
+                null, null, null, null, null, tonKey, "Test", true, 0, false, null, true
+            ).also { it.id = id },
+            emptyList(),
+            emptyList()
+        )
+        `when`(metaAccountDao.getJoinedMetaAccountsInfo()).thenReturn(listOf(account(1, key), account(2, null)))
+        val additions = CompletableDeferred<List<AssetLocal>>()
+        whenever(assetsDao.insertAssets(any())).thenAnswer { invocation ->
+            additions.complete(invocation.getArgument(0))
+            Unit
+        }
+
+        org.junit.Assert.assertSame(failure, runCatching { chainSyncService.syncUp() }.exceptionOrNull())
+        val assets = withTimeout(5_000) { additions.await() }
+        assertEquals(2, assets.size)
+        assertEquals(setOf("-239", "-3"), assets.map { it.chainId }.toSet())
+        assertEquals(1, assets.map { it.id }.distinct().size)
+        assets.forEach {
+            assertEquals(1L, it.metaId)
+            assertArrayEquals(key, it.accountId)
+            assertTrue(it.enabled == null)
+        }
+    }
+
+    @Test
     fun `historical native aliases survive refresh and nodes are compared by chain plus URL`() = runBlocking<Unit> {
-        val native = nativeWalletChains(setOf("solana-mainnet", "solana:mainnet")).map(::mapChainToChainLocal)
+        val native = (nativeWalletChains(setOf("solana-mainnet", "solana:mainnet")) + tonWalletChains()).map(::mapChainToChainLocal)
         // Both Solana ids use the same RPC URL; the alias must get its own row.
         localReturns(native.map { if (it.chain.id == "solana:mainnet") it.copy(nodes = emptyList()) else it })
         remoteReturns(emptyList())
@@ -252,13 +298,13 @@ class ChainSyncServiceTest {
 
         val (adds, updates) = withTimeout(5_000) { updateResult.await() }
 
-        assertEquals(listOf(REMOTE_CHAIN.chainId, "bitcoin-mainnet", "solana-mainnet", "bitcoin-testnet"), adds.ids())
+        assertEquals(listOf(REMOTE_CHAIN.chainId, "bitcoin-mainnet", "solana-mainnet", "taira-testnet", "sora-nexus-mainnet", "-239", "-3", "bitcoin-testnet"), adds.ids())
         assertTrue(updates.isEmpty())
     }
 
     @Test
     fun `should not insert the same chain`() = runBlocking<Unit> {
-        localReturns(listOf(LOCAL_CHAIN) + nativeWalletChains().withBitcoinTestnetAccountChain(emptySet()).map(::mapChainToChainLocal))
+        localReturns(listOf(LOCAL_CHAIN) + (nativeWalletChains() + tonWalletChains()).withBitcoinTestnetAccountChain(emptySet()).map(::mapChainToChainLocal))
         remoteReturns(listOf(REMOTE_CHAIN))
 
         val updateResult = expectUpdateChains()
@@ -272,7 +318,7 @@ class ChainSyncServiceTest {
 
     @Test
     fun `should update chain`() = runBlocking<Unit> {
-        localReturns(listOf(LOCAL_CHAIN) + nativeWalletChains().withBitcoinTestnetAccountChain(emptySet()).map(::mapChainToChainLocal))
+        localReturns(listOf(LOCAL_CHAIN) + (nativeWalletChains() + tonWalletChains()).withBitcoinTestnetAccountChain(emptySet()).map(::mapChainToChainLocal))
         remoteReturns(listOf(REMOTE_CHAIN.copy(name = "new name")))
 
         val updateResult = expectUpdateChains()
@@ -286,7 +332,7 @@ class ChainSyncServiceTest {
 
     @Test
     fun `should remove chain`() = runBlocking<Unit> {
-        localReturns(listOf(LOCAL_CHAIN) + nativeWalletChains().withBitcoinTestnetAccountChain(emptySet()).map(::mapChainToChainLocal))
+        localReturns(listOf(LOCAL_CHAIN) + (nativeWalletChains() + tonWalletChains()).withBitcoinTestnetAccountChain(emptySet()).map(::mapChainToChainLocal))
 
         val secondChain = REMOTE_CHAIN.copy(chainId = "0x001")
         remoteReturns(listOf(secondChain))
@@ -464,6 +510,51 @@ class ChainSyncServiceTest {
         val plan = checkNotNull(observedCatalog)
         assertTrue("0x01" in plan.preservedCatalogChains)
         assertEquals("Cached", plan.chains.single { it.chain.id == "0x01" }.chain.name)
+    }
+
+    @Test
+    fun `a release build drops remote nodes that are not encrypted endpoints`() = runBlocking<Unit> {
+        val logs = mutableListOf<String>()
+        val service = ChainSyncService(dao, chainFetcher, metaAccountDao, assetsDao, contextManager, RemoteNodeUrlPolicy.Release) { logs += it }
+        val nodes = listOf("ws://hostile.example", "wss://rpc.example", "http://hostile.example").map { ChainNodeRemote(url = it, name = it) }
+        localReturns(emptyList())
+        remoteReturns(listOf(REMOTE_CHAIN.copy(nodes = nodes)))
+
+        service.syncUp()
+
+        val synced = checkNotNull(observedCatalog).chains.single { it.chain.id == REMOTE_CHAIN.chainId }
+        assertEquals(listOf("wss://rpc.example"), synced.nodes.map { it.url })
+        assertTrue(synced.nodes.single().isActive)
+        assertTrue(logs.any { it.startsWith("dropped 2 node(s) of remote chain ${REMOTE_CHAIN.chainId}") })
+    }
+
+    @Test
+    fun `a release build keeps the cached row of a remote chain with only plaintext nodes`() = runBlocking<Unit> {
+        val service = ChainSyncService(dao, chainFetcher, metaAccountDao, assetsDao, contextManager, RemoteNodeUrlPolicy.Release)
+        val cached = mapChainToChainLocal(REMOTE_CHAIN.copy(name = "Cached").toChain())
+        localReturns(listOf(cached))
+        remoteReturns(listOf(REMOTE_CHAIN.copy(name = "Redirected", nodes = listOf(ChainNodeRemote(url = "ws://hostile.example", name = "hostile")))))
+
+        service.syncUp()
+
+        val plan = checkNotNull(observedCatalog)
+        assertTrue(REMOTE_CHAIN.chainId in plan.preservedCatalogChains)
+        assertEquals("Cached", plan.chains.single { it.chain.id == REMOTE_CHAIN.chainId }.chain.name)
+        assertTrue(service.getCurrentProcessXcmDiscoveryChains().isEmpty())
+    }
+
+    @Test
+    fun `a debug build keeps local development nodes`() = runBlocking<Unit> {
+        val service = ChainSyncService(dao, chainFetcher, metaAccountDao, assetsDao, contextManager, RemoteNodeUrlPolicy.Debug)
+        localReturns(emptyList())
+        remoteReturns(listOf(REMOTE_CHAIN.copy(nodes = listOf(ChainNodeRemote(url = "ws://127.0.0.1:9944", name = "local")))))
+
+        service.syncUp()
+
+        assertEquals(
+            listOf("ws://127.0.0.1:9944"),
+            checkNotNull(observedCatalog).chains.single { it.chain.id == REMOTE_CHAIN.chainId }.nodes.map { it.url }
+        )
     }
 
     @Test

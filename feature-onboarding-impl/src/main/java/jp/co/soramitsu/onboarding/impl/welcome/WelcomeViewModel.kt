@@ -43,6 +43,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import jp.co.soramitsu.common.data.backup.WalletFileBackupAvailability
 
 @HiltViewModel
 class WelcomeViewModel @Inject constructor(
@@ -55,11 +56,15 @@ class WelcomeViewModel @Inject constructor(
     private val accountRepository: AccountRepository,
     private val interactor: AccountInteractor,
     private val resourceManager: ResourceManager,
-    private val updateSecurityNotice: UpdateSecurityNoticeTracker
+    private val updateSecurityNotice: UpdateSecurityNoticeTracker,
+    walletFileBackup: WalletFileBackupAvailability = WalletFileBackupAvailability()
 ) : BaseViewModel(), Browserable, WelcomeScreenInterface, OnboardingScreenCallback,
     OnboardingSplashScreenClickListener, SelectEcosystemScreenCallbacks {
 
     private val payload = savedStateHandle.get<WelcomeFragmentPayload>(KEY_PAYLOAD)!!
+
+    // Encrypted file backups stay hidden while WalletFileBackupReleaseConfig is off.
+    private val offersWalletFile = walletFileBackup.isEnabled && payload.createChainAccount == null
 
     private val _onboardingBackgroundState = MutableStateFlow<String?>(null)
     val onboardingBackground = _onboardingBackgroundState
@@ -74,11 +79,13 @@ class WelcomeViewModel @Inject constructor(
         WelcomeState(
             isLoading = it,
             isBackVisible = payload.displayBack,
+            allowWalletFileRestore = offersWalletFile,
             preinstalledFeatureEnabled = pendulumPreInstalledAccountsScenario.isFeatureEnabled()
         )
     }.stateIn(this, SharingStarted.Eagerly, WelcomeState(
         isLoading = false,
         isBackVisible = payload.displayBack,
+        allowWalletFileRestore = offersWalletFile,
         preinstalledFeatureEnabled = pendulumPreInstalledAccountsScenario.isFeatureEnabled()
     ))
 
@@ -129,6 +136,13 @@ class WelcomeViewModel @Inject constructor(
         when (accountType) {
             AccountType.SubstrateOrEvm -> router.openCreateAccountFromOnboarding(accountType)
             AccountType.Ton -> silentCreateTonAccount()
+        }
+    }
+
+    override fun encryptedFileRestoreClicked() {
+        if (!offersWalletFile) return
+        viewModelScope.launch {
+            router.openWalletFileRestore(onboarding = !payload.displayBack, hasPin = interactor.isCodeSet())
         }
     }
 
@@ -315,20 +329,26 @@ class WelcomeViewModel @Inject constructor(
     }
 
     private fun silentCreateTonAccount() {
+        if (showLoading.value) return
         showLoading.value = true
         launch {
-            val mnemonic = interactor.generateMnemonic(Mnemonic.Length.TWENTY_FOUR)
-            val mnemonicWords = mnemonic.joinToString(" ")
-            val createTonAccountPayload = AddAccountPayload.Ton(
-                accountName = "Wallet",
-                mnemonic = mnemonicWords,
-                isBackedUp = false
-            )
-            val result = interactor.createAccount(createTonAccountPayload)
-            if (result.isSuccess) {
-                continueBasedOnCodeStatus()
-            } else {
-                showError(result.requireException())
+            try {
+                // Re-entering after a canceled PIN prompt resumes the wallet that was already created.
+                val id = savedStateHandle.get<Long>("created_ton_wallet_id") ?: run {
+                    val mnemonic = interactor.generateMnemonic(Mnemonic.Length.TWENTY_FOUR).joinToString(" ")
+                    interactor.createAccount(AddAccountPayload.Ton("Wallet", mnemonic, false)).getOrThrow()
+                        .also { savedStateHandle["created_ton_wallet_id"] = it }
+                }
+                if (offersWalletFile) {
+                    router.openWalletFileExport(id, onboarding = true, createPin = !interactor.isCodeSet())
+                } else {
+                    continueBasedOnCodeStatus()
+                }
+            } catch (failure: kotlinx.coroutines.CancellationException) {
+                throw failure
+            } catch (failure: Exception) {
+                showError(failure)
+            } finally {
                 showLoading.value = false
             }
         }

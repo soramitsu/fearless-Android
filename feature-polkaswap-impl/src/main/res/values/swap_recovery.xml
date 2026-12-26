@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="swap_status_unknown">The swap may have been sent. Check its status before starting another swap.</string>
+    <string name="swap_status_submitted">The node accepted the swap. It is waiting for confirmation in a finalized block.</string>
+    <string name="swap_status_included">The transaction is in a finalized block. Check your balances or activity to see if the swap succeeded.</string>
+    <string name="swap_status_succeeded">SORA confirmed that the swap succeeded.</string>
+    <string name="swap_status_failed">The swap failed on SORA. A network fee may still have been charged.</string>
+    <string name="swap_status_expired">The swap expired without inclusion in a finalized block. You can review a new swap.</string>
+    <string name="swap_status_unavailable">Unable to check this swap. Verify the selected SORA account and connection, then try again.</string>
+    <string name="swap_status_pending">No final result yet. Check again to continue searching.</string>
+</resources>

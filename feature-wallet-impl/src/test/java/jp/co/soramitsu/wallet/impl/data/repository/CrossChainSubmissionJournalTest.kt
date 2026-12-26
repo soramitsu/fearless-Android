@@ -38,6 +38,24 @@ class CrossChainSubmissionJournalTest {
     }
 
     @Test
+    fun `a transfer survives a restart in the third record version, with its nonce or without one`() {
+        val withNonce = store.journal().retain(SCOPE, DETAILS, SIGNED, INTENT, ANCHOR, VALIDITY, BigInteger.valueOf(7))
+
+        assertEquals(BigInteger.valueOf(7), store.journal().read(SCOPE)?.nonce)
+        assertEquals(withNonce, store.journal().read(SCOPE))
+        // Records of the first two versions hold their account by themselves: see CrossChainSubmissionMigrationTest.
+        assertTrue(store.values.values.single().startsWith("3\n"))
+        store.journal().release(withNonce)
+
+        val without = store.journal().retain(SCOPE, DETAILS, SIGNED, INTENT, ANCHOR, VALIDITY)
+        assertTrue(store.values.values.single().startsWith("3\n"))
+        assertNull(store.journal().read(SCOPE)?.nonce)
+        assertEquals(without, store.journal().read(SCOPE))
+        assertFalse(without.isPlainTransfer)
+        assertTrue(without.copy(details = DETAILS.copy(destinationChainId = "0x" + SCOPE.chainId.uppercase())).isPlainTransfer)
+    }
+
+    @Test
     fun `another wallet, network or account has its own scope`() {
         val journal = store.journal()
         journal.retain(SCOPE, DETAILS, SIGNED, INTENT, ANCHOR, VALIDITY)
@@ -68,6 +86,51 @@ class CrossChainSubmissionJournalTest {
         val next = journal.retain(SCOPE, DETAILS, OTHER_SIGNED, INTENT, ANCHOR, null)
         journal.discardUnsubmitted(next)
         assertNull(journal.read(SCOPE))
+    }
+
+    @Test
+    fun `an included transfer stays on record until it is dismissed`() {
+        val journal = store.journal()
+        val retained = journal.retain(SCOPE, DETAILS, SIGNED, INTENT, ANCHOR, VALIDITY)
+
+        journal.settleIncluded(retained)
+
+        // The scope is free for a new transfer, and a restarted process still knows this one was sent.
+        assertNull(journal.read(SCOPE))
+        journal.requireAvailable(SCOPE)
+        assertEquals(retained, store.journal().readIncluded(SCOPE))
+        assertNull(journal.readIncluded(SCOPE.copy(walletId = 2)))
+        assertThrows(IllegalStateException::class.java) { journal.dismissIncluded(retained.copy(acknowledged = true)) }
+
+        journal.dismissIncluded(retained)
+
+        assertNull(store.journal().readIncluded(SCOPE))
+        journal.dismissIncluded(retained) // already gone: nothing to do
+        assertTrue(store.values.isEmpty())
+    }
+
+    @Test
+    fun `the next transfer of the scope supersedes the included record`() {
+        val journal = store.journal()
+        journal.settleIncluded(journal.retain(SCOPE, DETAILS, SIGNED, INTENT, ANCHOR, VALIDITY))
+
+        val next = journal.retain(SCOPE, DETAILS, OTHER_SIGNED, INTENT, ANCHOR, VALIDITY)
+
+        assertNull(journal.readIncluded(SCOPE))
+        assertEquals(next, journal.read(SCOPE))
+    }
+
+    @Test
+    fun `an inclusion that is not durably recorded blocks the scope`() {
+        val journal = store.journal()
+        val retained = journal.retain(SCOPE, DETAILS, SIGNED, INTENT, ANCHOR, VALIDITY)
+        store.failCommit = true
+
+        assertThrows(IllegalStateException::class.java) { journal.settleIncluded(retained) }
+        store.failCommit = false
+
+        assertThrows(IllegalStateException::class.java) { journal.read(SCOPE) }
+        assertThrows(IllegalStateException::class.java) { journal.readIncluded(SCOPE) }
     }
 
     @Test

@@ -11,19 +11,25 @@ import jp.co.soramitsu.tonconnect.api.model.DappConfig
 import jp.co.soramitsu.tonconnect.api.model.TONProof
 import jp.co.soramitsu.tonconnect.api.model.TonConnectSignRequest
 import jp.co.soramitsu.tonconnect.api.model.TonConnectionIdentity
+import jp.co.soramitsu.tonconnect.api.model.TonDappConnection
 import kotlinx.coroutines.flow.Flow
 import org.json.JSONObject
 
 @Suppress("ComplexInterface")
 interface TonConnectInteractor {
+    /**
+     * Sends [signedRequest] to the dApp and, for a successful connect, stores the
+     * connection under the wallet whose key [signedRequest] names, which is the
+     * wallet the user picked. Returns the stored connection, or null when none was stored.
+     */
     suspend fun respondDappConnectRequest(
         clientId: String?,
         request: ConnectRequest,
         signedRequest: JSONObject,
         app: AppEntity
-    )
+    ): TonDappConnection?
 
-    suspend fun getChain(): Chain
+    suspend fun getChain(testnet: Boolean = false): Chain
 
     suspend fun getDappsConfig(): List<DappConfig>
 
@@ -33,15 +39,28 @@ interface TonConnectInteractor {
     suspend fun requestProof(
         selectedWalletId: Long,
         app: AppEntity,
-        proofPayload: String
+        proofPayload: String,
+        testnet: Boolean = false
     ): TONProof.Result
 
-    fun eventsFlow(
-//        connections: List<AppConnectEntity>,
-        lastEventId: Long = 0,
-    ): Flow<BridgeEvent>
+    /**
+     * Bridge requests for the selected wallet's QR connections. Each request is
+     * delivered at most once per connection, also across reconnects and restarts.
+     */
+    fun eventsFlow(): Flow<BridgeEvent>
 
     suspend fun disconnect(identity: TonConnectionIdentity)
+
+    /**
+     * Parses the `sendTransaction` params of a request and checks them against the
+     * wallet [metaId] the connection is bound to. Throws [BridgeError.Exception]
+     * with [BridgeError.BAD_REQUEST] for a request that must not be shown or signed.
+     */
+    suspend fun prepareSignRequest(
+        params: List<String>,
+        metaId: Long,
+        testnet: Boolean = false
+    ): TonConnectSignRequest
 
     suspend fun signMessage(
         chain: Chain,
@@ -55,5 +74,9 @@ interface TonConnectInteractor {
     suspend fun readManifest(url: String): AppEntity
 
     suspend fun getConnection(url: String, source: ConnectionSource): TonConnectionLocal?
+
+    /** The stored connection with exactly this identity, if it is still usable. */
+    suspend fun getConnection(identity: TonConnectionIdentity): TonConnectionLocal?
+
     suspend fun respondDappError(event: BridgeEvent, error: BridgeError)
 }

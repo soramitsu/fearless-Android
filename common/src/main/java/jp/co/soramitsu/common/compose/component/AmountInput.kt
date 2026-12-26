@@ -68,6 +68,13 @@ data class AmountInputViewState(
     }
 }
 
+/**
+ * The decimals the field accepts: the asset's own. The field used to also allow as many decimals as
+ * the amount had significant digits, so a long amount took decimals the asset does not have, and
+ * converting it to base units silently dropped them.
+ */
+internal fun AmountInputViewState.inputPrecision(): Int = precision
+
 @Composable
 fun AmountInput(
     state: AmountInputViewState,
@@ -164,7 +171,6 @@ fun AmountInput(
                 }
             }
             val amountField: @Composable () -> Unit = {
-                val usePrecision = maxOf(state.precision, state.tokenAmount.precision())
                 BasicNumberInput(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -180,7 +186,7 @@ fun AmountInput(
                     onFocusChanged = onInputFocusChange,
                     textStyle = MaterialTheme.customTypography.displayS.copy(fontSize = if (stacked) 20.sp else MaterialTheme.customTypography.displayS.fontSize, textAlign = TextAlign.End, color = textColorState),
                     enabled = state.inputEnabled,
-                    precision = usePrecision,
+                    precision = state.inputPrecision(),
                     initial = state.tokenAmount,
                     onValueChanged = onInput,
                     focusRequester = focusRequester,

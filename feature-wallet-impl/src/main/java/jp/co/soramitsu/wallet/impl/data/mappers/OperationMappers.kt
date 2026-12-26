@@ -28,6 +28,7 @@ import jp.co.soramitsu.coredb.model.OperationLocal
 import jp.co.soramitsu.feature_wallet_impl.R
 import jp.co.soramitsu.polkaswap.api.models.Market
 import jp.co.soramitsu.polkaswap.api.models.toMarkets
+import jp.co.soramitsu.runtime.ext.isUniversalWalletIroha
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
 import jp.co.soramitsu.wallet.api.presentation.formatters.formatCryptoDetailFromPlanks
 import jp.co.soramitsu.wallet.api.presentation.formatters.formatCryptoFromPlanks
@@ -60,6 +61,7 @@ fun mapOperationStatusToOperationLocalStatus(status: Operation.Status) = when (s
     Operation.Status.PENDING -> OperationLocal.Status.PENDING
     Operation.Status.COMPLETED -> OperationLocal.Status.COMPLETED
     Operation.Status.FAILED -> OperationLocal.Status.FAILED
+    Operation.Status.UNKNOWN -> OperationLocal.Status.UNKNOWN
 }
 
 private fun mapOperationStatusLocalToOperationStatus(status: OperationLocal.Status) =
@@ -67,6 +69,7 @@ private fun mapOperationStatusLocalToOperationStatus(status: OperationLocal.Stat
         OperationLocal.Status.PENDING -> Operation.Status.PENDING
         OperationLocal.Status.COMPLETED -> Operation.Status.COMPLETED
         OperationLocal.Status.FAILED -> Operation.Status.FAILED
+        OperationLocal.Status.UNKNOWN -> Operation.Status.UNKNOWN
     }
 
 private val Operation.Type.operationAmount
@@ -124,7 +127,8 @@ fun mapOperationToOperationLocalDb(
             time = time,
             chainId = operation.chainAsset.chainId,
             chainAssetId = operation.chainAsset.id,
-            module = extrinsicOrNull()?.module,
+            // Swaps keep their module too; the read side already restores it for SWAP rows.
+            module = extrinsicOrNull()?.module ?: swapOrNull()?.module,
             call = extrinsicOrNull()?.call,
             amount = type.operationAmount,
             fee = type.operationFee,
@@ -165,7 +169,8 @@ fun mapOperationLocalToOperation(
                 amount = amount!!,
                 receiver = receiver!!,
                 sender = sender!!,
-                fee = fee,
+                // Older Iroha history persisted zero as a placeholder for a missing settlement.
+                fee = fee?.takeUnless { it.signum() == 0 && chain.isUniversalWalletIroha() && source != OperationLocal.Source.APP },
                 status = mapOperationStatusLocalToOperationStatus(status),
                 hash = hash
             )
@@ -408,6 +413,7 @@ private fun mapStatusToStatusAppearance(status: Operation.Status): OperationStat
         Operation.Status.COMPLETED -> OperationStatusAppearance.COMPLETED
         Operation.Status.FAILED -> OperationStatusAppearance.FAILED
         Operation.Status.PENDING -> OperationStatusAppearance.PENDING
+        Operation.Status.UNKNOWN -> OperationStatusAppearance.UNKNOWN
     }
 }
 
@@ -808,7 +814,7 @@ private suspend fun Operation.createTransferDetailsState(
             ),
             TitleValueViewState(
                 title = resourceManager.getString(R.string.choose_amount_fee),
-                value = operationType.fee?.formatFee(chainAsset)
+                value = operationType.fee?.formatFee(chainAsset) ?: resourceManager.getString(R.string.common_unknown)
             )
         )
     )

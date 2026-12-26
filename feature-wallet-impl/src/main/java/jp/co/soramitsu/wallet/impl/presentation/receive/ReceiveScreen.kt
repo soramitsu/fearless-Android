@@ -7,19 +7,19 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -43,6 +43,14 @@ import jp.co.soramitsu.common.compose.component.Toolbar
 import jp.co.soramitsu.common.compose.component.ToolbarViewState
 import jp.co.soramitsu.common.presentation.LoadingState
 import jp.co.soramitsu.common.compose.theme.FearlessAppTheme
+import jp.co.soramitsu.common.compose.theme.fw.FwCopyChip
+import jp.co.soramitsu.common.compose.theme.fw.FwElevation
+import jp.co.soramitsu.common.compose.theme.fw.FwRestyle
+import jp.co.soramitsu.common.compose.theme.fw.FwShape
+import jp.co.soramitsu.common.compose.theme.fw.FwSurface
+import jp.co.soramitsu.common.compose.theme.fw.LocalFwColors
+import jp.co.soramitsu.common.compose.theme.fw.LocalFwEffects
+import jp.co.soramitsu.common.compose.theme.fw.fwSurface
 import jp.co.soramitsu.feature_wallet_impl.R
 import jp.co.soramitsu.wallet.impl.domain.model.WalletAccount
 import jp.co.soramitsu.wallet.impl.presentation.receive.model.ReceiveToggleType
@@ -150,28 +158,55 @@ private fun ReceiveContent(
         MarginVertical(12.dp)
         B0(text = stringResource(R.string.ux_receive_instruction, state.assetSymbol, state.networkName))
         MarginVertical(16.dp)
-        Surface(
-            color = Color.Unspecified,
-            modifier = Modifier
-                .background(Color.White, RoundedCornerShape(16.dp))
-                .size(240.dp)
-                .padding(20.dp)
-                .wrapContentSize()
-        ) {
-            Box(Modifier.size(200.dp), contentAlignment = Alignment.Center) {
-                state.qrCode?.let { qrCode ->
-                    Image(
-                        bitmap = qrCode.asImageBitmap(),
-                        contentDescription = stringResource(R.string.ux_receive_qr, state.assetSymbol, state.networkName),
-                        modifier = Modifier.size(200.dp)
-                    )
-                } ?: CircularProgressIndicator()
+        val sunlit = FwRestyle.isEnabled(FwSurface.Receive)
+        if (sunlit) {
+            // The QR sits in a well pressed into the sheet; its field stays plain white for scanners.
+            Box(
+                modifier = Modifier
+                    .size(272.dp)
+                    .fwSurface(LocalFwEffects.current, LocalFwColors.current, FwShape.Hero, FwElevation.Inset)
+                    .padding(16.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(240.dp)
+                        .clip(FwShape.Button)
+                        .background(LocalFwColors.current.qrField),
+                    contentAlignment = Alignment.Center
+                ) {
+                    state.qrCode?.let { qrCode ->
+                        // The picture has its own quiet zone, so it fills the field.
+                        Image(
+                            bitmap = qrCode.asImageBitmap(),
+                            contentDescription = stringResource(R.string.ux_receive_qr, state.assetSymbol, state.networkName),
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } ?: CircularProgressIndicator(color = LocalFwColors.current.brand)
+                }
             }
+        } else Box(
+            modifier = Modifier
+                .size(240.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color.White),
+            contentAlignment = Alignment.Center
+        ) {
+            state.qrCode?.let { qrCode ->
+                Image(
+                    bitmap = qrCode.asImageBitmap(),
+                    contentDescription = stringResource(R.string.ux_receive_qr, state.assetSymbol, state.networkName),
+                    modifier = Modifier.fillMaxSize()
+                )
+            } ?: CircularProgressIndicator()
         }
         MarginVertical(margin = 24.dp)
         H2(text = state.account.name.orEmpty())
         MarginVertical(margin = 8.dp)
-        SelectionContainer {
+        if (sunlit) {
+            // The whole address stays visible for checking; tapping copies it and the chip glows "Copied".
+            FwCopyChip(text = state.account.address, onCopy = copyClicked, maxLines = 3, modifier = Modifier.fillMaxWidth())
+        } else SelectionContainer {
             B0(text = state.account.address, color = Color.White)
         }
         MarginVertical(margin = 24.dp)

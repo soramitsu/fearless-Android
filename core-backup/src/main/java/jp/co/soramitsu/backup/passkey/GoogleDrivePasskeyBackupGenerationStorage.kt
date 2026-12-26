@@ -115,7 +115,8 @@ class GoogleDrivePasskeyBackupGenerationStorage(
     suspend fun readCandidate(
         fileId: String,
         expectedContext: PasskeyBackupGeneration.Context,
-        expectedSha256: String
+        expectedSha256: String,
+        expectedWallet: PasskeyBackupExpectedWalletIdentity
     ): PasskeyBackupGeneration? {
         GoogleDriveGenerationResponse.requireFileId(fileId)
         PasskeyBackupGenerationFormat.requireSha256(expectedSha256)
@@ -130,13 +131,16 @@ class GoogleDrivePasskeyBackupGenerationStorage(
         val response = execute("GET", "$url?alt=media", maximum = size)
         if (response.code == HTTP_NOT_FOUND) return null
         require(response.code == HTTP_OK && response.body.size == size) { "Drive generation content unavailable" }
-        return PasskeyBackupGenerationFormat.decode(response.body, expectedContext, expectedSha256)
+        return PasskeyBackupGenerationFormat.decode(response.body, expectedContext, expectedSha256, expectedWallet)
     }
 
     /** Reads only the exact committed owner head. Unwrap, decryption and original-key checks remain mandatory. */
-    suspend fun readCurrentHead(authenticatedHead: PasskeyBackupAuthenticatedHead): PasskeyBackupGeneration? {
+    suspend fun readCurrentHead(
+        authenticatedHead: PasskeyBackupAuthenticatedHead,
+        expectedWallet: PasskeyBackupExpectedWalletIdentity
+    ): PasskeyBackupGeneration? {
         val expected = authenticatedHead.currentReadParameters()
-        return readCandidate(expected.fileId, expected.context, expected.sha256)
+        return readCandidate(expected.fileId, expected.context, expected.sha256, expectedWallet)
     }
 
     private suspend fun execute(
@@ -209,7 +213,7 @@ class GoogleDrivePasskeyBackupGenerationStorage(
         fun fileName(context: PasskeyBackupGeneration.Context): String =
             "fearless-passkey-generation-${context.generationId}.bin"
         fun properties(context: PasskeyBackupGeneration.Context, digest: String): JsonObject = JsonObject().apply {
-            addProperty("format", "FPBKGEN1")
+            addProperty("format", "FPBKGEN2")
             addProperty("namespaceSha256", PasskeyBackupGenerationFormat.sha256(context.backupNamespace.toByteArray(Charsets.UTF_8)))
             addProperty("generationId", context.generationId)
             addProperty("bundleSha256", digest)

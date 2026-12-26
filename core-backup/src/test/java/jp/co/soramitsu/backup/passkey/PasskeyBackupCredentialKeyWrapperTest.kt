@@ -16,7 +16,7 @@ class PasskeyBackupCredentialKeyWrapperTest {
         ownerSubject = owner,
         credentialId = credential,
         keyEpoch = 7,
-        envelopeMetadata = testEnvelopeMetadata()
+        envelopeMetadata = testGenerationMetadata()
     )
     private val backupKey = ByteArray(32) { 0x77 }
     private val prfOutput = ByteArray(32) { 0x66 }
@@ -27,20 +27,18 @@ class PasskeyBackupCredentialKeyWrapperTest {
     @Test
     fun `shared deterministic vector wraps and unwraps backup key`() {
         val record = fixedRecord()
+        val vector = Base64.getUrlDecoder().decode(GenerationFixture.json["wrapperBase64Url"].asString)
 
-        assertEquals(
-            "m_xnd6ezMk5VjmGJjqjAVrBDJYQTp7NxcktIT8CmyM8uzo4ZphIMYP-2QRflGgs5",
-            Base64.getUrlEncoder().withoutPadding().encodeToString(record.ciphertextAndTag)
-        )
+        assertArrayEquals(vector.copyOfRange(vector.size - 48, vector.size), record.ciphertextAndTag)
         assertArrayEquals(backupKey, wrapper.unwrap(record, prfOutput, context))
     }
 
     @Test
     fun `shared binary wrapper record is exact and round trips`() {
         val encoded = wrapper.encodeRecord(fixedRecord())
-        assertEquals(344, encoded.size)
+        assertEquals(136, encoded.size)
         assertEquals(
-            "2ac784e30e93efb4a7fe2505724e1c67ae6f4f16e9aa834029e0bb08c27509dc",
+            GenerationFixture.json["wrapperSha256"].asString,
             MessageDigest.getInstance("SHA-256").digest(encoded).joinToString("") { "%02x".format(it) }
         )
         val decoded = wrapper.decodeRecord(encoded, context)
@@ -55,11 +53,19 @@ class PasskeyBackupCredentialKeyWrapperTest {
             assertFailure { wrapper.decodeRecord(encoded.copyOf(length), context) }
         }
         assertFailure { wrapper.decodeRecord(encoded + 0, context) }
-        listOf(0, 8, 12, 16, 32).forEach { index ->
+        listOf(0, 7, 8, 11).forEach { index ->
             val altered = encoded.copyOf().also { it[index] = (it[index].toInt() xor 1).toByte() }
             assertFailure { wrapper.decodeRecord(altered, context) }
+            assertFailure { wrapper.requireCanonicalRecord(altered) }
         }
-        assertFailure { wrapper.decodeRecord(encoded, context.copy(keyEpoch = 8)) }
+        // Salts, nonce and ciphertext are opaque to the layout check; the KEK and AAD reject them.
+        listOf(12, 44, 76, 88).forEach { index ->
+            val altered = encoded.copyOf().also { it[index] = (it[index].toInt() xor 1).toByte() }
+            assertFailure { wrapper.unwrap(wrapper.decodeRecord(altered, context), prfOutput, context) }
+        }
+        // The record stores no context: a substituted one decodes and then cannot unwrap.
+        val substituted = context.copy(keyEpoch = 8)
+        assertFailure { wrapper.unwrap(wrapper.decodeRecord(encoded, substituted), prfOutput, substituted) }
         val alteredCipher = encoded.copyOf().also {
             it[it.lastIndex] = (it.last().toInt() xor 1).toByte()
         }
@@ -93,7 +99,6 @@ class PasskeyBackupCredentialKeyWrapperTest {
             context.copy(keyEpoch = 8),
             context.copy(envelopeMetadata = context.envelopeMetadata.copy(storageKey = "wallet-5678")),
             context.copy(envelopeMetadata = context.envelopeMetadata.copy(walletId = "wallet-9999")),
-            context.copy(envelopeMetadata = context.envelopeMetadata.copy(accountName = "mallory@example.com")),
             context.copy(envelopeMetadata = context.envelopeMetadata.copy(createdAtMillis = 1_767_225_600_001L))
         ).forEach { mismatched -> assertFailure { wrapper.unwrap(record, prfOutput, mismatched) } }
     }

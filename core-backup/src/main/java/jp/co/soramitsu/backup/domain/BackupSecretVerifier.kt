@@ -3,21 +3,25 @@ package jp.co.soramitsu.backup.domain
 import jp.co.soramitsu.backup.domain.exceptions.BackupSecretNotVerifiedException
 import jp.co.soramitsu.backup.domain.models.BackupAccountType
 import jp.co.soramitsu.backup.domain.models.DecryptedBackupAccount
+import jp.co.soramitsu.core.crypto.SubstratePasswordRule
+import jp.co.soramitsu.core.crypto.substrateMiniSecret
 import jp.co.soramitsu.core.models.CryptoType
 import jp.co.soramitsu.fearless_utils.encrypt.EncryptionType
 import jp.co.soramitsu.fearless_utils.encrypt.junction.BIP32JunctionDecoder
 import jp.co.soramitsu.fearless_utils.encrypt.junction.Junction
 import jp.co.soramitsu.fearless_utils.encrypt.junction.SubstrateJunctionDecoder
+import jp.co.soramitsu.fearless_utils.encrypt.keypair.ECDSAUtils
 import jp.co.soramitsu.fearless_utils.encrypt.keypair.ethereum.EthereumKeypairFactory
 import jp.co.soramitsu.fearless_utils.encrypt.keypair.substrate.SubstrateKeypairFactory
 import jp.co.soramitsu.fearless_utils.encrypt.seed.ethereum.EthereumSeedFactory
-import jp.co.soramitsu.fearless_utils.encrypt.seed.substrate.SubstrateSeedFactory
 import jp.co.soramitsu.fearless_utils.extensions.fromHex
 import jp.co.soramitsu.fearless_utils.hash.Hasher.blake2b256
+import jp.co.soramitsu.fearless_utils.hash.Hasher.keccak256
 import jp.co.soramitsu.fearless_utils.ss58.SS58Encoder
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import jp.co.soramitsu.backup.domain.models.Json as KeystoreJson
 
 /**
  * Lets only recovery material that restores the wallet it is filed under reach Google Drive.
@@ -28,9 +32,10 @@ import kotlinx.serialization.json.jsonPrimitive
  * with something that restores a different account (critique D-7), so that type is refused and
  * nothing is uploaded. Material of an undeclared type is dropped, because no importer reads it.
  *
- * A JSON backup is exported from the keypair of the wallet's Polkadot account, which is a separate
- * chain account for some wallets. Importers only fall back to it when a backup has neither phrase
- * nor seed, so a JSON of another account is dropped beside verified types and refused on its own.
+ * A JSON backup is exported from the keypairs of the wallet's Polkadot and Moonriver accounts, which are
+ * separate chain accounts for some wallets, while importers make them the wallet's own two keys. They only
+ * fall back to it when a backup has neither phrase nor seed, so a JSON of another account is dropped beside
+ * verified types and refused on its own.
  */
 internal class BackupSecretVerifier(
     private val derivation: BackupKeyDerivation = FearlessUtilsBackupKeyDerivation
@@ -46,30 +51,31 @@ internal class BackupSecretVerifier(
 
         if (BackupAccountType.PASSPHRASE in types) verifyPassphrase(account, accountId)
         if (BackupAccountType.SEED in types) verifySeed(account, accountId)
-        val keepsJson = BackupAccountType.JSON in types && jsonRestoresWallet(account, accountId)
-        if (types == setOf(BackupAccountType.JSON) && !keepsJson) {
+        val json = if (BackupAccountType.JSON in types) restoringJson(account, accountId) else null
+        if (types == setOf(BackupAccountType.JSON) && json == null) {
             throw BackupSecretNotVerifiedException(BackupAccountType.JSON)
         }
 
         return account.copy(
             mnemonicPhrase = account.mnemonicPhrase.takeIf { BackupAccountType.PASSPHRASE in types },
-            backupAccountType = account.backupAccountType.filter { it != BackupAccountType.JSON || keepsJson },
+            backupAccountType = account.backupAccountType.filter { it != BackupAccountType.JSON || json != null },
             seed = account.seed.takeIf { BackupAccountType.SEED in types },
-            json = account.json.takeIf { keepsJson }
+            json = json
         )
     }
 
     /**
-     * For importers: the phrase and seed of a downloaded backup that restore the Substrate account it
-     * is filed under, or null when the address cannot be checked. Before this version uploads were not
-     * verified, so a drifted phrase can sit beside a seed or JSON that does restore the wallet.
+     * For importers: the phrase, seed and JSON of a downloaded backup that restore the Substrate account
+     * it is filed under, or null when the address cannot be checked. Before this version uploads were not
+     * verified, so a drifted phrase can sit beside a seed or JSON that does restore the wallet, and a JSON
+     * can hold a separate chain account.
      */
     fun restoringSecretTypes(account: DecryptedBackupAccount): Set<BackupAccountType>? {
         val accountId = runCatching { SS58Encoder.decode(account.address) }.getOrNull() ?: return null
 
         val path = account.substrateDerivationPath
         val passphraseRestores = account.mnemonicPhrase?.let { mnemonic ->
-            restores { derivation.substrateAccountIdFromMnemonic(mnemonic, path, account.cryptoType).contentEquals(accountId) }
+            restores { passphraseRule(mnemonic, path, account.cryptoType, accountId) != null }
         } == true
         val seedRestores = account.seed?.substrateSeed?.let { seed ->
             restores { derivation.substrateAccountIdFromSeed(seed.fromHex(), path, account.cryptoType).contentEquals(accountId) }
@@ -78,6 +84,33 @@ internal class BackupSecretVerifier(
         return buildSet {
             if (passphraseRestores) add(BackupAccountType.PASSPHRASE)
             if (seedRestores) add(BackupAccountType.SEED)
+            if (substrateJsonRestores(account.json, accountId)) add(BackupAccountType.JSON)
+        }
+    }
+
+    /**
+     * For importers of a PASSPHRASE backup: how the path's password must be read to restore the account
+     * the backup is filed under (an earlier browser extension's rule, see SubstratePasswordRule), or null
+     * when the phrase restores no account under any rule or the address cannot be checked.
+     */
+    fun restoringSubstratePasswordRule(account: DecryptedBackupAccount): SubstratePasswordRule? {
+        val accountId = runCatching { SS58Encoder.decode(account.address) }.getOrNull() ?: return null
+        val mnemonic = account.mnemonicPhrase ?: return null
+        return runCatching {
+            passphraseRule(mnemonic, account.substrateDerivationPath, account.cryptoType, accountId)
+        }.getOrNull()
+    }
+
+    // The first rule, current one first, under which the phrase and path derive the account.
+    private fun passphraseRule(
+        mnemonic: String,
+        path: String?,
+        cryptoType: CryptoType,
+        accountId: ByteArray
+    ): SubstratePasswordRule? {
+        val password = path?.takeIf(String::isNotEmpty)?.let(SubstrateJunctionDecoder::decode)?.password
+        return SubstratePasswordRule.distinctFor(password).firstOrNull { rule ->
+            derivation.substrateAccountIdFromMnemonic(mnemonic, path, cryptoType, rule).contentEquals(accountId)
         }
     }
 
@@ -89,12 +122,10 @@ internal class BackupSecretVerifier(
     private fun verifyPassphrase(account: DecryptedBackupAccount, accountId: ByteArray) =
         verifying(BackupAccountType.PASSPHRASE) {
             val mnemonic = requireNotNull(account.mnemonicPhrase)
-            val restoredAccountId = derivation.substrateAccountIdFromMnemonic(
-                mnemonic = mnemonic,
-                derivationPath = account.substrateDerivationPath,
-                cryptoType = account.cryptoType
-            )
-            restoredAccountId.contentEquals(accountId) && passphraseRestoresEthereumKey(account, mnemonic)
+            // An import may have opened the account an earlier browser extension made from the path's
+            // password; importers read the rule back the same way (restoringSubstratePasswordRule).
+            val rule = passphraseRule(mnemonic, account.substrateDerivationPath, account.cryptoType, accountId)
+            rule != null && passphraseRestoresEthereumKey(account, mnemonic)
         }
 
     // The wallet's Ethereum key travels in the seed. Unless the SEED type carries it along, the
@@ -120,14 +151,27 @@ internal class BackupSecretVerifier(
         restoredAccountId.contentEquals(accountId)
     }
 
-    // The keystore's plain "address" names the account its encrypted keypair holds.
-    private fun jsonRestoresWallet(account: DecryptedBackupAccount, accountId: ByteArray): Boolean {
-        val substrateJson = account.json?.substrateJson ?: return false
-        return runCatching {
-            val address = Json.parseToJsonElement(substrateJson).jsonObject.getValue("address").jsonPrimitive.content
-            SS58Encoder.decode(address).contentEquals(accountId)
-        }.getOrDefault(false)
+    // The keystores that restore the wallet's own accounts, or null when one is missing or another account's.
+    private fun restoringJson(account: DecryptedBackupAccount, accountId: ByteArray): KeystoreJson? {
+        val json = account.json?.takeIf { substrateJsonRestores(it, accountId) } ?: return null
+        // A wallet without an Ethereum key of its own can only have exported a chain account's.
+        val ethereumPrivateKey = account.seed?.ethSeed ?: return json.copy(ethJson = null)
+        val ethereumRestores = restores {
+            val publicKey = EthereumKeypairFactory.createWithPrivateKey(ethereumPrivateKey.fromHex()).publicKey
+            val address = ECDSAUtils.decompressed(publicKey).keccak256().takeLast(ETHEREUM_ADDRESS_SIZE).toByteArray()
+            keystoreAddress(requireNotNull(json.ethJson)).fromHex().contentEquals(address)
+        }
+        return json.takeIf { ethereumRestores }
     }
+
+    private fun substrateJsonRestores(json: KeystoreJson?, accountId: ByteArray): Boolean {
+        val substrateJson = json?.substrateJson ?: return false
+        return restores { SS58Encoder.decode(keystoreAddress(substrateJson)).contentEquals(accountId) }
+    }
+
+    // The keystore's plain "address" names the account its encrypted keypair holds.
+    private fun keystoreAddress(keystore: String): String =
+        Json.parseToJsonElement(keystore).jsonObject.getValue("address").jsonPrimitive.content
 
     private inline fun verifying(type: BackupAccountType, restoresWallet: () -> Boolean) {
         val verified = try {
@@ -140,6 +184,7 @@ internal class BackupSecretVerifier(
 
     private companion object {
         const val ETHEREUM_PRIVATE_KEY_SIZE = 32
+        const val ETHEREUM_ADDRESS_SIZE = 20
     }
 }
 
@@ -149,7 +194,8 @@ internal interface BackupKeyDerivation {
     fun substrateAccountIdFromMnemonic(
         mnemonic: String,
         derivationPath: String?,
-        cryptoType: CryptoType
+        cryptoType: CryptoType,
+        passwordRule: SubstratePasswordRule = SubstratePasswordRule.NFKD
     ): ByteArray
 
     fun substrateAccountIdFromSeed(
@@ -163,17 +209,17 @@ internal interface BackupKeyDerivation {
 
 internal object FearlessUtilsBackupKeyDerivation : BackupKeyDerivation {
 
-    private const val SUBSTRATE_SEED_SIZE = 32
     private const val ACCOUNT_ID_SIZE = 32
 
-    // As SubstrateOrEvmAccountRepository.create: the path's password salts the seed.
+    // As SubstrateOrEvmAccountRepository.create: the path's password, read by the rule, salts the seed.
     override fun substrateAccountIdFromMnemonic(
         mnemonic: String,
         derivationPath: String?,
-        cryptoType: CryptoType
+        cryptoType: CryptoType,
+        passwordRule: SubstratePasswordRule
     ): ByteArray {
         val decodedPath = derivationPath?.takeIf(String::isNotEmpty)?.let(SubstrateJunctionDecoder::decode)
-        val seed = SubstrateSeedFactory.deriveSeed(mnemonic, decodedPath?.password).seed.copyOfRange(0, SUBSTRATE_SEED_SIZE)
+        val seed = substrateMiniSecret(mnemonic, decodedPath?.password, passwordRule)
         return substrateAccountId(seed, decodedPath?.junctions.orEmpty(), cryptoType)
     }
 

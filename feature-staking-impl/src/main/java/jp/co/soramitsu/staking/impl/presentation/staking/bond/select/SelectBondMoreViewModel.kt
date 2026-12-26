@@ -1,5 +1,6 @@
 package jp.co.soramitsu.staking.impl.presentation.staking.bond.select
 
+import jp.co.soramitsu.staking.impl.presentation.common.StakingSeal
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.SavedStateHandle
@@ -20,6 +21,7 @@ import jp.co.soramitsu.common.utils.formatFiat
 import jp.co.soramitsu.common.utils.inBackground
 import jp.co.soramitsu.common.utils.orZero
 import jp.co.soramitsu.common.utils.requireException
+import jp.co.soramitsu.common.utils.requireValue
 import jp.co.soramitsu.common.validation.ValidationExecutor
 import jp.co.soramitsu.common.validation.progressConsumer
 import jp.co.soramitsu.core.utils.amountFromPlanks
@@ -223,14 +225,16 @@ class SelectBondMoreViewModel @Inject constructor(
         val token = assetFlow.first().token
         val amountInPlanks = token.planksFromAmount(payload.amount)
 
-        val result = bondMoreInteractor.bondMore(payload.stashAddress) {
-            stakingScenarioInteractor.stakeMore(this, amountInPlanks, this@SelectBondMoreViewModel.payload.collatorAddress)
+        val result = StakingSeal.submit {
+            bondMoreInteractor.bondMore(payload.stashAddress) {
+                stakingScenarioInteractor.stakeMore(this, amountInPlanks, this@SelectBondMoreViewModel.payload.collatorAddress)
+            }
         }
 
         _showNextProgress.value = false
 
         if (result.isSuccess) {
-            showMessage(resourceManager.getString(R.string.common_transaction_submitted))
+            showMessage(resourceManager.getString(R.string.common_transaction_submitted), result.requireValue())
 
             finishFlow()
         } else {

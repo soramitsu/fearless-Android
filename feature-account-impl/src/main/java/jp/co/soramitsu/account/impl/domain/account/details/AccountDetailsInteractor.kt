@@ -83,10 +83,12 @@ class AccountDetailsInteractor(
             flowOf { getMetaAccount(metaId) },
             flowOf { chainRegistry.getChains() }//.map { it.sortedWith(chainSort()) },
         ) { metaAccount, chains ->
-            val offlineAccount = offlineNexusAccount(metaAccount)?.takeIf { type == WalletEcosystem.Iroha }
+            val offlineAccount = offlineNexusAccount(metaAccount)?.takeIf {
+                type == WalletEcosystem.Iroha && chains.none { chain -> chain.isMinamotoDefinition() }
+            }
             val chainAccounts = chains.filter { chain ->
                 chain.walletEcosystem() == type &&
-                    chain.id.lowercase() !in setOf(UniversalWalletRegistry.nexus.id, UniversalWalletRegistry.nexus.chainId)
+                    (chain.id.lowercase() !in UniversalWalletRegistry.nexus.chainIds || chain.hasMinamotoAccount(metaAccount))
             }.map { chain ->
                 createAccountInChain(metaAccount, chain, false)
             }.filter {
@@ -102,8 +104,9 @@ class AccountDetailsInteractor(
             flowOf { getMetaAccount(metaId) },
             flowOf { chainRegistry.getChains() }
         ) { metaAccount, chains ->
-            metaAccount to chains.filterNot { chain ->
-                chain.id.lowercase() in setOf(UniversalWalletRegistry.nexus.id, UniversalWalletRegistry.nexus.chainId)
+            val needsOfflineNexus = chains.none { it.isMinamotoDefinition() } && offlineNexusAccount(metaAccount) != null
+            val grouped = chains.filterNot { chain ->
+                chain.id.lowercase() in UniversalWalletRegistry.nexus.chainIds && !chain.hasMinamotoAccount(metaAccount)
             }.filter { chain ->
                 when (chain.walletEcosystem()) {
                     WalletEcosystem.Substrate -> metaAccount.hasSubstrate
@@ -116,9 +119,9 @@ class AccountDetailsInteractor(
             }.groupBy { chain ->
                 chain.walletEcosystem()
             }
-        }.mapNotNull { (metaAccount, grouped) ->
+            Triple(metaAccount, grouped, needsOfflineNexus)
+        }.mapNotNull { (metaAccount, grouped, needsOfflineNexus) ->
             val supported = metaAccount.supportedEcosystems()
-            val needsOfflineNexus = offlineNexusAccount(metaAccount) != null
             val summary = WALLET_ECOSYSTEM_SORT_ORDER.mapNotNull { ecosystem ->
                 val count = grouped[ecosystem].orEmpty().size +
                     if (ecosystem == WalletEcosystem.Iroha && needsOfflineNexus) 1 else 0
@@ -168,12 +171,18 @@ class AccountDetailsInteractor(
             address == null || accountId == null -> null
             else -> AccountInChain.Projection(address, accountId)
         }
-        val hasAccount = !chain.isEthereumBased || metaAccount.ethereumPublicKey != null || metaAccount.hasChainAccount(chain.id)
+        // Stored per network, but derived from the wallet's own phrase, which restores them.
+        val isDerived = chain.isUniversalWalletBitcoin() || chain.isUniversalWalletSolana() || chain.isUniversalWalletIroha()
+        val hasAccount = if (isDerived) {
+            metaAccount.hasChainAccount(chain.id) && projection != null
+        } else {
+            !chain.isEthereumBased || metaAccount.ethereumPublicKey != null || metaAccount.hasChainAccount(chain.id)
+        }
         return AccountInChain(
             chain = chain,
             projection = projection,
             from = when {
-                metaAccount.hasChainAccount(chain.id) -> From.CHAIN_ACCOUNT
+                metaAccount.hasChainAccount(chain.id) -> if (isDerived) From.META_ACCOUNT else From.CHAIN_ACCOUNT
                 !hasAccount && !markedNotNeed -> From.ACCOUNT_WO_ADDRESS
                 else -> From.META_ACCOUNT
             },
@@ -186,6 +195,15 @@ class AccountDetailsInteractor(
     suspend fun getChainAccountSecret(metaId: Long, chainId: ChainId): EncodableStruct<ChainAccountSecrets>? {
         return accountRepository.getChainAccountSecrets(metaId, chainId)
     }
+
+    private fun Chain.isMinamotoDefinition(): Boolean =
+        id in UniversalWalletRegistry.nexus.chainIds && externalApi?.history?.type == Chain.ExternalApi.Section.Type.IROHA &&
+            externalApi?.history?.url == UniversalWalletRegistry.nexus.toriiBaseUrl &&
+            UniversalWalletRegistry.nexus.nativeAsset.id in assetsById
+
+    // Once the catalog has Minamoto, only show an enrolled, internally consistent Minamoto key.
+    private fun Chain.hasMinamotoAccount(wallet: MetaAccount): Boolean =
+        isMinamotoDefinition() && wallet.hasChainAccount(id) && offlineNexusAccount(wallet) != null
 
     private fun chainSort() = compareBy<Chain> { it.id.defaultChainSort() }
         .thenBy { it.name }

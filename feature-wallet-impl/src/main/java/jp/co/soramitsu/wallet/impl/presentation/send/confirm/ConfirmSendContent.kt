@@ -1,5 +1,12 @@
 package jp.co.soramitsu.wallet.impl.presentation.send.confirm
 
+import java.math.BigDecimal
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import jp.co.soramitsu.common.compose.theme.fw.FwSealBreakOverlay
+import jp.co.soramitsu.common.compose.theme.fw.FwTransferSeal
+import jp.co.soramitsu.common.feedback.TransferSeal
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +38,8 @@ import jp.co.soramitsu.common.compose.component.ToolbarBottomSheet
 import jp.co.soramitsu.common.compose.theme.FearlessTheme
 import jp.co.soramitsu.common.compose.theme.black2
 import jp.co.soramitsu.common.compose.theme.colorAccentDark
+import jp.co.soramitsu.common.compose.theme.fw.FwRestyle
+import jp.co.soramitsu.common.compose.theme.fw.FwSurface
 import jp.co.soramitsu.feature_wallet_impl.R
 
 data class ConfirmSendViewState(
@@ -44,12 +53,15 @@ data class ConfirmSendViewState(
     val accountCreationInfoItem: TitleValueViewState? = null,
     val feeRateInfoItem: TitleValueViewState? = null,
     val buttonState: ButtonViewState,
+    val reviewedEvmFee: BigDecimal? = null,
+    val pendingEvmHash: String? = null,
     val isLoading: Boolean = false,
     val nativeReview: Boolean = false,
     @DrawableRes val iconOverrideResId: Int? = null
 ) {
     companion object {
         const val CODE_WARNING_CLICK = 3
+        const val CODE_CHECK_TRANSACTION = 4
 
         val default = ConfirmSendViewState(
             "",
@@ -72,6 +84,7 @@ data class ConfirmSendViewState(
 interface ConfirmSendScreenInterface {
     fun copyRecipientAddressClicked()
     fun onNextClick()
+    fun confirmFee(reviewedFee: BigDecimal?) = onNextClick()
     fun onNavigationClick()
     fun onItemClick(code: Int)
 }
@@ -83,9 +96,14 @@ fun ConfirmSendContent(
     callback: ConfirmSendScreenInterface
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
+    val seal by TransferSeal.record.collectAsState()
+    // The seal takes the full-screen loader's place (brand kit SPEC v4 part 3), 176 dp; a failure breaks it
+    // over the screen while the app's own error appears, exactly as before.
+    Box(Modifier.fillMaxSize()) {
     FullScreenLoading(
         isLoading = state.isLoading,
-        contentAlignment = Alignment.BottomStart
+        contentAlignment = Alignment.BottomStart,
+        indicator = if (seal.readyAtMs != null) ({ FwTransferSeal(seal) }) else null
     ) {
         BottomSheetScreen {
             Box(Modifier.fillMaxWidth()) {
@@ -114,7 +132,7 @@ fun ConfirmSendContent(
                             color = colorAccentDark,
                             modifier = Modifier
                                 .align(Alignment.CenterHorizontally)
-                                .shimmer()
+                                .then(if (FwRestyle.isEnabled(FwSurface.Signing)) Modifier else Modifier.shimmer())
                         )
                     } else {
                         GradientIcon(
@@ -137,7 +155,7 @@ fun ConfirmSendContent(
                     MarginVertical(margin = 24.dp)
                     val largeText = androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.3f
                     val network = state.networkInfoItem
-                    if (state.nativeReview) {
+                    if (state.nativeReview || state.reviewedEvmFee != null) {
                         ExactSendReviewTable(state.tableItems, callback::onItemClick)
                     } else if (largeText && network != null) {
                         jp.co.soramitsu.common.compose.component.BackgroundCornered(Modifier.fillMaxWidth()) {
@@ -151,6 +169,17 @@ fun ConfirmSendContent(
                     } else InfoTable(items = state.tableItems, onItemClick = callback::onItemClick)
                     MarginVertical(margin = 12.dp)
 
+                    state.pendingEvmHash?.let { hash ->
+                        androidx.compose.foundation.text.selection.SelectionContainer {
+                            jp.co.soramitsu.common.compose.component.B2(text = hash)
+                        }
+                        androidx.compose.material.TextButton(
+                            enabled = !state.isLoading,
+                            onClick = { callback.onItemClick(ConfirmSendViewState.CODE_CHECK_TRANSACTION) }
+                        ) {
+                            jp.co.soramitsu.common.compose.component.B2(text = stringResource(R.string.signing_check_transaction))
+                        }
+                    }
                     val isInitialLoading = state.feeInfoItem == null
                     val identityReady = !state.nativeReview || listOf(state.networkInfoItem, state.fromInfoItem, state.toInfoItem, state.amountInfoItem)
                         .all { !it?.value.isNullOrBlank() }
@@ -163,7 +192,7 @@ fun ConfirmSendContent(
                         loading = isInitialLoading,
                         onClick = {
                             keyboardController?.hide()
-                            callback.onNextClick()
+                            if (state.reviewedEvmFee != null) callback.confirmFee(state.reviewedEvmFee) else callback.onNextClick()
                         }
                     )
 
@@ -171,6 +200,8 @@ fun ConfirmSendContent(
                 }
             }
         }
+    }
+    FwSealBreakOverlay(seal)
     }
 }
 

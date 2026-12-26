@@ -1,35 +1,73 @@
 package jp.co.soramitsu.common.wallet
 
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinEsploraAddress
+import jp.co.soramitsu.common.data.network.bitcoin.BitcoinEsploraOutspend
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinEsploraStats
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinEsploraTransaction
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinEsploraTxStatus
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinEsploraUtxo
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinIndexerApi
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinIndexerRoutes
+import jp.co.soramitsu.common.data.network.bitcoin.BitcoinTransactionLook
 import jp.co.soramitsu.common.data.network.bitcoin.RetrofitBitcoinIndexerClient
 import kotlinx.coroutines.runBlocking
 import okhttp3.RequestBody
+import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import retrofit2.HttpException
+import retrofit2.Response
 
 class BitcoinIndexerClientTest {
     @Test
     fun `status is exact txid and custom endpoint and invalid confirmed proof is rejected`() = runBlocking {
         val api = FakeBitcoinIndexerApi()
         val client = RetrofitBitcoinIndexerClient(api)
-        assertEquals(true, client.transactionStatus(TXID, baseUrl = "http://localhost:18300")?.confirmed)
-        assertEquals("http://localhost:18300/tx/$TXID/status", api.lastUrl)
-        val malformed = object : BitcoinIndexerApi by api {
-            override suspend fun getTransactionStatus(url: String) = BitcoinEsploraTxStatus(true)
+        assertEquals(true, client.lookUpTransaction(TXID, baseUrl = "http://localhost:18300").status?.confirmed)
+        assertEquals("http://localhost:18300/tx/$TXID", api.lastUrl)
+        assertEquals(false, client.outspend(TXID, 1, baseUrl = "http://localhost:18300").spent)
+        assertEquals("http://localhost:18300/tx/$TXID/outspend/1", api.lastUrl)
+        // A block that is not named proves nothing, and neither does what a service says about another transaction.
+        for (malformed in listOf(BitcoinEsploraTransaction(TXID, BitcoinEsploraTxStatus(true)),
+            BitcoinEsploraTransaction("22".repeat(32), BitcoinEsploraTxStatus(false)))) {
+            val service = object : BitcoinIndexerApi by api { override suspend fun getTransaction(url: String) = malformed }
+            assertEquals(BitcoinTransactionLook(null, absent = 0, unanswered = 2), RetrofitBitcoinIndexerClient(service).lookUpTransaction(TXID))
         }
-        assertThrows(IllegalArgumentException::class.java) { runBlocking { RetrofitBitcoinIndexerClient(malformed).transactionStatus(TXID) } }
-        assertThrows(IllegalArgumentException::class.java) { runBlocking { client.transactionStatus("../other") } }
+        assertThrows(IllegalArgumentException::class.java) { runBlocking { client.lookUpTransaction("../other") } }
         Unit
     }
 
+    @Test
+    fun `every service is asked for a transaction until one has it and only the answer that names it as not found is an absence`() = runBlocking {
+        val asked = mutableListOf<String>()
+        suspend fun look(vararg replies: () -> BitcoinEsploraTransaction): BitcoinTransactionLook {
+            asked.clear()
+            val remaining = replies.iterator()
+            val service = object : BitcoinIndexerApi by FakeBitcoinIndexerApi() {
+                override suspend fun getTransaction(url: String) = remaining.next()().also { asked += url }
+            }
+            return RetrofitBitcoinIndexerClient(service).lookUpTransaction(TXID)
+        }
+        fun http(code: Int, text: String): () -> BitcoinEsploraTransaction = { throw HttpException(Response.error<String>(code, text.toResponseBody(null))) }
+        val absent = http(404, "Transaction not found")
+        val listed = { BitcoinEsploraTransaction(TXID, BitcoinEsploraTxStatus(false)) }
+
+        assertEquals(BitcoinTransactionLook(null, absent = 2), look(absent, absent))
+        assertEquals(BitcoinTransactionLook(BitcoinEsploraTxStatus(false), absent = 1), look(absent, listed))
+        assertEquals(BitcoinTransactionLook(BitcoinEsploraTxStatus(false)), look(listed))
+        assertEquals(listOf("https://blockstream.info/api/tx/$TXID"), asked)
+        for (silence in listOf(http(404, ""), http(404, "<html>Not Found</html>"), http(400, "Transaction not found"), http(500, "Transaction not found"),
+            http(429, ""), { throw java.net.SocketTimeoutException("timeout") }, { throw IllegalStateException("unreadable") })) {
+            assertEquals(BitcoinTransactionLook(null, absent = 1, unanswered = 1), look(absent, silence))
+            assertEquals(BitcoinTransactionLook(null, absent = 1, unanswered = 1), look(silence, absent))
+            assertEquals(BitcoinTransactionLook(BitcoinEsploraTxStatus(false), unanswered = 1), look(silence, listed))
+        }
+        val left = { throw kotlinx.coroutines.CancellationException("left") }
+        assertTrue(runCatching { look(left) }.exceptionOrNull() is kotlinx.coroutines.CancellationException)
+    }
 
     @Test
     fun `default providers fail over once then stay on the healthy endpoint`() = runBlocking {
@@ -138,9 +176,14 @@ class BitcoinIndexerClientTest {
         var lastRequestBody: RequestBody? = null
             private set
 
-        override suspend fun getTransactionStatus(url: String): BitcoinEsploraTxStatus {
+        override suspend fun getTransaction(url: String): BitcoinEsploraTransaction {
             lastUrl = url
-            return BitcoinEsploraTxStatus(true, TXID, 1, 1234)
+            return BitcoinEsploraTransaction(TXID, BitcoinEsploraTxStatus(true, TXID, 1, 1234))
+        }
+
+        override suspend fun getOutspend(url: String): BitcoinEsploraOutspend {
+            lastUrl = url
+            return BitcoinEsploraOutspend(false)
         }
 
         override suspend fun getAddress(url: String): BitcoinEsploraAddress {

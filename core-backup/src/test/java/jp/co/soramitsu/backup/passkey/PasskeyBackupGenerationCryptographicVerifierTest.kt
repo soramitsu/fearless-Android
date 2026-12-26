@@ -15,9 +15,7 @@ class PasskeyBackupGenerationCryptographicVerifierTest {
     private val wallet = PasskeyBackupExpectedWalletIdentity(
         "wallet-1234", "wallet-001", PasskeyBackupGenerationFormat.sha256("original-public-identity".toByteArray())
     )
-    private val metadata = PasskeyBackupEnvelopeMetadata(
-        wallet.storageKey, wallet.walletId, "selected@example.com", 1_767_225_600_000L
-    )
+    private val metadata = PasskeyBackupGenerationEnvelopeMetadata(wallet.storageKey, wallet.walletId, 1_767_225_600_000L)
     private val plaintext = "synthetic-original-wallet-material".toByteArray()
     private val backupKey = ByteArray(32) { 0x46 }
     private val prfOutput = ByteArray(32) { 0x47 }
@@ -55,21 +53,24 @@ class PasskeyBackupGenerationCryptographicVerifierTest {
         )
         assertFailure { verifier.verify(generation, identifier(4), prfOutput, wallet) }
         assertFailure { verifier.verify(generation, credential, ByteArray(32) { 0x48 }, wallet) }
-        assertFailure {
-            verifier.verify(
-                generation, credential, prfOutput,
-                PasskeyBackupExpectedWalletIdentity("wallet-9999", wallet.walletId, wallet.publicIdentitySha256)
+        for (wrongWallet in listOf(
+            PasskeyBackupExpectedWalletIdentity("wallet-9999", wallet.walletId, wallet.publicIdentitySha256),
+            PasskeyBackupExpectedWalletIdentity(wallet.storageKey, "wallet-009", wallet.publicIdentitySha256)
+        )) {
+            assertFailure { verifier.verify(generation, credential, prfOutput, wrongWallet) }
+            // A reader whose head names another wallet decodes the same bytes, and still cannot open them.
+            val encoded = PasskeyBackupGenerationFormat.encode(generation)
+            val reread = PasskeyBackupGenerationFormat.decode(
+                encoded, generation.context, PasskeyBackupGenerationFormat.sha256(encoded), wrongWallet
             )
+            assertFailure { verifier.verify(reread, credential, prfOutput, wrongWallet) }
         }
         val ciphertext = generation.envelope.encryptedPayload.also {
             it[it.lastIndex] = (it.last().toInt() xor 1).toByte()
         }
         val tampered = PasskeyBackupGeneration(
             generation.context,
-            PasskeyBackupEncryptedPayload(
-                metadata.storageKey, metadata.walletId, metadata.accountName,
-                metadata.createdAtMillis, ciphertext
-            ),
+            PasskeyBackupGenerationEnvelope(metadata, ciphertext),
             generation.wrappers
         )
         assertFailure { verifier.verify(tampered, credential, prfOutput, wallet) }
@@ -133,10 +134,7 @@ class PasskeyBackupGenerationCryptographicVerifierTest {
             PasskeyBackupGenerationFormat.storageAccountBinding("google-subject-123")
         )
         val encrypted = AesGcmPasskeyBackupEnvelopeCryptography().encrypt(plaintext, metadata, backupKey)
-        val envelope = PasskeyBackupEncryptedPayload(
-            metadata.storageKey, metadata.walletId, metadata.accountName,
-            metadata.createdAtMillis, encrypted
-        )
+        val envelope = PasskeyBackupGenerationEnvelope(metadata, encrypted)
         val wrapperContext = PasskeyBackupKeyWrapperContext(owner, credential, context.keyEpoch, metadata)
         val keyWrapper = PasskeyBackupCredentialKeyWrapper()
         val wrapper = keyWrapper.wrap(backupKey, prfOutput, keyWrapper.newPrfSalt(), wrapperContext)

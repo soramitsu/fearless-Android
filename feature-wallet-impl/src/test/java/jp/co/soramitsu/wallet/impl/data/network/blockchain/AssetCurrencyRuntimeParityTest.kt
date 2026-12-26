@@ -172,7 +172,7 @@ class AssetCurrencyRuntimeParityTest {
                 value.string("balanceKey")!! to tokensAccount(free = VAL_FREE, frozen = VAL_FROZEN)
             )
         )
-        val source = WssSubstrateSource(mockk<RpcCalls>(), storage, mockk<ExtrinsicService>())
+        val source = WssSubstrateSource(mockk<RpcCalls>(), storage, mockk<ExtrinsicService>(), mockk())
         val xorAsset = live.chain.assets.single { it.id == xor.assetId() }
         val valAsset = live.chain.assets.single { it.id == value.assetId() }
 
@@ -243,7 +243,7 @@ class AssetCurrencyRuntimeParityTest {
         )
         assertEquals(BigInteger.ONE, transfer.amountInPlanks)
 
-        WssSubstrateSource(mockk<RpcCalls>(), mockk<StorageDataSource>(), extrinsicService)
+        WssSubstrateSource(mockk<RpcCalls>(), mockk<StorageDataSource>(), extrinsicService, mockk())
             .getTransferFee(live.chain, transfer, additional = null, batchAll = false)
 
         val builder = ExtrinsicBuilder(

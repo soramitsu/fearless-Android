@@ -69,7 +69,11 @@ class UniversalWalletV2VectorsTest {
 
             val taira = iroha.getAsJsonObject("taira")
             val nexus = iroha.getAsJsonObject("nexus")
-            assertEquals(taira["canonicalHex"].asString, nexus["canonicalHex"].asString)
+            // One key, and one account ID per data model: that of data model 5 commits to the key, that of 4 holds it.
+            assertEquals(taira["publicKeyHex"].asString, nexus["publicKeyHex"].asString)
+            assertEquals("0x02000120" + nexus["publicKeyHex"].asString, nexus["canonicalHex"].asString)
+            val keyed = if (tairaCommits) taira.getAsJsonObject("retired") else taira
+            assertEquals(nexus["canonicalHex"].asString, keyed["canonicalHex"].asString)
             assertEquals(369, taira["chainDiscriminant"].asInt)
             assertEquals(753, nexus["chainDiscriminant"].asInt)
             assertTrue(taira["i105"].asString.startsWith("test"))
@@ -134,17 +138,20 @@ class UniversalWalletV2VectorsTest {
         assertFalse(UniversalWalletRegistry.solanaDevnet.enabledByDefault)
 
         assertEquals("taira-testnet", UniversalWalletRegistry.taira.id)
-        assertEquals("iroha3-taira", UniversalWalletRegistry.taira.chainId)
+        assertEquals("fc56984b-2be7-431d-840e-21514d1883f0", UniversalWalletRegistry.taira.chainId)
         assertEquals(369, UniversalWalletRegistry.taira.chainDiscriminant)
         assertEquals("https://taira.sora.org", UniversalWalletRegistry.taira.toriiBaseUrl)
-        assertEquals("/v1/mcp", UniversalWalletRegistry.taira.mcpPath)
+        // What GET /v1/accounts/capabilities and /v1/node/capabilities answered on 2026-12-25. They change together.
+        assertEquals(
+            "hash:4978D0BD15FC32B834672B27BBD8A03653B1DF060A1EEE7E9374D29AF3886D91#6774" to 4,
+            UniversalWalletRegistry.taira.networkId to UniversalWalletRegistry.taira.dataModel.version
+        )
         assertTrue(UniversalWalletRegistry.taira.enabledByDefault)
 
         assertEquals("sora-nexus-mainnet", UniversalWalletRegistry.nexus.id)
         assertEquals("sora:nexus:global", UniversalWalletRegistry.nexus.chainId)
         assertEquals(753, UniversalWalletRegistry.nexus.chainDiscriminant)
         assertEquals("https://minamoto.sora.org", UniversalWalletRegistry.nexus.toriiBaseUrl)
-        assertEquals("/v1/mcp", UniversalWalletRegistry.nexus.mcpPath)
         assertFalse(UniversalWalletRegistry.nexus.enabledByDefault)
     }
 
@@ -164,8 +171,8 @@ class UniversalWalletV2VectorsTest {
     }
 
     private fun loadFixture(): JsonObject {
-        val stream = javaClass.classLoader?.getResourceAsStream("universal-wallet-v2-vectors.json")
-            ?: error("universal-wallet-v2-vectors.json is missing from test resources")
+        val file = walletVectorFile("universal-wallet-v2-vectors")
+        val stream = javaClass.classLoader?.getResourceAsStream(file) ?: error("$file is missing from test resources")
 
         return stream.use {
             JsonParser.parseReader(InputStreamReader(it)).asJsonObject
@@ -209,7 +216,7 @@ class UniversalWalletV2VectorsTest {
         listOf("taira", "nexus").forEach { network ->
             val address = iroha.getAsJsonObject(network)
             assertHex(address["publicKeyHex"].asString, 32)
-            assertTrue(address["canonicalHex"].asString.startsWith("0x02000120"))
+            assertTrue(address["canonicalHex"].asString.startsWith(if (network == "taira" && tairaCommits) "0x0401" else "0x02000120"))
             assertTrue(address["i105"].asString.isNotBlank())
         }
     }
