@@ -30,6 +30,7 @@ class BuyMixinProvider(
         chainAsset: Asset,
         accountAddress: String
     ) {
+        if (provider !in buyTokenRegistry.availableProviders(chainAsset)) return
         val payload = IntegrationPayload(
             provider = provider,
             chainAsset = chainAsset,
@@ -45,7 +46,11 @@ class BuyMixinProvider(
 
         when {
             asset == null -> throw IllegalArgumentException("No asset found with id = $chainAssetId for chain $chainId")
-            availableProviders.isEmpty() -> throw IllegalArgumentException("No provider found for ${asset.symbol}")
+            availableProviders.isEmpty() -> {
+                // A registered seller's offer can expire while the asset details screen is open.
+                if (buyTokenRegistry.availableProviders.any { it.name.lowercase() in asset.purchaseProviders.orEmpty() }) return
+                throw IllegalArgumentException("No provider found for ${asset.symbol}")
+            }
             availableProviders.size == 1 -> providerChosen(availableProviders.first(), asset, accountAddress)
             else -> showProviderChooserEvent.value = Event(ProviderChooserPayload(availableProviders, asset, accountAddress))
         }

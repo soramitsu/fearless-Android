@@ -129,8 +129,9 @@ provider_path="feature-wallet-impl/src/main/java/jp/co/soramitsu/wallet/impl/dat
 provider_sha256="$(hash_stdin < "$ROOT/$provider_path")"
 # Re-pinned for coverage bug #17 (1251c180c): the redirect may also be exactly ExternalProvider.REDIRECT_URL_BASE
 # (fearless://buy-success). The widget URL stays unsigned, with the publishable key only and no walletAddress.
+# Re-pinned for the EEA purchase check before checkout. The URL builder and key handling are unchanged.
 [[ "$provider_sha256" == \
-  "ab74ee7743d2a2eb8c73d1fe63d16c11e68d335f3134ac91e05b4d115716a379" ]] ||
+  "771555d969751462c06ac99e243fceab29f6223b1721bdbaa633d80a2aa3f4d9" ]] ||
   fail "$provider_path differs from the reviewed publishable-key/manual-wallet implementation."
 # Re-pinned for FPBKGEN2 (05b432b9d): the record no longer stores its context, and the HKDF info and AAD domains are v2.
 # HMAC still derives only the passkey key-encryption key.

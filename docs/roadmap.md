@@ -2,6 +2,10 @@
 
 The policy script pins the MoonPay-only list and its key check in `provideBuyTokenIntegration`. The build step of `android-release.yml` does not pass `MOONPAY_PRODUCTION_PUBLIC_KEY`, so it now stops there; pass the live key (`pk_live_...`) if that workflow is used again, as every other way of building a release must. Run `bash scripts/test-android-release-moonpay-key.sh` with the other release guard tests.
 
+## MoonPay country eligibility
+
+When a verified country source becomes available, pass its current ISO 3166-1 alpha-2 code to `MoonPayProvider.trustedCountryCode` through the wallet module. Verify USDT and PYUSD in the Buy picker and at checkout for an EEA account, a non-EEA account and an unknown region. Check that a change of country while the address sheet is open prevents a newly restricted purchase.
+
 ## Coinbase in Buy — 24 December 2026
 
 Coinbase needs a Fearless server that requests a `sessionToken` for each purchase with the Coinbase credentials and the user's address. When it exists, add the token to the link in `CoinbaseProvider`, register the provider in `provideBuyTokenIntegration`, pin the new list in the policy script, and check on a device that KSM and ETH reach a quote.

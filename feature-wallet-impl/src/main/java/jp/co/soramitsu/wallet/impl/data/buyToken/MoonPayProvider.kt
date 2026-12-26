@@ -1,6 +1,9 @@
 package jp.co.soramitsu.wallet.impl.data.buyToken
 
 import android.content.Context
+import java.time.Clock
+import java.time.Instant
+import java.util.Locale
 import jp.co.soramitsu.common.utils.showBrowser
 import jp.co.soramitsu.common.utils.toHexColor
 import jp.co.soramitsu.common.utils.urlEncoded
@@ -10,24 +13,41 @@ import jp.co.soramitsu.wallet.impl.domain.model.BuyTokenRegistry
 
 class MoonPayProvider(
     private val host: String,
-    private val publicKey: String
+    private val publicKey: String,
+    private val clock: Clock = Clock.systemUTC(),
+    // Only a verified ISO 3166-1 alpha-2 country belongs here. Android has no such source today.
+    private val trustedCountryCode: () -> String? = { null }
 ) : ExternalProvider {
 
     override val name: String = "Moonpay"
 
     override val icon: Int = R.drawable.ic_moonpay
 
-    override fun createIntegrator(chainAsset: Asset, address: String): BuyTokenRegistry.Integrator<Context> {
-        return MoonPayIntegrator(host, publicKey, chainAsset)
+    internal enum class BuyAvailability { AVAILABLE, EEA_RESTRICTED, UNKNOWN_REGION }
+
+    internal fun buyAvailability(symbol: String): BuyAvailability {
+        if (symbol.trim().uppercase() !in RESTRICTED_SYMBOLS || clock.instant() < EEA_BUY_CUTOFF) {
+            return BuyAvailability.AVAILABLE
+        }
+        return when (trustedCountryCode()?.trim()?.uppercase()) {
+            in EEA_COUNTRIES -> BuyAvailability.EEA_RESTRICTED
+            in ISO_COUNTRIES -> BuyAvailability.AVAILABLE
+            else -> BuyAvailability.UNKNOWN_REGION
+        }
     }
 
-    class MoonPayIntegrator(
-        private val host: String,
-        private val publicKey: String,
-        private val tokenType: Asset
-    ) : BuyTokenRegistry.Integrator<Context> {
+    override fun isTokenSupported(chainAsset: Asset) =
+        super.isTokenSupported(chainAsset) && buyAvailability(chainAsset.symbol) != BuyAvailability.EEA_RESTRICTED
+
+    override fun createIntegrator(chainAsset: Asset, address: String): BuyTokenRegistry.Integrator<Context> {
+        return MoonPayIntegrator(chainAsset)
+    }
+
+    inner class MoonPayIntegrator internal constructor(private val tokenType: Asset) : BuyTokenRegistry.Integrator<Context> {
 
         override fun integrate(using: Context) {
+            // The user may have opened the address sheet before the cutoff.
+            if (!isTokenSupported(tokenType)) return
             using.showBrowser(createPurchaseLink(using))
         }
 
@@ -44,6 +64,15 @@ class MoonPayProvider(
         }
     }
 }
+
+private val EEA_BUY_CUTOFF = Instant.parse("2027-01-08T00:00:00Z")
+private val RESTRICTED_SYMBOLS = setOf("USDT", "PYUSD")
+private val ISO_COUNTRIES = Locale.getISOCountries().toSet()
+private val EEA_COUNTRIES = setOf(
+    "AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR",
+    "DE", "GR", "HU", "IS", "IE", "IT", "LV", "LI", "LT", "LU",
+    "MT", "NL", "NO", "PL", "PT", "RO", "SK", "SI", "ES", "SE"
+)
 
 private val MOONPAY_ALLOWED_HOSTS = setOf("buy-sandbox.moonpay.com", "buy.moonpay.com")
 private val MOONPAY_COLOR = Regex("^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$")

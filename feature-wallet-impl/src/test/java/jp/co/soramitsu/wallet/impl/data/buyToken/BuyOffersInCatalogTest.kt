@@ -8,6 +8,9 @@ import com.google.gson.JsonParser
 import io.mockk.coEvery
 import io.mockk.mockk
 import java.io.File
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
 import jp.co.soramitsu.core.models.Asset
 import jp.co.soramitsu.feature_wallet_impl.BuildConfig
 import jp.co.soramitsu.runtime.multiNetwork.ChainRegistry
@@ -77,6 +80,25 @@ class BuyOffersInCatalogTest {
                 .add("purchaseProviders", JsonArray().apply { sellers.forEach { add(it) } })
         }
         return assetsOf(network).single { it.symbol.lowercase() == "dot" }
+    }
+
+    @Test
+    fun `bundled USDT offers and stale choices stop when the country becomes known to be in the EEA`(): Unit = runBlocking {
+        val clock = Clock.fixed(Instant.parse("2027-01-08T00:00:00Z"), ZoneOffset.UTC)
+        val assets = assetsWithASeller(bundled).filter { it.symbol.equals("usdt", ignoreCase = true) && "Moonpay" in offers(it) }
+        assertTrue(assets.isNotEmpty())
+        for (asset in assets) {
+            var country: String? = null
+            val provider = MoonPayProvider("buy.moonpay.com", "pk_test", clock) { country }
+            val mixin = mixinFor(asset, BuyTokenRegistry(listOf(provider)))
+            assertTrue(mixin.isBuyEnabled(asset.chainId, asset.id))
+            country = "NO"
+            assertFalse(mixin.isBuyEnabled(asset.chainId, asset.id))
+            mixin.buyClicked(asset.chainId, asset.id, ADDRESS)
+            mixin.providerChosen(provider, asset, ADDRESS)
+            assertNull(mixin.integrateWithBuyProviderEvent.value)
+            assertNull(mixin.showProviderChooserEvent.value)
+        }
     }
 
     @Test

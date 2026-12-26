@@ -1931,6 +1931,7 @@
   <string name="iroha_connect_action_cannot_sign">Esta carteira não pode assinar por esta conta.</string>
   <string name="iroha_connect_action_unavailable">Esta solicitação não está mais disponível.</string>
   <string name="wallet_buy_address_title">Comprar %1$s com %2$s</string>
+  <string name="wallet_buy_moonpay_eea_notice">A MoonPay não permite comprar %1$s no Espaço Econômico Europeu (EEE).</string>
   <string name="wallet_buy_address_message">%1$s vai perguntar para onde enviar seus %2$s. Copie seu endereço e cole-o lá:\n\n%3$s</string>
   <string name="wallet_buy_address_continue">Copiar endereço e continuar</string>
 </resources>

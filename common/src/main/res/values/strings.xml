@@ -1806,6 +1806,7 @@
   <string name="iroha_connect_action_cannot_sign">This wallet cannot sign for this account.</string>
   <string name="iroha_connect_action_unavailable">This request is no longer available.</string>
   <string name="wallet_buy_address_title">Buy %1$s with %2$s</string>
+  <string name="wallet_buy_moonpay_eea_notice">MoonPay does not support buying %1$s in the European Economic Area (EEA).</string>
   <string name="wallet_buy_address_message">%1$s will ask where to send your %2$s. Copy your address and paste it there:\n\n%3$s</string>
   <string name="wallet_buy_address_continue">Copy address and continue</string>
 </resources>

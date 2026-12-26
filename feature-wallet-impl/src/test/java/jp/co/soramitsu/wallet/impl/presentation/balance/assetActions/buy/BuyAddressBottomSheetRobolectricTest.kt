@@ -3,6 +3,9 @@ package jp.co.soramitsu.wallet.impl.presentation.balance.assetActions.buy
 import android.content.ClipboardManager
 import android.widget.TextView
 import androidx.fragment.app.FragmentActivity
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
 import jp.co.soramitsu.common.view.PrimaryButton
 import jp.co.soramitsu.common.view.bottomSheet.AlertBottomSheet
 import jp.co.soramitsu.feature_wallet_impl.R
@@ -75,10 +78,34 @@ class BuyAddressBottomSheetRobolectricTest {
         assertEquals("アドレスをコピーして続ける", activity.getString(R.string.wallet_buy_address_continue))
     }
 
-    private fun show(): AlertBottomSheet {
+    @Test
+    fun unknownRegionShowsNoticeAndStillAllowsCheckout() {
+        val sheet = show("usdt")
+        val message = sheet.findViewById<TextView>(CommonR.id.alertMessage)!!.text.toString()
+        assertTrue(message.startsWith("MoonPay does not support buying USDT in the European Economic Area (EEA)."))
+        assertTrue(message.endsWith(ADDRESS))
+        sheet.findViewById<PrimaryButton>(CommonR.id.alertConfirmButton)!!.performClick()
+        assertEquals(listOf<String?>(ADDRESS), copiedWhenOpened)
+    }
+
+    @Test
+    @Config(qualifiers = "ja")
+    fun aNewlyRestrictedRegionStopsAnOpenSheetBeforeCopyingTheAddress() {
+        var country: String? = null
+        val sheet = show("PYUSD") { country }
+        val message = sheet.findViewById<TextView>(CommonR.id.alertMessage)!!.text.toString()
+        assertTrue(message.startsWith("欧州経済領域（EEA）では、MoonPayでPYUSDを購入できません。"))
+        country = "LI"
+        sheet.findViewById<PrimaryButton>(CommonR.id.alertConfirmButton)!!.performClick()
+        assertTrue(copiedWhenOpened.isEmpty())
+        assertNull(clipboard.primaryClip)
+    }
+
+    private fun show(symbol: String = "dot", country: () -> String? = { null }): AlertBottomSheet {
+        val clock = Clock.fixed(Instant.parse("2027-01-08T00:00:00Z"), ZoneOffset.UTC)
         val payload = BuyMixin.IntegrationPayload(
-            provider = MoonPayProvider(host = "buy.moonpay.com", publicKey = "pk_test"),
-            chainAsset = WalletTestModels.asset(id = "dot", symbol = "dot"),
+            provider = MoonPayProvider("buy.moonpay.com", "pk_test", clock, country),
+            chainAsset = WalletTestModels.asset(id = symbol, symbol = symbol),
             address = ADDRESS
         )
         val sheet = buyAddressSheet(activity, payload) { copiedWhenOpened += clipboard.primaryClip?.getItemAt(0)?.text?.toString() }

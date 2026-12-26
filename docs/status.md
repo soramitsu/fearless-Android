@@ -3,6 +3,12 @@
 [Build 246](releases/4.3.11.md#build-246) includes the Taira, bridge, Buy and QR changes below.
 Build 245 reached Open testing on 24 December. Room remains at version 84.
 
+## MoonPay purchases in the EEA from 8 January 2027
+
+From 00:00 UTC on 8 January, a verified EEA country removes MoonPay from Buy for USDT and PYUSD, including checkout from a previously opened screen. Android currently has no verified country source. In that case the address sheet explains the EEA restriction and MoonPay determines eligibility at checkout. The wallet never infers residence from language or currency. Other providers and wallet transfers are unchanged.
+
+The bundled catalog lists MoonPay for Ethereum and Polygon USDT. The production v13 catalog currently offers MoonPay only for DOT. Neither catalog lists PYUSD.
+
 ## Android Buy without a MoonPay key — 25 December 2026
 
 A build without a MoonPay key closed itself when the user chose "Copy address and continue" ("Invalid MoonPay public key"). The build reads both keys as optional, and a local debug build has none. `WalletFeatureModule` now registers MoonPay only when the build has its key. Without one the app offers no Buy, as for any provider that is not registered: Buy on Home lists nothing, no token has a Buy button, and the address sheet does not appear.

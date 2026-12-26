@@ -2,6 +2,9 @@ package jp.co.soramitsu.wallet.impl.data.buyToken
 
 import android.content.ContextWrapper
 import android.content.Intent
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
 import jp.co.soramitsu.wallet.impl.WalletTestModels
 import jp.co.soramitsu.wallet.impl.domain.model.BuyTokenRegistry
 import org.junit.Assert.assertEquals
@@ -78,6 +81,22 @@ class BuyTokenProvidersCoverageTest {
 
         assertTrue(provider.isTokenSupported(asset))
         assertTrue(provider.createIntegrator(asset, ADDRESS) is MoonPayProvider.MoonPayIntegrator)
+    }
+
+    @Test
+    fun `moonpay checks the current region immediately before opening the browser`() {
+        val context = RecordingContext()
+        val clock = Clock.fixed(Instant.parse("2027-01-08T00:00:00Z"), ZoneOffset.UTC)
+        var country: String? = null
+        val provider = MoonPayProvider("buy.moonpay.com", "pk_test", clock) { country }
+        val asset = dot.copy(symbol = "PyUSD", purchaseProviders = listOf("moonpay"))
+        val integrator = provider.createIntegrator(asset, ADDRESS)
+        country = "DE"
+        integrator.integrate(context)
+        assertTrue(context.started.isEmpty())
+        country = null
+        integrator.integrate(context)
+        assertEquals("PyUSD", context.started.single().data?.getQueryParameter("currencyCode"))
     }
 
     @Test
