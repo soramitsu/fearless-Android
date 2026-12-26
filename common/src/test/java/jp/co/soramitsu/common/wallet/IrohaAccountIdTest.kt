@@ -206,21 +206,23 @@ class IrohaAccountIdTest {
     }
 
     @Test
-    fun `reads Taira only in data model 5 when it is pinned to it`() {
-        assumeTairaCommits()
-        val retired = IrohaAddressCodec.encode(LIVE_KEY, taira, IrohaDataModel.KEYED)
+    fun `reads Taira addresses only in its pinned data model`() {
+        val keyed = IrohaAddressCodec.encode(LIVE_KEY, taira, IrohaDataModel.KEYED)
+        val current = if (tairaCommits) LIVE_ADDRESS else keyed
+        val other = if (tairaCommits) keyed else LIVE_ADDRESS
         val main = IrohaAddressCodec.encode(LIVE_KEY, nexus)
         val newer = IrohaAddressCodec.encode(LIVE_KEY, nexus, IrohaDataModel.COMMITTED)
         assertTrue(LIVE_ADDRESS.startsWith("testQ"))
         assertTrue(main.startsWith("sorau\uff9b1"))
-        assertEquals("ERR_INVALID_NORM_VERSION", errorOf { IrohaAddressCodec.parse(retired, taira) })
+        assertEquals(current, IrohaAddressCodec.parse(current, taira).i105)
+        assertEquals("ERR_INVALID_NORM_VERSION", errorOf { IrohaAddressCodec.parse(other, taira) })
         assertEquals("ERR_INVALID_NORM_VERSION", errorOf { IrohaAddressCodec.parse(newer, nexus) })
         listOf(main, newer).forEach { address ->
             assertEquals("ERR_UNEXPECTED_NETWORK_PREFIX", errorOf { IrohaAddressCodec.parse(address, taira) })
         }
 
         assertEquals(newer, IrohaAddressCodec.committedAddress(main))
-        assertEquals(LIVE_ADDRESS, IrohaAddressCodec.committedAddress(retired))
+        assertEquals(LIVE_ADDRESS, IrohaAddressCodec.committedAddress(keyed))
         assertNotEquals("one network's address never names another's account", LIVE_ADDRESS, IrohaAddressCodec.committedAddress(main))
         listOf(main, LIVE_ADDRESS.dropLast(1) + "2", "", "0x0401").forEach { assertNull(IrohaAddressCodec.format(it, taira)) }
     }
@@ -241,16 +243,15 @@ class IrohaAccountIdTest {
     }
 
     @Test
-    fun `says why a payment to an address of data model 5 is refused`() {
-        assumeTairaCommits()
-        val retired = IrohaAddressCodec.encode(LIVE_KEY, taira, IrohaDataModel.KEYED)
+    fun `distinguishes unsupported recipients from addresses of another data model`() {
+        val keyed = IrohaAddressCodec.encode(LIVE_KEY, taira, IrohaDataModel.KEYED)
         val main = IrohaAddressCodec.encode(LIVE_KEY, nexus)
         val newer = IrohaAddressCodec.encode(LIVE_KEY, nexus, IrohaDataModel.COMMITTED)
-        assertNull(IrohaAddressCodec.recipientProblem(LIVE_ADDRESS, taira))
+        assertEquals(if (tairaCommits) null else RecipientProblem.NEWER, IrohaAddressCodec.recipientProblem(LIVE_ADDRESS, taira))
         assertNull(IrohaAddressCodec.recipientProblem(main, nexus))
-        assertEquals(RecipientProblem.RETIRED, IrohaAddressCodec.recipientProblem(retired, taira))
+        assertEquals(if (tairaCommits) RecipientProblem.RETIRED else null, IrohaAddressCodec.recipientProblem(keyed, taira))
         assertEquals(RecipientProblem.NEWER, IrohaAddressCodec.recipientProblem(newer, nexus))
-        listOf(main to taira, LIVE_ADDRESS to nexus, retired.dropLast(1) + "1" to taira, "not an address" to taira, LIVE_ADDRESS to 0)
+        listOf(main to taira, LIVE_ADDRESS to nexus, keyed.dropLast(1) + "1" to taira, "not an address" to taira, LIVE_ADDRESS to 0)
             .forEach { (address, network) ->
                 assertEquals(RecipientProblem.INVALID, IrohaAddressCodec.recipientProblem(address, network))
             }
@@ -260,7 +261,8 @@ class IrohaAccountIdTest {
             .also { assertTrue(it.size >= 3) }
             .forEach {
                 val address = it.getAsJsonObject("i105").text("test")
-                assertEquals(it.text("case_id"), RecipientProblem.UNSUPPORTED, IrohaAddressCodec.recipientProblem(address, taira))
+                val problem = if (tairaCommits) RecipientProblem.UNSUPPORTED else RecipientProblem.NEWER
+                assertEquals(it.text("case_id"), problem, IrohaAddressCodec.recipientProblem(address, taira))
             }
     }
 
