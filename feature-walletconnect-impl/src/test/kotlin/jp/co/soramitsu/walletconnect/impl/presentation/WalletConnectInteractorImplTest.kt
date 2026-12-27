@@ -739,6 +739,17 @@ class WalletConnectInteractorImplTest {
     }
 
     @Test
+    fun `a restored request cannot use a key on a blocked session`() {
+        val address = approveEvmAccount()
+        val active = requireNotNull(sessionClient.activeSession)
+        val request = typedData(id = 61, address = address, chainId = "1")
+        sessionClient.activeSession = active.copy(requiresReconnect = true)
+        assertTrue(sign(ethereumChain, request).signError is WalletConnectRequestRejectedException)
+        coVerify(exactly = 0) { keypairProvider.getKeypairFor(any(), any()) }
+        assertTrue(sessionClient.responses.single() is WalletConnectResponse.Error)
+    }
+
+    @Test
     fun `paused polkadot signing refuses the request before any key is read and leaves EVM requests alone`() {
         featureToggles.rememberRemoteVetoes(FeatureToggleConfig(polkadotDappSigningEnabled = false))
         val keypair = SubstrateKeypairFactory.generate(EncryptionType.ED25519, seed(1))

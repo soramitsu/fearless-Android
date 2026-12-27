@@ -29,38 +29,29 @@ internal object WcPayloads {
         )
     }
 
-    /**
-     * Proposal namespaces, normalized: a namespace keyed by a CAIP-2 chain (`eip155:1`) becomes
-     * namespace `eip155` with that chain, merged with any other entry of the namespace.
-     */
+    /** Keep chain keys distinct. Merging their method lists here would grant each chain the others' methods. */
     fun proposalNamespaces(element: JsonElement?): Map<String, WcStoredProposalNamespace> {
         if (element == null || element is JsonNull) return emptyMap()
         val namespaces = element as? JsonObject ?: invalid("Malformed namespaces")
         if (namespaces.size > WcLimits.MAX_NAMESPACES) refuse(WcErrors.LIMIT_EXCEEDED, "Too many namespaces")
-        val merged = LinkedHashMap<String, WcStoredProposalNamespace>()
-        for ((key, value) in namespaces) {
-            val (namespaceKey, entry) = proposalNamespace(key, value)
-            val previous = merged[namespaceKey]
-            merged[namespaceKey] = WcStoredProposalNamespace(
-                chains = (previous?.chains.orEmpty() + entry.chains.orEmpty()).distinct(),
-                methods = (previous?.methods.orEmpty() + entry.methods).distinct(),
-                events = (previous?.events.orEmpty() + entry.events).distinct()
-            )
-        }
-        if (merged.values.any { it.chains.orEmpty().size > WcLimits.MAX_CHAINS_PER_NAMESPACE }) {
+        val parsed = namespaces.mapValues { (key, value) -> proposalNamespace(key, value) }
+        val byFamily = parsed.values.flatMap { it.chains.orEmpty() }.distinct().groupBy { it.substringBefore(':') }
+        if (byFamily.values.any { it.size > WcLimits.MAX_CHAINS_PER_NAMESPACE }) {
             refuse(WcErrors.LIMIT_EXCEEDED, "Too many chains")
         }
-        return merged
+        return parsed
     }
 
-    // One entry of the proposal's namespaces and the namespace it belongs to.
-    private fun proposalNamespace(key: String, value: JsonElement): Pair<String, WcStoredProposalNamespace> {
+    private fun proposalNamespace(key: String, value: JsonElement): WcStoredProposalNamespace {
         val namespace = value as? JsonObject ?: invalid("Malformed namespace")
         val isChainKey = key.contains(':')
         val isValidKey = if (isChainKey) WcLimits.isCaip2(key) else WcLimits.isNamespaceKey(key)
         if (!isValidKey) refuse(WcErrors.UNSUPPORTED_NAMESPACE_KEY, "Unsupported namespace key.")
         val namespaceKey = key.substringBefore(':')
         val chains = if (isChainKey) {
+            if ("chains" in namespace && namespace["chains"].stringList(1) != listOf(key)) {
+                refuse(WcErrors.UNSUPPORTED_CHAINS, "Conflicting chain key and list.")
+            }
             listOf(key)
         } else {
             namespace["chains"].stringList(WcLimits.MAX_CHAINS_PER_NAMESPACE) ?: refuse(WcErrors.UNSUPPORTED_CHAINS, "Unsupported chains.")
@@ -70,7 +61,7 @@ internal object WcPayloads {
         }
         val methods = names(namespace["methods"], WcLimits.MAX_METHODS_PER_NAMESPACE, WcErrors.UNSUPPORTED_METHODS)
         val events = names(namespace["events"], WcLimits.MAX_EVENTS_PER_NAMESPACE, WcErrors.INVALID_EVENT)
-        return namespaceKey to WcStoredProposalNamespace(chains = chains, methods = methods, events = events)
+        return WcStoredProposalNamespace(chains = chains, methods = methods, events = events)
     }
 
     private fun names(
@@ -100,30 +91,79 @@ internal object WcPayloads {
 
     private fun strings(values: List<String>) = buildJsonArray { values.forEach { add(JsonPrimitive(it)) } }
 
-    /**
-     * Checks the namespaces the wallet is about to approve: every namespace, chain, method and event
-     * was proposed, and every account is a CAIP-10 account on an approved chain.
-     */
+    private fun scopesFor(
+        chain: String,
+        required: Map<String, WcStoredProposalNamespace>,
+        optional: Map<String, WcStoredProposalNamespace>
+    ): List<WcStoredProposalNamespace> {
+        val family = chain.substringBefore(':')
+        return listOfNotNull(
+            required[family]?.takeIf { chain in it.chains.orEmpty() },
+            optional[family]?.takeIf { chain in it.chains.orEmpty() },
+            required[chain]?.takeIf { it.chains == null || it.chains == listOf(chain) },
+            optional[chain]?.takeIf { it.chains == null || it.chains == listOf(chain) }
+        )
+    }
+
+    /** Check approval and updates against the original methods on every chain in each grant. */
     fun checkApproval(proposal: WcStoredProposal, namespaces: Map<String, WcStoredSessionNamespace>) {
         if (namespaces.isEmpty()) refuse(WcErrors.UNSUPPORTED_ACCOUNTS, "No accounts approved")
-        val proposed = proposal.requiredNamespaces.keys + proposal.optionalNamespaces.keys
         for ((key, namespace) in namespaces) {
-            if (key !in proposed) refuse(WcErrors.UNSUPPORTED_NAMESPACE_KEY, "Unsupported namespace key.")
-            val asked = listOfNotNull(proposal.requiredNamespaces[key], proposal.optionalNamespaces[key])
             val chains = namespace.chains.orEmpty()
-            if (chains.any { chain -> asked.none { chain in it.chains.orEmpty() } }) {
-                refuse(WcErrors.UNSUPPORTED_CHAINS, "Unsupported chains.")
-            }
-            if (namespace.methods.any { method -> asked.none { method in it.methods } }) {
-                refuse(WcErrors.UNSUPPORTED_METHODS, "Unsupported methods.")
-            }
-            if (namespace.events.any { event -> asked.none { event in it.events } }) {
-                refuse(WcErrors.INVALID_EVENT, "Unsupported events.")
+            for (chain in chains) {
+                if (key != chain && key != chain.substringBefore(':')) {
+                    refuse(WcErrors.UNSUPPORTED_NAMESPACE_KEY, "Unsupported namespace key.")
+                }
+                val asked = scopesFor(chain, proposal.requiredNamespaces, proposal.optionalNamespaces)
+                if (asked.isEmpty()) refuse(WcErrors.UNSUPPORTED_CHAINS, "Unsupported chains.")
+                if (namespace.methods.any { method -> asked.none { method in it.methods } }) {
+                    refuse(WcErrors.UNSUPPORTED_METHODS, "Unsupported methods.")
+                }
+                if (namespace.events.any { event -> asked.none { event in it.events } }) {
+                    refuse(WcErrors.INVALID_EVENT, "Unsupported events.")
+                }
             }
             val accountsValid = namespace.accounts.isNotEmpty() &&
                 namespace.accounts.all { WcLimits.isCaip10(it) && it.substringBeforeLast(':') in chains }
             if (!accountsValid) refuse(WcErrors.UNSUPPORTED_ACCOUNTS, "Unsupported accounts.")
         }
+    }
+
+    /**
+     * Check the whole stored topic before exposing any method. Legacy family entries may be the
+     * union of unrelated chain keys. A new settlement can group chains, but every method still
+     * needs evidence on every chain. Never turn an ambiguous record into a trusted subset.
+     */
+    fun requiresReconnect(session: WcStoredSession): Boolean {
+        val required = session.requiredNamespaces ?: return true
+        val optional = session.optionalNamespaces ?: return true
+        if (session.namespaces.isEmpty()) return true
+        for ((key, scope) in required.entries + optional.entries) {
+            val chains = scope.chains ?: listOf(key)
+            if (chains.isEmpty() || (!session.scopedPermissions && chains.distinct().size > 1)) return true
+            if (chains.any { !WcLimits.isCaip2(it) || (key != it && key != it.substringBefore(':')) }) return true
+            if (scope.methods.any { !WcLimits.isName(it) }) return true
+        }
+        val seen = mutableSetOf<String>()
+        for ((key, grant) in session.namespaces) {
+            val chains = approvedChains(grant)
+            if (grant.accounts.isEmpty() || grant.accounts.any { !WcLimits.isCaip10(it) }) return true
+            if (!session.scopedPermissions && chains.size > 1) return true
+            for (chain in chains) {
+                if (!seen.add(chain) || (key != chain && key != chain.substringBefore(':'))) return true
+                if (grant.chains?.contains(chain) == false || grant.accounts.none { it.startsWith("$chain:") }) return true
+                val scopes = scopesFor(chain, required, optional)
+                if (scopes.isEmpty() || grant.methods.any { method -> scopes.none { method in it.methods } }) return true
+                if (!session.scopedPermissions && scopes.none { it.methods.containsAll(grant.methods) }) return true
+            }
+        }
+        return false
+    }
+
+    fun permits(session: WcStoredSession, chain: String, method: String): Boolean {
+        if (requiresReconnect(session)) return false
+        val grant = session.namespaces[chain] ?: session.namespaces[chain.substringBefore(':')] ?: return false
+        return method in grant.methods && grant.accounts.any { it.startsWith("$chain:") }
     }
 
     /** The chains a session approved in the namespace of [chainId]: its chains and its accounts' chains. */

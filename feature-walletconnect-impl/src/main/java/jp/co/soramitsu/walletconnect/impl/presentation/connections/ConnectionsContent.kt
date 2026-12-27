@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import co.jp.soramitsu.feature_walletconnect_impl.R as WalletConnectR
 import coil.compose.AsyncImage
 import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.compose.component.AccentButton
@@ -130,7 +131,8 @@ data class SessionItemState(
     val topic: String,
     val title: String,
     val url: String?,
-    val imageUrl: String?
+    val imageUrl: String?,
+    val requiresReconnect: Boolean = false
 )
 
 @Composable
@@ -187,6 +189,7 @@ fun SessionItem(state: SessionItemState, onClicked: (SessionItemState) -> Unit) 
         Column(modifier = Modifier.weight(1f)) {
             H4(text = state.title, color = black2)
             state.url?.let { B2(text = state.url) }
+            if (state.requiresReconnect) B2(text = stringResource(WalletConnectR.string.access_reconnect_label))
         }
 
         Image(

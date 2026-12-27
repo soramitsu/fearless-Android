@@ -8,6 +8,7 @@ import co.jp.soramitsu.walletconnect.model.ChainChooseResult
 import co.jp.soramitsu.walletconnect.model.WalletConnectProposal
 import co.jp.soramitsu.walletconnect.model.WalletConnectVerifyContext
 import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
 import jp.co.soramitsu.account.api.domain.interfaces.AccountRepository
 import jp.co.soramitsu.account.impl.presentation.account.mixin.api.AccountListingMixin
 import jp.co.soramitsu.common.address.AddressIconGenerator
@@ -21,7 +22,9 @@ import jp.co.soramitsu.common.resources.ResourceManager
 import jp.co.soramitsu.common.utils.inBackground
 import jp.co.soramitsu.walletconnect.impl.presentation.WCDelegate
 import jp.co.soramitsu.walletconnect.impl.presentation.WalletConnectMethod
+import jp.co.soramitsu.walletconnect.impl.presentation.approvalNamespaces
 import jp.co.soramitsu.walletconnect.impl.presentation.caip2id
+import jp.co.soramitsu.walletconnect.impl.presentation.connectionAccess
 import jp.co.soramitsu.walletconnect.impl.presentation.displayedHost
 import jp.co.soramitsu.walletconnect.impl.presentation.isFlaggedAsScam
 import jp.co.soramitsu.walletconnect.impl.presentation.originWarning
@@ -37,7 +40,6 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import javax.inject.Inject
 
 @HiltViewModel
 class SessionProposalViewModel @Inject constructor(
@@ -78,7 +80,7 @@ class SessionProposalViewModel @Inject constructor(
             WalletNameItemViewState(
                 id = it.id,
                 title = it.name,
-                isSelected = if (selectedWalletIds.isEmpty()) it.isSelected else it.id in selectedWalletIds,
+                isSelected = it.id in selectedWalletIds,
                 walletIcon = it.picture.value
             )
         }
@@ -88,9 +90,11 @@ class SessionProposalViewModel @Inject constructor(
 
     val state: StateFlow<SessionProposalViewState> = combine(
         walletItemsFlow,
+        selectedOptionalNetworkIds,
+        accountRepository.allMetaAccountsFlow(),
         isApproving,
         isRejecting
-    ) { walletItems, isApproving, isRejecting ->
+    ) { walletItems, optionalIds, accounts, isApproving, isRejecting ->
         val activeProposal = proposal ?: return@combine SessionProposalViewState.default
         val chains = walletConnectInteractor.getChains()
 
@@ -104,6 +108,9 @@ class SessionProposalViewModel @Inject constructor(
             it.caip2id in proposalOptionalChains
         }
 
+        val selected = approvalNamespaces(
+            activeProposal, walletItems.filter { it.isSelected }.map { it.id }.toSet(), optionalIds, chains, accounts
+        )
         val requiredChainNames: String = requiredChains.joinToString { it.name }
         val optionalChainNames: String = optionalChains.joinToString { it.name }
 
@@ -115,7 +122,7 @@ class SessionProposalViewModel @Inject constructor(
         ).takeIf { requiredChains.isNotEmpty() }
         val optionalNetworksSelectorState = SelectorState(
             title = resourceManager.getString(R.string.connection_optional_networks),
-            subTitle = optionalChainNames,
+            subTitle = optionalChains.filter { it.caip2id in optionalIds }.joinToString { it.name }.ifEmpty { "—" },
             iconUrl = null,
         ).takeIf { optionalChains.isNotEmpty() }
 
@@ -174,6 +181,7 @@ class SessionProposalViewModel @Inject constructor(
 
         SessionProposalViewState(
             sessionProposal = activeProposal,
+            access = connectionAccess(selected, chains, resourceManager, proposal = true),
             originHost = verifyContext.displayedHost,
             originWarning = verifyContext.originWarning(resourceManager),
             requiredPermissions = requiredPermissions,

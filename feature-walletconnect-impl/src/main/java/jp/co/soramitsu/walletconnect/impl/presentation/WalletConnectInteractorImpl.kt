@@ -8,10 +8,8 @@ import co.jp.soramitsu.walletconnect.model.WalletConnectSession
 import co.jp.soramitsu.walletconnect.model.WalletConnectSessionNamespace
 import co.jp.soramitsu.walletconnect.model.WalletConnectVerifyContext
 import jp.co.soramitsu.account.api.domain.interfaces.AccountRepository
-import jp.co.soramitsu.account.api.domain.model.address
 import jp.co.soramitsu.common.data.network.config.ProductFeatureToggleStore
 import jp.co.soramitsu.common.submission.SendGateDecision
-import jp.co.soramitsu.common.utils.mapValuesNotNull
 import jp.co.soramitsu.core.crypto.mapCryptoTypeToEncryption
 import jp.co.soramitsu.core.extrinsic.SigningRuntime
 import jp.co.soramitsu.core.extrinsic.keypair_provider.KeypairProvider
@@ -87,11 +85,7 @@ class WalletConnectInteractorImpl internal constructor(
         val chains = getChains()
 
         val proposalRequiredChains = proposal.requiredNamespaces.flatMap { it.value.chains.orEmpty() }
-        val supportedChains = chains.filter {
-            it.caip2id in proposalRequiredChains
-        }
-        val isSupported = supportedChains.size >= proposalRequiredChains.size
-        return Result.success(isSupported)
+        return Result.success(chains.map { it.caip2id }.containsAll(proposalRequiredChains))
     }
 
     override suspend fun approveSession(
@@ -122,69 +116,7 @@ class WalletConnectInteractorImpl internal constructor(
         val chains = getChains()
         val allMetaAccounts = withContext(Dispatchers.IO) { accountRepository.allMetaAccounts() }
 
-        val requiredSessionNamespaces = proposal.requiredNamespaces.mapValues { proposal ->
-            val requiredNamespaceChains = chains.filter { chain ->
-                chain.caip2id in proposal.value.chains.orEmpty()
-            }
-
-            val requiredAccounts = selectedWalletIds.flatMap { walletId ->
-                requiredNamespaceChains.mapNotNull { chain ->
-                    allMetaAccounts.firstOrNull { it.id == walletId }?.address(chain)?.let { address ->
-                        chain.caip2id + ":" + address
-                    }
-                }
-            }
-
-            WalletConnectSessionNamespace(
-                chains = proposal.value.chains,
-                accounts = requiredAccounts,
-                events = proposal.value.events,
-                methods = proposal.value.methods
-            )
-        }
-
-        val optionalSessionNamespaces = if (selectedOptionalChainIds.isEmpty()) {
-            mapOf()
-        } else {
-            proposal.optionalNamespaces.mapValuesNotNull { optional ->
-                val optionalNamespaceSelectedChains = chains.filter { chain ->
-                    chain.caip2id in optional.value.chains.orEmpty() && chain.caip2id in selectedOptionalChainIds
-                }
-
-                if (optionalNamespaceSelectedChains.isEmpty()) return@mapValuesNotNull null
-
-                val optionalAccounts = selectedWalletIds.flatMap { walletId ->
-                    optionalNamespaceSelectedChains.mapNotNull { chain ->
-                        allMetaAccounts.firstOrNull { it.id == walletId }?.address(chain)?.let { address ->
-                            chain.caip2id + ":" + address
-                        }
-                    }
-                }
-
-                val sessionChains = optionalNamespaceSelectedChains.map { it.caip2id }
-
-                WalletConnectSessionNamespace(
-                    chains = sessionChains,
-                    accounts = optionalAccounts,
-                    events = optional.value.events,
-                    methods = optional.value.methods
-                )
-            }
-        }
-
-        val merged = requiredSessionNamespaces.mapValues { required ->
-            val optional = optionalSessionNamespaces[required.key]
-
-            WalletConnectSessionNamespace(
-                chains = (required.value.chains.orEmpty() + optional?.chains.orEmpty()).distinct(),
-                accounts = (required.value.accounts + optional?.accounts.orEmpty()).distinct(),
-                events = (required.value.events + optional?.events.orEmpty()).distinct(),
-                methods = (required.value.methods + optional?.methods.orEmpty()).distinct()
-            )
-        } + optionalSessionNamespaces.filter { it.key !in requiredSessionNamespaces.keys }
-        return merged.mapValues { (namespace, session) ->
-            session.copy(methods = session.methods.filter { it in signableMethods(namespace) })
-        }
+        return approvalNamespaces(proposal, selectedWalletIds, selectedOptionalChainIds, chains, allMetaAccounts)
     }
 
     override fun rejectSession(
@@ -256,7 +188,12 @@ class WalletConnectInteractorImpl internal constructor(
         val method = recentSession.request.method
         // A veto can arrive while the request waits for the ledger, the relay or a runtime, so it is checked again
         // before the key is read, before a broadcast and before a signature is handed to the dApp.
-        val requireSigningAllowed = { if (featureToggles.pausesDappSigning(method)) throw DappSigningPausedException() }
+        val requireSigningAllowed = {
+            if (featureToggles.pausesDappSigning(method)) throw DappSigningPausedException()
+            requireRequest(getActiveSessionByTopic(topic)?.requiresReconnect != true) {
+                "Reconnect the dApp before signing"
+            }
+        }
         val reviewed = evmReview as? PreparedEvmTransaction
         val signResult = try {
             // Checked before the ledger: a paused family signs nothing and sends nothing signed earlier.
@@ -466,7 +403,7 @@ class WalletConnectInteractorImpl internal constructor(
         val accountId = runCatching { chain.accountIdOf(address) }.getOrNull()
             ?: rejectRequest("The request account is malformed")
         val session = getActiveSessionByTopic(topic) ?: rejectRequest("The session is no longer active")
-        requireRequest(session.approvesAccount(requestChainId, accountId, chain::accountIdOf)) {
+        requireRequest(session.approvesAccount(requestChainId, accountId, chain::accountIdOf, recentSession.request.method)) {
             "The account is not approved for this session"
         }
         return accountId

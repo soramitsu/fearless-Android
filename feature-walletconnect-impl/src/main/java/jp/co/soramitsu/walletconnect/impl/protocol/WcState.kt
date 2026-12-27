@@ -56,11 +56,13 @@ internal data class WcStoredSession(
     @SerialName("acknowledged") val acknowledged: Boolean,
     @SerialName("settleRequestId") val settleRequestId: Long? = null,
     @SerialName("namespaces") val namespaces: Map<String, WcStoredSessionNamespace>,
-    @SerialName("requiredNamespaces") val requiredNamespaces: Map<String, WcStoredProposalNamespace> = emptyMap(),
-    @SerialName("optionalNamespaces") val optionalNamespaces: Map<String, WcStoredProposalNamespace> = emptyMap(),
+    @SerialName("requiredNamespaces") val requiredNamespaces: Map<String, WcStoredProposalNamespace>? = null,
+    @SerialName("optionalNamespaces") val optionalNamespaces: Map<String, WcStoredProposalNamespace>? = null,
     @SerialName("peer") val peer: WcStoredMetadata,
     /** The Verify result of the proposal the session was approved from. */
-    @SerialName("verify") val verify: WcStoredVerify? = null
+    @SerialName("verify") val verify: WcStoredVerify? = null,
+    /** Local only. Older clients could flatten multiple chain keys into one method list. */
+    @SerialName("scopedPermissions") val scopedPermissions: Boolean = false
 )
 
 @Serializable
@@ -73,7 +75,9 @@ internal data class WcStoredProposal(
     @SerialName("optionalNamespaces") val optionalNamespaces: Map<String, WcStoredProposalNamespace>,
     @SerialName("relayProtocol") val relayProtocol: String,
     @SerialName("expiry") val expiry: Long,
-    @SerialName("verify") val verify: WcStoredVerify
+    @SerialName("verify") val verify: WcStoredVerify,
+    /** Local only. Older clients could flatten multiple chain keys into one method list. */
+    @SerialName("scopedPermissions") val scopedPermissions: Boolean = false
 )
 
 @Serializable

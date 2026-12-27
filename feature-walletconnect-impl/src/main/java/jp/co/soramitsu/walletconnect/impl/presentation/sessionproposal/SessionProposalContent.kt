@@ -48,7 +48,8 @@ data class SessionProposalViewState(
     val optionalNetworksSelectorState: SelectorState?,
     val wallets: List<WalletNameItemViewState>,
     val approving: Boolean,
-    val rejecting: Boolean
+    val rejecting: Boolean,
+    val access: InfoItemSetViewState? = null
 ) {
 
     companion object {
@@ -108,6 +109,8 @@ fun SessionProposalContent(state: SessionProposalViewState, callback: SessionPro
                 state.originWarning?.let { warning ->
                     AttentionMessage(message = warning)
                 }
+
+                state.access?.let { InfoItemSet(state = it) }
 
                 state.requiredNetworksSelectorState?.let {
                     SelectorWithBorder(

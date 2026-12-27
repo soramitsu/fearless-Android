@@ -44,7 +44,7 @@ class ConnectionsContentTest {
     @Test
     fun listDisplaysSessionsAndReturnsSelectedConnection() {
         val first = SessionItemState("1", "Swap", "https://swap.example", null)
-        val second = first.copy(topic = "2", title = "Gallery", imageUrl = "")
+        val second = first.copy(topic = "2", title = "Gallery", imageUrl = "", requiresReconnect = true)
         var selected: SessionItemState? = null
         var search = ""
         compose.setContent {
@@ -58,6 +58,7 @@ class ConnectionsContentTest {
         }
         compose.onNodeWithText("Swap").assertIsDisplayed().performClick()
         assertSame(first, selected)
+        compose.onNodeWithText("Reconnect to sign").assertIsDisplayed()
         compose.onNodeWithText("Gallery").assertIsDisplayed().performClick()
         assertSame(second, selected)
         compose.onNode(hasSetTextAction()).performTextReplacement("gallery")

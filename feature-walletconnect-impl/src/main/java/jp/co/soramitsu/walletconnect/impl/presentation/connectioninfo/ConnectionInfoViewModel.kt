@@ -6,7 +6,9 @@ import co.jp.soramitsu.feature_walletconnect_impl.R
 import co.jp.soramitsu.walletconnect.domain.WalletConnectInteractor
 import co.jp.soramitsu.walletconnect.domain.WalletConnectRouter
 import co.jp.soramitsu.walletconnect.model.WalletConnectSession
+import co.jp.soramitsu.walletconnect.model.WalletConnectVerifyContext
 import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
 import jp.co.soramitsu.account.api.domain.interfaces.AccountRepository
 import jp.co.soramitsu.account.api.domain.model.address
 import jp.co.soramitsu.account.impl.presentation.account.mixin.api.AccountListingMixin
@@ -19,8 +21,10 @@ import jp.co.soramitsu.common.resources.ResourceManager
 import jp.co.soramitsu.common.utils.inBackground
 import jp.co.soramitsu.common.utils.mapList
 import jp.co.soramitsu.walletconnect.impl.presentation.caip2id
+import jp.co.soramitsu.walletconnect.impl.presentation.connectionAccess
 import jp.co.soramitsu.walletconnect.impl.presentation.dappUrl
 import jp.co.soramitsu.walletconnect.impl.presentation.displayedHost
+import jp.co.soramitsu.walletconnect.impl.presentation.originWarning
 import jp.co.soramitsu.walletconnect.impl.presentation.walletConnectValueOrBack
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharedFlow
@@ -28,7 +32,6 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import javax.inject.Inject
 
 @HiltViewModel
 class ConnectionInfoViewModel @Inject constructor(
@@ -65,7 +68,9 @@ class ConnectionInfoViewModel @Inject constructor(
         val activeSession = session ?: return@combine ConnectInfoViewState.default
         val chains = walletConnectInteractor.getChains()
 
-        val sessionNamespaceChains = activeSession.namespaces.flatMap { it.value.chains.orEmpty() }
+        val sessionNamespaceChains = activeSession.namespaces.values.flatMap { scope ->
+            scope.chains.orEmpty() + scope.accounts.map { it.substringBeforeLast(':') }
+        }
         val sessionChains = chains.filter {
             it.caip2id in sessionNamespaceChains
         }
@@ -78,7 +83,7 @@ class ConnectionInfoViewModel @Inject constructor(
         val requiredInfoItems = listOf(
             InfoItemViewState(
                 title = resourceManager.getString(R.string.connection_methods),
-                subtitle = sessionMethods.joinToString { it }
+                subtitle = sessionMethods.joinToString { it }.ifBlank { "—" }
             ),
             InfoItemViewState(
                 title = resourceManager.getString(R.string.connection_events),
@@ -94,12 +99,11 @@ class ConnectionInfoViewModel @Inject constructor(
         val sessionAccounts = activeSession.namespaces.flatMap { it.value.accounts }
 
         val sessionWalletsIds = allMetaAccounts.filter { wallet ->
-            val walletAddresses = sessionChains.mapNotNull { chain ->
-                wallet.address(chain)
-            }
-            sessionAccounts.any { sessionAccount ->
-                walletAddresses.any {
-                    sessionAccount.endsWith(it)
+            sessionChains.any { chain ->
+                val address = wallet.address(chain) ?: return@any false
+                sessionAccounts.any { account ->
+                    account.substringBeforeLast(':') == chain.caip2id &&
+                        account.substringAfterLast(':').equals(address, ignoreCase = chain.isEthereumChain)
                 }
             }
         }.map {
@@ -119,6 +123,12 @@ class ConnectionInfoViewModel @Inject constructor(
 
         ConnectInfoViewState(
             session = sessionState,
+            access = connectionAccess(activeSession.namespaces, chains, resourceManager, proposal = false),
+            warning = listOfNotNull(
+                if (activeSession.requiresReconnect) resourceManager.getString(R.string.access_reconnect) else null,
+                (activeSession.verifyContext ?: WalletConnectVerifyContext.unknown(activeSession.metaData?.dappUrl))
+                    .originWarning(resourceManager)
+            ).joinToString("\n").ifBlank { null },
             permissions = sessionPermissions,
             wallets = sessionWalletItems,
             expireDate = expireDate

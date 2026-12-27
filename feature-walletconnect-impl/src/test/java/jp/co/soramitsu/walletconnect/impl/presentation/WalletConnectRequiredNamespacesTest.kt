@@ -93,12 +93,32 @@ class WalletConnectRequiredNamespacesTest {
         assertTrue(interactor.checkChainsSupported(proposal()).getOrThrow())
         assertTrue(interactor.checkChainsSupported(proposal().copy(requiredNamespaces = emptyMap())).getOrThrow())
 
+        val overlap = proposal().copy(
+            requiredNamespaces = proposal().requiredNamespaces + ("eip155:1" to proposal().requiredNamespaces.getValue("eip155"))
+        )
+        assertTrue(interactor.checkChainsSupported(overlap).getOrThrow())
+
         val unknownNetwork = proposal().copy(
             requiredNamespaces = mapOf(
                 "eip155" to WalletConnectProposalNamespace(listOf("eip155:1", "eip155:56"), listOf("personal_sign"), emptyList())
             )
         )
         assertFalse(interactor.checkChainsSupported(unknownNetwork).getOrThrow())
+    }
+
+    @Test
+    fun methodNamesAreExactAndScopedToEachSelectedChain() {
+        val required = WalletConnectProposalNamespace(listOf("eip155:1"), listOf("personal_sign", "polkadot_signMessage"), emptyList())
+        val optional = WalletConnectProposalNamespace(listOf("eip155:56"), listOf("eth_signTypedData_v4", "eth_signTypedData_v4"), emptyList())
+        val split = proposal().copy(requiredNamespaces = mapOf("eip155" to required), optionalNamespaces = mapOf("eip155:56" to optional))
+        val networks = listOf(ethereumChain, ethereumChain.copy(id = "56"))
+        val grants = approvalNamespaces(split, setOf(1L), setOf("eip155:56"), networks, listOf(wallet))
+        assertEquals(listOf("personal_sign"), grants.getValue("eip155:1").methods)
+        assertEquals(listOf("eth_signTypedData_v4"), grants.getValue("eip155:56").methods)
+        assertEquals(listOf("eip155:56:$evmAddress"), grants.getValue("eip155:56").accounts)
+        val readOnly = split.copy(requiredNamespaces = mapOf("eip155" to required.copy(methods = emptyList())))
+        val grant = approvalNamespaces(readOnly, setOf(1L), emptySet(), networks, listOf(wallet)).getValue("eip155")
+        assertTrue(grant.methods.isEmpty())
     }
 
     private fun proposal() = WalletConnectProposal(

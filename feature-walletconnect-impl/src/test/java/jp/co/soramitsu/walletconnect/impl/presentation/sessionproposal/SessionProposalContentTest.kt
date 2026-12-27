@@ -55,6 +55,7 @@ class SessionProposalContentTest {
         val state = SessionProposalViewState.default.copy(
             originHost = "swap.example",
             originWarning = "Unverified origin",
+            access = InfoItemSetViewState("Access if you connect", listOf(InfoItemViewState("Network", "eip155:1:0xabcd"))),
             requiredNetworksSelectorState = SelectorState("Required networks", "Ethereum", null),
             optionalNetworksSelectorState = SelectorState("Optional networks", "Polygon", null),
             requiredPermissions = InfoItemSetViewState("Required", listOf(InfoItemViewState("Method", "personal_sign"))),
@@ -64,6 +65,7 @@ class SessionProposalContentTest {
         compose.setContent { FearlessAppTheme { SessionProposalContent(state, callback) } }
         compose.onNodeWithText("swap.example").assertIsDisplayed()
         compose.onNodeWithText("Unverified origin").assertIsDisplayed()
+        compose.onNodeWithText("eip155:1:0xabcd").assertExists()
         compose.onNodeWithText("Ethereum").performScrollTo().performClick()
         verify(callback).onRequiredNetworksClicked()
         ShadowSystemClock.advanceBy(Duration.ofSeconds(2))

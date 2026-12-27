@@ -46,7 +46,8 @@ class ConnectionsViewModel @Inject constructor(
                 topic = it.topic,
                 title = it.metaData?.name.orEmpty(),
                 url = it.verifyContext?.displayedHost ?: it.metaData?.dappUrl,
-                imageUrl = it.metaData?.icons?.firstOrNull()
+                imageUrl = it.metaData?.icons?.firstOrNull(),
+                requiresReconnect = it.requiresReconnect
             )
         }
 

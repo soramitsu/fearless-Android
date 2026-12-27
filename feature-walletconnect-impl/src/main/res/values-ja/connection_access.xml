@@ -1,0 +1,12 @@
+<resources>
+    <string name="access_selected">接続時に許可する内容</string>
+    <string name="access_session">セッションの権限</string>
+    <string name="access_no_accounts">該当するアカウントが未選択です</string>
+    <string name="access_send">トランザクションの送信を依頼できます</string>
+    <string name="access_sign_tx">アプリが送信する取引の署名を依頼できます</string>
+    <string name="access_message">メッセージへの署名を依頼できます</string>
+    <string name="access_typed">利用許可などの構造化データへの署名を依頼できます</string>
+    <string name="access_events">受信可能な通知</string>
+    <string name="access_reconnect">元の権限を確認できないため、署名はブロックされています。アプリとの接続を解除してから再接続し、権限を確認してください。</string>
+    <string name="access_reconnect_label">署名には再接続が必要です</string>
+</resources>

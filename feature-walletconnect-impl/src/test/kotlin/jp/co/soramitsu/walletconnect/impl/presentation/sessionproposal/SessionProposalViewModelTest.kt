@@ -22,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
@@ -176,6 +177,8 @@ class SessionProposalViewModelTest {
         walletConnectInteractor = interactor,
         walletConnectRouter = router,
         resourceManager = resourceManager,
-        accountRepository = mockk<AccountRepository>(relaxed = true)
+        accountRepository = mockk<AccountRepository>(relaxed = true) {
+            every { allMetaAccountsFlow() } returns MutableStateFlow(emptyList())
+        }
     ).also { models += it }
 }

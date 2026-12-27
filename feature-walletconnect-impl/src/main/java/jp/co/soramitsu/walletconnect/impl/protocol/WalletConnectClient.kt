@@ -202,8 +202,10 @@ class WalletConnectClient internal constructor(
             requiredNamespaces = proposal.requiredNamespaces,
             optionalNamespaces = proposal.optionalNamespaces,
             peer = proposal.proposer,
-            verify = proposal.verify
+            verify = proposal.verify,
+            scopedPermissions = proposal.scopedPermissions
         )
+        check(!WcPayloads.requiresReconnect(session)) { "Reconnect the dApp to review its permissions" }
         store.mutate { it.copy(sessions = it.sessions + session) }
         try {
             relay.subscribe(sessionTopic)
@@ -288,6 +290,11 @@ class WalletConnectClient internal constructor(
             forgetRequest(request)
             error("The request has expired")
         }
+        if (response is WcJsonRpc.Result) {
+            check(WcPayloads.permits(activeSession(topic), request.chainId, request.method)) {
+                "The method is no longer approved for this network"
+            }
+        }
         publisher.send(topic, response, WcRpcOptionsTable.sessionResponse)
         forgetRequest(request)
     }
@@ -323,7 +330,7 @@ class WalletConnectClient internal constructor(
     ) = withContext(Dispatchers.IO) {
         requireReady()
         val session = activeSession(topic)
-        val namespace = session.namespaces[chainId.substringBefore(':')]
+        val namespace = session.namespaces[chainId] ?: session.namespaces[chainId.substringBefore(':')]
         require(namespace != null && chainId in WcPayloads.approvedChains(namespace) && name in namespace.events) {
             "The session did not approve this event"
         }
@@ -346,12 +353,14 @@ class WalletConnectClient internal constructor(
             requireReady()
             val session = activeSession(topic)
             val approved = namespaces.mapValues { WcStoredSessionNamespace.from(it.value) }
+            check(!WcPayloads.requiresReconnect(session)) { "Reconnect the dApp before changing permissions" }
             val asProposal = WcStoredProposal(
                 id = 0, pairingTopic = session.pairingTopic, proposerPublicKey = session.peerPublicKey, proposer = session.peer,
-                requiredNamespaces = session.requiredNamespaces, optionalNamespaces = session.optionalNamespaces,
+                requiredNamespaces = session.requiredNamespaces.orEmpty(), optionalNamespaces = session.optionalNamespaces.orEmpty(),
                 relayProtocol = session.relayProtocol, expiry = session.expiry, verify = WcStoredVerify.from(WalletConnectVerifyContext.unknown(null))
             )
             checkApprovable(asProposal, approved)
+            require(!WcPayloads.requiresReconnect(session.copy(namespaces = approved))) { "Reconnect the dApp to review its permissions" }
             val params = buildJsonObject { put("namespaces", WcPayloads.sessionNamespacesJson(approved)) }
             publisher.send(topic, WcJsonRpc.Request(ids.next(), WcMethods.SESSION_UPDATE, params), WcRpcOptionsTable.updateRequest)
             changeSession(topic) { it.copy(namespaces = approved) }
@@ -398,7 +407,9 @@ class WalletConnectClient internal constructor(
         val state = store.state
         val session = state.sessions.firstOrNull { it.topic == topic } ?: return emptyList()
         val now = clock.nowSeconds()
-        return state.requests.filter { it.topic == topic && it.expiry > now }.map { WcModels.request(it, session) }
+        return state.requests.filter {
+            it.topic == topic && it.expiry > now && WcPayloads.permits(session, it.chainId, it.method)
+        }.map { WcModels.request(it, session) }
     }
 
     fun verifyContext(topic: String, requestId: Long): WalletConnectVerifyContext? =

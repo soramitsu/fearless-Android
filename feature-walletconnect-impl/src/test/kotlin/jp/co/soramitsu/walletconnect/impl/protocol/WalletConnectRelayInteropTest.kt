@@ -9,10 +9,13 @@ import jp.co.soramitsu.walletconnect.impl.data.OkHttpVerifyKeySource
 import jp.co.soramitsu.walletconnect.impl.presentation.Eip191
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
@@ -42,7 +45,8 @@ import kotlin.concurrent.thread
  * The dApp script and its npm install live outside the repository.
  */
 class WalletConnectRelayInteropTest {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val storage = WcMemoryStorage()
     private var dapp: Process? = null
     private val events = CopyOnWriteArrayList<WalletConnectEvent>()
 
@@ -107,6 +111,71 @@ class WalletConnectRelayInteropTest {
         assertDappExited()
     }
 
+    @Test
+    fun `missing or merged history blocks review until a fresh pairing grants only the requested method`() {
+        // The optional reference peer waits for our signal across each wallet restart.
+        assumeTrue("The reconnect peer is not enabled", System.getenv("WC_INTEROP_RECONNECT") == "1")
+        val (steps, first) = start(mode = "reconnect")
+        var client = first
+        val topics = mutableSetOf<String>()
+        for (kind in listOf("missing", "merged", "fresh")) {
+            events.clear()
+            runBlocking { client.pair(steps.next("uri").text("uri")) }
+            val approved = approve(client, awaitEvent<WalletConnectEvent.SessionProposal>(events))
+            val session = steps.next("session")
+            assertTrue("A fresh pairing must replace the topic", topics.add(approved.topic))
+            assertTrue(approved.topic == session.text("topic"))
+            assertEquals(ACCOUNT, session.text("account"))
+            assertEquals(listOf("personal_sign"), session.getValue("methods").jsonArray.map { it.jsonPrimitive.content })
+            eventually { client.session(approved.topic)?.acknowledged == true }
+
+            // Use only this run's disposable test storage. Keep the peer and relay connection live.
+            runBlocking { requireNotNull(scope.coroutineContext[Job]).cancelAndJoin() }
+            val saved = Json.decodeFromString(WcStoredState.serializer(), requireNotNull(storage.json))
+            val settled = saved.sessions.single()
+            val fixture = when (kind) {
+                "missing" -> settled.copy(scopedPermissions = false, optionalNamespaces = null)
+                "merged" -> settled.copy(
+                    scopedPermissions = false,
+                    optionalNamespaces = requireNotNull(settled.optionalNamespaces).mapValues {
+                        it.value.copy(chains = listOf("eip155:1", "eip155:137"))
+                    }
+                )
+                else -> settled
+            }
+            storage.json = Json.encodeToString(WcStoredState.serializer(), saved.copy(sessions = listOf(fixture)))
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            events.clear()
+            client = startWallet(requireNotNull(System.getenv("WC_INTEROP_PROJECT_ID")))
+            eventually { client.session(approved.topic)?.requiresReconnect == (kind != "fresh") }
+            requireNotNull(dapp).outputStream.apply {
+                write((kind + "\n").toByteArray())
+                flush()
+            }
+            steps.next("ping")
+            if (kind != "fresh") {
+                val refusal = steps.next("blocked")
+                assertEquals(WcErrors.UNAUTHORIZED_METHOD, refusal.getValue("code").jsonPrimitive.long)
+                assertTrue(events.none { it is WalletConnectEvent.SessionRequest })
+                assertTrue(client.pendingRequests(approved.topic).isEmpty())
+                assertTrue(client.session(approved.topic)!!.namespaces.values.all { it.methods.isEmpty() })
+            } else {
+                val request = awaitEvent<WalletConnectEvent.SessionRequest>(events).request
+                assertEquals("personal_sign", request.request.method)
+                val hex = WcJsonRpcCodec.json.parseToJsonElement(request.request.params).jsonArray[0].jsonPrimitive.content
+                val message = String(hex.fromHex(), Charsets.UTF_8)
+                assertEquals("Fearless Android reconnect test", message)
+                val signature = Eip191.personalSign(message, PRIVATE_KEY.fromHex())
+                runBlocking { client.respond(approved.topic, request.request.id, JsonPrimitive(signature)) }
+                assertTrue(steps.next("signature").getValue("ok").jsonPrimitive.boolean)
+            }
+            runBlocking { client.disconnect(approved.topic) }
+            assertTrue(steps.next("deleted").getValue("ok").jsonPrimitive.boolean)
+            assertTrue(client.session(approved.topic) == null)
+        }
+        assertDappExited()
+    }
+
     private fun start(mode: String): Pair<Steps, WalletConnectClient> {
         val script = System.getenv("WC_INTEROP_DAPP_SCRIPT")
         val modules = System.getenv("WC_INTEROP_NODE_MODULES")
@@ -115,8 +184,12 @@ class WalletConnectRelayInteropTest {
         assumeTrue("the relay is not reachable", reachable("relay.walletconnect.org"))
 
         val steps = startDapp(requireNotNull(script), requireNotNull(modules), requireNotNull(projectId), mode)
+        return steps to startWallet(projectId)
+    }
+
+    private fun startWallet(projectId: String): WalletConnectClient {
         val client = WalletConnectClient(
-            storage = WcMemoryStorage(),
+            storage = storage,
             transport = OkHttpRelayTransport(OkHttpClient()),
             verifyKeySource = OkHttpVerifyKeySource(OkHttpClient()),
             config = WalletConnectClientConfig(
@@ -131,7 +204,7 @@ class WalletConnectRelayInteropTest {
         )
         scope.launch { client.events.collect { events += it } }
         client.start()
-        return steps to client
+        return client
     }
 
     private fun approve(client: WalletConnectClient, proposal: WalletConnectEvent.SessionProposal) = runBlocking {
@@ -176,6 +249,7 @@ class WalletConnectRelayInteropTest {
         fun next(step: String): JsonObject {
             val next = requireNotNull(queue.poll(STEP_TIMEOUT_SECONDS, TimeUnit.SECONDS)) { "the dApp did not reach $step" }
             check(next.text("step") == step) { "the dApp reported ${next.text("step")}: ${next["reason"]}" }
+            println("WalletConnect live step: $step")
             return next
         }
     }

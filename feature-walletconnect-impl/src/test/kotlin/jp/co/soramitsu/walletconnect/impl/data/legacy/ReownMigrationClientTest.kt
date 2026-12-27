@@ -6,6 +6,7 @@ import jp.co.soramitsu.walletconnect.impl.data.legacy.LegacyFixtures.section
 import jp.co.soramitsu.walletconnect.impl.protocol.WalletConnectClient
 import jp.co.soramitsu.walletconnect.impl.protocol.WalletConnectClientConfig
 import jp.co.soramitsu.walletconnect.impl.protocol.WcClientIdentity
+import jp.co.soramitsu.walletconnect.impl.protocol.WcErrors
 import jp.co.soramitsu.walletconnect.impl.protocol.WcJsonRpc
 import jp.co.soramitsu.walletconnect.impl.protocol.WcMemoryStorage
 import jp.co.soramitsu.walletconnect.impl.protocol.WcMethods
@@ -22,7 +23,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -37,8 +37,8 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * The upgrade end to end, in process: what the Reown SDK stored (real SQLCipher fixtures) is imported,
- * the in-repo client starts on it, and the dApp on the other end of each migrated session keeps talking
- * to the wallet over the same topic and key, as if nothing had changed.
+ * and the in-repo client uses the same topics and keys. Ambiguous grants require a fresh approval
+ * on a new connection before any signing request may reach review.
  */
 class ReownMigrationClientTest {
     private val reown = section("reown")
@@ -56,7 +56,7 @@ class ReownMigrationClientTest {
     }
 
     @Test
-    fun `a migrated session reconnects and a new dApp request is answered over it`() {
+    fun `a migrated merged session refuses even the requested signing method before review`() {
         val client = migratedClient()
         val topic = topic("alpha")
         val dapp = WcTestDapp(relay, clock)
@@ -64,12 +64,16 @@ class ReownMigrationClientTest {
         eventually { topic in relay.subscriptions }
         val requestId = 1_794_000_000_999_001L
         dapp.send(topic, symKey("alpha"), personalSign(requestId))
-        eventually { events.any { it is WalletConnectEvent.SessionRequest && it.request.request.id == requestId } }
-        runBlocking { client.respond(topic, requestId, JsonPrimitive("0xsignature")) }
-
-        val answer = dapp.all(topic, symKey("alpha")).last() as WcJsonRpc.Result
-        assertEquals(requestId, answer.id)
-        assertEquals(JsonPrimitive("0xsignature"), answer.result)
+        eventually {
+            dapp.all(topic, symKey("alpha")).filterIsInstance<WcJsonRpc.Error>().any {
+                it.id == requestId && it.code == WcErrors.UNAUTHORIZED_METHOD
+            }
+        }
+        assertTrue(requireNotNull(client.session(topic)).requiresReconnect)
+        assertTrue(client.pendingRequests(topic).isEmpty())
+        assertTrue(events.none { it is WalletConnectEvent.SessionRequest })
+        runBlocking { client.disconnect(topic) }
+        assertTrue(client.session(topic) == null)
     }
 
     @Test

@@ -1,0 +1,12 @@
+<resources>
+    <string name="access_selected">Bağlanırsanız verilecek erişim</string>
+    <string name="access_session">Oturum erişimi</string>
+    <string name="access_no_accounts">Eşleşen hesap seçilmedi</string>
+    <string name="access_send">İşlem göndermenizi isteyebilir</string>
+    <string name="access_sign_tx">Uygulamanın göndereceği işlemleri imzalamanızı isteyebilir</string>
+    <string name="access_message">Mesaj imzalamanızı isteyebilir</string>
+    <string name="access_typed">Harcama izinleri dahil yapılandırılmış veri imzası isteyebilir</string>
+    <string name="access_events">Güncellemeleri alabilir</string>
+    <string name="access_reconnect">İlk izinler belirsiz olduğu için imzalama engellendi. İzinleri incelemek için uygulamanın bağlantısını kesip yeniden bağlanın.</string>
+    <string name="access_reconnect_label">İmzalamak için yeniden bağlanın</string>
+</resources>

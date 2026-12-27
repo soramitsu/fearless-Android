@@ -28,10 +28,12 @@ private fun WalletConnectRequest.signedContent() = listOf(topic, chainId, reques
  * Addresses the user approved for [caip2ChainId] in this session, taken from the CAIP-10
  * `namespace:reference:address` accounts that the session stores for it.
  */
-internal fun WalletConnectSession.approvedAddresses(caip2ChainId: String): List<String> {
+internal fun WalletConnectSession.approvedAddresses(caip2ChainId: String, method: String? = null): List<String> {
+    if (requiresReconnect) return emptyList()
+    val grant = namespaces[caip2ChainId] ?: namespaces[caip2ChainId.substringBefore(':')] ?: return emptyList()
+    if (grant.chains?.contains(caip2ChainId) == false || (method != null && method !in grant.methods)) return emptyList()
     val chainPrefix = "$caip2ChainId:"
-    return namespaces.values.flatMap { it.accounts }
-        .filter { it.startsWith(chainPrefix) }
+    return grant.accounts.filter { it.startsWith(chainPrefix) }
         .map { it.removePrefix(chainPrefix) }
 }
 
@@ -42,8 +44,9 @@ internal fun WalletConnectSession.approvedAddresses(caip2ChainId: String): List<
 internal fun WalletConnectSession.approvesAccount(
     caip2ChainId: String,
     accountId: ByteArray,
-    accountIdOf: (String) -> ByteArray
-): Boolean = approvedAddresses(caip2ChainId).any { address ->
+    accountIdOf: (String) -> ByteArray,
+    method: String
+): Boolean = approvedAddresses(caip2ChainId, method).any { address ->
     runCatching { accountIdOf(address) }.getOrNull()?.contentEquals(accountId) == true
 }
 

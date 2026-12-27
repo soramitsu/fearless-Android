@@ -1,0 +1,12 @@
+<resources>
+    <string name="access_selected">Akses jika terhubung</string>
+    <string name="access_session">Akses sesi</string>
+    <string name="access_no_accounts">Belum ada akun yang cocok dipilih</string>
+    <string name="access_send">Dapat meminta Anda mengirim transaksi</string>
+    <string name="access_sign_tx">Dapat meminta tanda tangan transaksi untuk dikirim aplikasi</string>
+    <string name="access_message">Dapat meminta tanda tangan pesan</string>
+    <string name="access_typed">Dapat meminta tanda tangan data terstruktur, termasuk izin belanja</string>
+    <string name="access_events">Dapat menerima pembaruan</string>
+    <string name="access_reconnect">Penandatanganan diblokir karena izin awal tidak jelas. Putuskan sambungan aplikasi lalu hubungkan kembali untuk meninjau izinnya.</string>
+    <string name="access_reconnect_label">Hubungkan kembali untuk menandatangani</string>
+</resources>

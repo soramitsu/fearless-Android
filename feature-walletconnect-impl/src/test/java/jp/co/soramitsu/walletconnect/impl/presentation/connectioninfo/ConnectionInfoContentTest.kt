@@ -46,6 +46,20 @@ class ConnectionInfoContentTest {
     }
 
     @Test
+    fun showsGrantedAccountsAndOriginWarningsBeforeOpeningTechnicalPermissions() {
+        val state = ConnectInfoViewState.default.copy(
+            warning = "Origin mismatch",
+            access = InfoItemSetViewState("Session access", listOf(InfoItemViewState("Network", "eip155:1:0xabcd"))),
+            permissions = InfoItemSetViewState("Networks", listOf(InfoItemViewState("Methods", "personal_sign")))
+        )
+        compose.setContent { FearlessAppTheme { ConnectionInfoContent(state, callback) } }
+        compose.onNodeWithText("Origin mismatch").assertExists()
+        compose.onNodeWithText("eip155:1:0xabcd").assertExists()
+        compose.onNodeWithText("Disconnect").performClick()
+        verify(callback).onDisconnectClick()
+    }
+
+    @Test
     fun connectionShowsPermissionsWalletAndExpiryAndAllowsDisconnect() {
         val state = ConnectInfoViewState(
             InfoItemViewState("Bird Swap", "swap.example"),

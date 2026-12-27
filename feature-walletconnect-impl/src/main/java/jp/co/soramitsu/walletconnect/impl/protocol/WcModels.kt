@@ -23,17 +23,23 @@ internal object WcModels {
         expiryTimestamp = stored.expiry
     )
 
-    fun session(stored: WcStoredSession) = WalletConnectSession(
-        topic = stored.topic,
-        pairingTopic = stored.pairingTopic,
-        expiry = stored.expiry,
-        namespaces = stored.namespaces.mapValues { it.value.toModel() },
-        requiredNamespaces = stored.requiredNamespaces.mapValues { it.value.toModel() },
-        optionalNamespaces = stored.optionalNamespaces.mapValues { it.value.toModel() },
-        metaData = stored.peer.toModel(),
-        acknowledged = stored.acknowledged,
-        verifyContext = stored.verify?.toModel()
-    )
+    fun session(stored: WcStoredSession): WalletConnectSession {
+        val reconnect = WcPayloads.requiresReconnect(stored)
+        return WalletConnectSession(
+            topic = stored.topic,
+            pairingTopic = stored.pairingTopic,
+            expiry = stored.expiry,
+            namespaces = stored.namespaces.mapValues { (_, grant) ->
+                if (reconnect) grant.copy(methods = emptyList()).toModel() else grant.toModel()
+            },
+            requiredNamespaces = stored.requiredNamespaces.orEmpty().mapValues { it.value.toModel() },
+            optionalNamespaces = stored.optionalNamespaces.orEmpty().mapValues { it.value.toModel() },
+            metaData = stored.peer.toModel(),
+            acknowledged = stored.acknowledged,
+            verifyContext = stored.verify?.toModel(),
+            requiresReconnect = reconnect
+        )
+    }
 
     fun request(stored: WcStoredRequest, session: WcStoredSession?) = WalletConnectRequest(
         topic = stored.topic,

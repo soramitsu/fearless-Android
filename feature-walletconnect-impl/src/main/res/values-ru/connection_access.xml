@@ -1,0 +1,12 @@
+<resources>
+    <string name="access_selected">Доступ при подключении</string>
+    <string name="access_session">Доступ в этом сеансе</string>
+    <string name="access_no_accounts">Подходящий аккаунт не выбран</string>
+    <string name="access_send">Может запрашивать отправку транзакций</string>
+    <string name="access_sign_tx">Может просить подписать транзакции для отправки приложением</string>
+    <string name="access_message">Может запрашивать подпись сообщений</string>
+    <string name="access_typed">Может запрашивать подпись данных, включая разрешения на списание</string>
+    <string name="access_events">Может получать уведомления</string>
+    <string name="access_reconnect">Подписание заблокировано, так как исходные разрешения неизвестны. Отключите приложение и подключите его заново, чтобы проверить разрешения.</string>
+    <string name="access_reconnect_label">Подключитесь заново для подписания</string>
+</resources>

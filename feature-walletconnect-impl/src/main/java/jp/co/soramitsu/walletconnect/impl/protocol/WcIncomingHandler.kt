@@ -130,7 +130,8 @@ internal class WcIncomingHandler(
             optionalNamespaces = optional,
             relayProtocol = WcPairingUri.RELAY_PROTOCOL,
             expiry = minOf(expiry, now + MAX_PROPOSAL_LIFETIME_SECONDS),
-            verify = WcStoredVerify.from(WalletConnectVerifyContext.unknown(null))
+            verify = WcStoredVerify.from(WalletConnectVerifyContext.unknown(null)),
+            scopedPermissions = true
         )
     }
 
@@ -176,11 +177,14 @@ internal class WcIncomingHandler(
         val method = request.string("method") ?: refuse(WcErrors.INVALID_REQUEST, "Malformed request")
         val requestParams = (request["params"] ?: JsonNull).toString()
         if (requestParams.length > WcLimits.MAX_REQUEST_PARAMS_LENGTH) refuse(WcErrors.INVALID_REQUEST, "Request too large")
-        val namespace = session.namespaces[chainId.substringBefore(':')]
+        if (WcPayloads.requiresReconnect(session)) {
+            refuse(WcErrors.UNAUTHORIZED_METHOD, "Reconnect the dApp before signing.")
+        }
+        val namespace = session.namespaces[chainId] ?: session.namespaces[chainId.substringBefore(':')]
         if (namespace == null || chainId !in WcPayloads.approvedChains(namespace)) {
             refuse(WcErrors.UNSUPPORTED_CHAINS, "Unsupported chains.")
         }
-        if (method !in namespace.methods) refuse(WcErrors.UNAUTHORIZED_METHOD, "Unauthorized method.")
+        if (!WcPayloads.permits(session, chainId, method)) refuse(WcErrors.UNAUTHORIZED_METHOD, "Unauthorized method.")
         if (method !in supportedMethods) refuse(WcErrors.UNSUPPORTED_METHODS, "Unsupported methods.")
         val now = clock.nowSeconds()
         val expiry = request.long("expiryTimestamp") ?: now + WcRpcOptionsTable.REQUEST_TTL_SECONDS

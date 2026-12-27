@@ -12,6 +12,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -372,7 +373,7 @@ class WalletConnectClientTest {
     }
 
     @Test
-    fun `chain keyed namespaces are read as their namespace`() {
+    fun `chain keyed namespaces cannot widen permissions at approval or update`() {
         val client = client()
         runBlocking { client.pair(dapp.uri()) }
 
@@ -384,9 +385,38 @@ class WalletConnectClientTest {
         )
 
         val proposal = awaitEvent<WalletConnectEvent.SessionProposal>().proposal
-        val namespace = proposal.optionalNamespaces.getValue("eip155")
-        assertEquals(setOf("eip155:1", "eip155:56"), namespace.chains!!.toSet())
-        assertEquals(setOf("personal_sign", "eth_sign"), namespace.methods.toSet())
+        assertEquals(listOf("personal_sign"), proposal.optionalNamespaces.getValue("eip155:1").methods)
+        assertEquals(listOf("eth_sign"), proposal.optionalNamespaces.getValue("eip155").methods)
+        val broad = mapOf("eip155" to namespace(
+            chains = listOf("eip155:1", "eip155:56"), accounts = listOf(account, "eip155:56:alice"),
+            methods = listOf("personal_sign", "eth_sign")
+        ).copy(events = emptyList()))
+        assertThrows(IllegalArgumentException::class.java) {
+            runBlocking { client.approveSession(proposal.id, broad) }
+        }
+        val narrow = mapOf(
+            "eip155:1" to namespace(methods = listOf("personal_sign")).copy(events = emptyList()),
+            "eip155:56" to namespace(listOf("eip155:56"), listOf("eip155:56:alice"), listOf("eth_sign")).copy(events = listOf("chainChanged"))
+        )
+        val session = runBlocking { client.approveSession(proposal.id, narrow) }
+        dapp.readApproval()
+        dapp.acknowledgeSettle()
+        eventually { client.session(session.topic)?.acknowledged == true }
+        assertThrows(IllegalArgumentException::class.java) {
+            runBlocking { client.updateSession(session.topic, broad) }
+        }
+        val refused = dapp.request("personal_sign", WcTestDapp.paramsOf("[]"), chainId = "eip155:56")
+        eventually { dapp.sessionMessages().filterIsInstance<WcJsonRpc.Error>().any { it.id == refused && it.code == WcErrors.UNAUTHORIZED_METHOD } }
+        val valid = dapp.request("personal_sign", WcTestDapp.paramsOf("[]"))
+        eventually { client.pendingRequests(session.topic).any { it.request.id == valid } }
+        runBlocking {
+            client.emitEvent(session.topic, "eip155:56", "chainChanged", JsonPrimitive("56"))
+            client.updateSession(session.topic, narrow - "eip155:1")
+        }
+        assertTrue(client.pendingRequests(session.topic).isEmpty())
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { client.respond(session.topic, valid, JsonPrimitive("stale")) }
+        }
     }
 
     @Test
@@ -433,6 +463,58 @@ class WalletConnectClientTest {
         assertTrue(restarted.session(topic)!!.acknowledged)
         dapp.request("personal_sign", WcTestDapp.paramsOf("[]"))
         eventually { restarted.pendingRequests(topic).isNotEmpty() }
+    }
+
+    @Test
+    fun `a legacy session with exact single chain history can still answer a request`() {
+        val topic = settledSession(client(), listOf("personal_sign"))
+        scopes.forEach { it.cancel() }
+        relay.dropConnection()
+        val state = Json.decodeFromString(WcStoredState.serializer(), storage.json!!)
+        val legacy = state.sessions.single().copy(scopedPermissions = false)
+        storage.json = Json.encodeToString(WcStoredState.serializer(), state.copy(sessions = listOf(legacy)))
+
+        val restarted = client(fresh = false)
+        eventually { restarted.session(topic)?.requiresReconnect == false && topic in relay.subscriptions && relay.current != null }
+        val id = dapp.request("personal_sign", WcTestDapp.paramsOf("[]"))
+        eventually { restarted.pendingRequests(topic).any { it.request.id == id } }
+        runBlocking { restarted.respond(topic, id, JsonPrimitive("reviewed")) }
+        assertTrue(dapp.sessionMessages().filterIsInstance<WcJsonRpc.Result>().any { it.id == id && it.result == JsonPrimitive("reviewed") })
+    }
+
+    @Test
+    fun `restored merged history blocks pending answers new requests and updates until reconnection`() {
+        val client = client()
+        val topic = settledSession(client)
+        val pending = dapp.request("personal_sign", WcTestDapp.paramsOf("[]"))
+        eventually { client.pendingRequests(topic).any { it.request.id == pending } }
+        scopes.forEach { it.cancel() }
+        relay.dropConnection()
+        val state = Json.decodeFromString(WcStoredState.serializer(), storage.json!!)
+        val original = state.sessions.single()
+        assertTrue(original.scopedPermissions)
+        val legacy = original.copy(
+            scopedPermissions = false,
+            optionalNamespaces = requireNotNull(original.optionalNamespaces).mapValues {
+                it.value.copy(chains = listOf("eip155:1", "eip155:56"))
+            }
+        )
+        storage.json = Json.encodeToString(WcStoredState.serializer(), state.copy(sessions = listOf(legacy)))
+
+        val restarted = client(fresh = false)
+        eventually { restarted.session(topic)?.requiresReconnect == true && topic in relay.subscriptions && relay.current != null }
+        assertTrue(restarted.pendingRequests(topic).isEmpty())
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { restarted.respond(topic, pending, JsonPrimitive("stale")) }
+        }
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { restarted.updateSession(topic, approvedNamespaces()) }
+        }
+        val refused = dapp.request("personal_sign", WcTestDapp.paramsOf("[]"))
+        eventually { dapp.sessionMessages().filterIsInstance<WcJsonRpc.Error>().any { it.id == refused && it.code == WcErrors.UNAUTHORIZED_METHOD } }
+        assertTrue(restarted.pendingRequests(topic).isEmpty())
+        runBlocking { restarted.disconnect(topic) }
+        assertNull(restarted.session(topic))
     }
 
     @Test

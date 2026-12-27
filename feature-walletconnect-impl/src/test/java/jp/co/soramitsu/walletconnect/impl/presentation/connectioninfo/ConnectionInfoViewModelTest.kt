@@ -69,6 +69,7 @@ class ConnectionInfoViewModelTest {
     private val router = mockk<WalletConnectRouter>(relaxed = true)
     private val resources = mockk<ResourceManager> {
         every { getString(any()) } returns "Label"
+        every { getString(R.string.walletconnect_origin_mismatch, any(), any()) } returns "Origin mismatch"
         every { getString(R.string.common_dapp) } returns "dApp"
         every { getString(R.string.all_done) } returns "Done"
         every {
@@ -105,6 +106,16 @@ class ConnectionInfoViewModelTest {
     }
 
     @Test
+    fun usesAccountChainWhenChainsAreOmittedAndRejectsSuffixMatches() = runTest(dispatcher) {
+        val namespace = session.namespaces.getValue("eip155").copy(chains = null, accounts = listOf("eip155:1:prefix$address"))
+        every { interactor.getActiveSessionByTopic("topic") } returns session.copy(namespaces = mapOf("eip155" to namespace))
+        val model = model()
+        awaitState(model)
+        assertEquals("Ethereum", model.state.value.access?.infoItems?.single()?.title)
+        assertEquals(emptyList<Long>(), model.state.value.wallets.map { it.id })
+    }
+
+    @Test
     fun stateUsesVerifiedHostPermissionsExpiryAndOnlyMatchingWallet() = runTest(dispatcher) {
         val model = model()
         awaitState(model)
@@ -117,6 +128,28 @@ class ConnectionInfoViewModelTest {
         assertEquals(listOf(7L), state.wallets.map { it.id })
         assertEquals("Signing wallet", state.wallets.single().title)
         assertEquals("Tomorrow", state.expireDate)
+        assertEquals("Origin mismatch", state.warning)
+        val access = requireNotNull(state.access).infoItems.single()
+        assertEquals("Ethereum", access.title)
+        assertEquals(true, access.subtitle?.contains("eip155:1:$address"))
+        assertEquals(true, access.subtitle?.contains("personal_sign"))
+        assertEquals(true, access.subtitle?.contains("accountsChanged"))
+    }
+
+    @Test
+    fun reconnectWarningPreservesOriginAndDisconnect() = runTest(dispatcher) {
+        val blocked = session.copy(
+            requiresReconnect = true,
+            namespaces = session.namespaces.mapValues { it.value.copy(methods = emptyList()) }
+        )
+        every { interactor.getActiveSessionByTopic("topic") } returns blocked
+        every { resources.getString(R.string.access_reconnect) } returns "Reconnect to sign"
+        val model = model()
+        awaitState(model)
+        assertEquals("Reconnect to sign\nOrigin mismatch", model.state.value.warning)
+        assertEquals("—", model.state.value.permissions?.infoItems?.first()?.subtitle)
+        model.onDisconnectClick()
+        verify { interactor.disconnectSession("topic", any(), any()) }
     }
 
     @Test

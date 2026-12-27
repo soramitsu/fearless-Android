@@ -1,0 +1,12 @@
+<resources>
+    <string name="access_selected">Acesso ao conectar</string>
+    <string name="access_session">Acesso da sessão</string>
+    <string name="access_no_accounts">Nenhuma conta compatível selecionada</string>
+    <string name="access_send">Pode pedir o envio de transações</string>
+    <string name="access_sign_tx">Pode pedir que assine transações para o app enviar</string>
+    <string name="access_message">Pode pedir assinaturas de mensagens</string>
+    <string name="access_typed">Pode pedir assinaturas de dados estruturados, incluindo autorizações de gastos</string>
+    <string name="access_events">Pode receber atualizações</string>
+    <string name="access_reconnect">As assinaturas estão bloqueadas porque as permissões originais não estão claras. Desconecte e reconecte o aplicativo para revisá-las.</string>
+    <string name="access_reconnect_label">Reconecte para assinar</string>
+</resources>

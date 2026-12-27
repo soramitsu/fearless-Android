@@ -27,7 +27,7 @@ internal data class ReownImportSummary(
 
 /**
  * Merges what the removed Reown SDK kept ([ReownLegacySnapshot]) into the in-repo client's state, so
- * that every dApp the user had connected keeps working after the update:
+ * that connections remain manageable after the update. Signing also requires verifiable permission history.
  * - every keyed, complete session and pairing comes over, settled or not and expired or not. Expired ones
  *   are kept so that the client reports them when it starts, through its own expiry path, instead of
  *   their vanishing silently;
@@ -88,8 +88,8 @@ internal object ReownLegacyStateImport {
                 acknowledged = session.acknowledged,
                 settleRequestId = null,
                 namespaces = session.namespaces.mapValues { (_, namespace) -> namespace.toStored() },
-                requiredNamespaces = session.requiredNamespaces.mapValues { (_, namespace) -> namespace.toStored() },
-                optionalNamespaces = session.optionalNamespaces.mapValues { (_, namespace) -> namespace.toStored() },
+                requiredNamespaces = session.requiredNamespaces?.mapValues { (_, namespace) -> namespace.toStored() },
+                optionalNamespaces = session.optionalNamespaces?.mapValues { (_, namespace) -> namespace.toStored() },
                 peer = storedMetadata(session.peer ?: pairingPeers[session.pairingTopic]),
                 verify = null
             )

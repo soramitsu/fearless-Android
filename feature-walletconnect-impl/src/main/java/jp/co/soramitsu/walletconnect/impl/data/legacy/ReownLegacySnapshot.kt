@@ -82,8 +82,8 @@ internal data class ReownLegacySession(
     val expiry: Long,
     val acknowledged: Boolean,
     val namespaces: Map<String, ReownLegacySessionNamespace>,
-    val requiredNamespaces: Map<String, ReownLegacyProposalNamespace>,
-    val optionalNamespaces: Map<String, ReownLegacyProposalNamespace>,
+    val requiredNamespaces: Map<String, ReownLegacyProposalNamespace>?,
+    val optionalNamespaces: Map<String, ReownLegacyProposalNamespace>?,
     /** The dApp's metadata; null when the SDK had none stored (the session still works). */
     val peer: ReownLegacyMetadata?
 )
@@ -128,14 +128,16 @@ internal class ReownLegacySnapshotReader {
     ): List<ReownLegacySession> {
         val database = sources.signDatabase ?: return emptyList()
         val namespaces = database.readTable(NAMESPACE_TABLE).orEmpty().groupBy { it.long(SESSION_ID) }
-        val required = database.readTable(REQUIRED_NAMESPACE_TABLE).orEmpty().groupBy { it.long(SESSION_ID) }
-        val optional = database.readTable(OPTIONAL_NAMESPACE_TABLE).orEmpty().groupBy { it.long(SESSION_ID) }
+        val required = database.readTable(REQUIRED_NAMESPACE_TABLE)?.groupBy { it.long(SESSION_ID) }
+        val optional = database.readTable(OPTIONAL_NAMESPACE_TABLE)?.groupBy { it.long(SESSION_ID) }
         return database.readTable(SESSION_TABLE).orEmpty().mapNotNull { row ->
             val id = row.long(ID)
+            val grants = namespaces[id].orEmpty()
+            val exactGrants = grants.distinctBy { it.requireString(KEY) }.size == grants.size
             val session = sessionOf(row, sources.keyChain, peers[row.string(TOPIC)?.lowercase()])?.copy(
-                namespaces = namespaces[id].orEmpty().associate { it.requireString(KEY) to sessionNamespaceOf(it) },
-                requiredNamespaces = required[id].orEmpty().associate { it.requireString(KEY) to proposalNamespaceOf(it) },
-                optionalNamespaces = optional[id].orEmpty().associate { it.requireString(KEY) to proposalNamespaceOf(it) }
+                namespaces = grants.associate { it.requireString(KEY) to sessionNamespaceOf(it) },
+                requiredNamespaces = required?.takeIf { exactGrants }?.let { proposalHistory(it[id].orEmpty()) },
+                optionalNamespaces = optional?.takeIf { exactGrants }?.let { proposalHistory(it[id].orEmpty()) }
             )
             val problem = when {
                 session == null -> ReownSkipReason.SESSION_INCOMPLETE
@@ -145,6 +147,12 @@ internal class ReownLegacySnapshotReader {
             if (problem != null) skipped += problem
             session.takeIf { problem == null }
         }
+    }
+
+    // A missing table or duplicate key cannot be turned into an empty or last-write-wins history.
+    internal fun proposalHistory(rows: List<SqliteRow>): Map<String, ReownLegacyProposalNamespace>? {
+        if (rows.distinctBy { it.requireString(KEY) }.size != rows.size) return null
+        return rows.associate { it.requireString(KEY) to proposalNamespaceOf(it) }
     }
 
     private fun sessionOf(

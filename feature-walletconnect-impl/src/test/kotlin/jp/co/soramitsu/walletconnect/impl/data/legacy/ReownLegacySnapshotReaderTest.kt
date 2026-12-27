@@ -28,6 +28,15 @@ class ReownLegacySnapshotReaderTest {
     private fun topic(session: String) = sessions.getValue(session)["topic"].asString
 
     @Test
+    fun `duplicate proposal rows cannot be flattened into the last permission list`() {
+        val reader = ReownLegacySnapshotReader()
+        val entry = requireNotNull(sources.signDatabase?.readTable("ProposalNamespaceDao")).first()
+        assertTrue(requireNotNull(reader.proposalHistory(emptyList())).isEmpty())
+        assertEquals(1, reader.proposalHistory(listOf(entry))?.size)
+        assertNull(reader.proposalHistory(listOf(entry, entry)))
+    }
+
+    @Test
     fun `sessions come back with their keys, namespaces and dApp metadata`() {
         val snapshot = ReownLegacySnapshotReader().read(sources)
 
@@ -51,8 +60,8 @@ class ReownLegacySnapshotReaderTest {
             alpha.namespaces.getValue("eip155").methods
         )
         assertEquals(emptyList<String>(), alpha.namespaces.getValue("polkadot").events)
-        assertEquals(listOf("eth_sendTransaction", "personal_sign"), alpha.requiredNamespaces.getValue("eip155").methods)
-        assertEquals(listOf("eip155:137"), alpha.optionalNamespaces.getValue("eip155").chains)
+        assertEquals(listOf("eth_sendTransaction", "personal_sign"), requireNotNull(alpha.requiredNamespaces).getValue("eip155").methods)
+        assertEquals(listOf("eip155:137"), requireNotNull(alpha.optionalNamespaces).getValue("eip155").chains)
         assertEquals(
             ReownLegacyMetadata(
                 name = "Alpha Swap",
@@ -72,7 +81,7 @@ class ReownLegacySnapshotReaderTest {
         assertEquals(sessions.getValue("beta")["peer"].asString, beta.peerPublicKey)
         assertTrue(beta.acknowledged)
         assertNull(beta.namespaces.getValue("eip155:56").chains)
-        assertNull(beta.optionalNamespaces.getValue("eip155").chains)
+        assertNull(requireNotNull(beta.optionalNamespaces).getValue("eip155").chains)
         assertEquals("Beta Lend", beta.peer!!.name)
         assertEquals(emptyList<String>(), beta.peer!!.icons)
         assertNull(beta.peer!!.redirect)

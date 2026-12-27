@@ -18,6 +18,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.compose.component.AccentButton
+import jp.co.soramitsu.common.compose.component.AttentionMessage
 import jp.co.soramitsu.common.compose.component.BottomSheetScreen
 import jp.co.soramitsu.common.compose.component.CollapsibleView
 import jp.co.soramitsu.common.compose.component.InfoItem
@@ -37,14 +38,16 @@ data class ConnectInfoViewState(
     val session: InfoItemViewState,
     val permissions: InfoItemSetViewState?,
     val wallets: List<WalletNameItemViewState>,
-    val expireDate: String
+    val expireDate: String,
+    val access: InfoItemSetViewState? = null,
+    val warning: String? = null
 ) {
     companion object {
         val default = ConnectInfoViewState(
             session = InfoItemViewState.default,
             permissions = null,
             wallets = listOf(),
-            expireDate = "Tue, Aug 23, 2023"
+            expireDate = ""
         )
     }
 }
@@ -72,10 +75,12 @@ fun ConnectionInfoContent(state: ConnectInfoViewState, callback: ConnectionInfoS
                     state = state.session
                 )
 
+                state.warning?.let { AttentionMessage(message = it) }
+                state.access?.let { InfoItemSet(state = it) }
                 state.permissions?.let {
                     CollapsibleView(
                         title = stringResource(id = R.string.connection_review_permissions),
-                        initCollapsed = false
+                        initCollapsed = state.access != null
                     ) {
                         InfoItemSet(state = it)
                     }
@@ -94,7 +99,7 @@ fun ConnectionInfoContent(state: ConnectInfoViewState, callback: ConnectionInfoS
 
                 InfoTableItem(
                     state = TitleValueViewState(
-                        "Expiry",
+                        stringResource(R.string.signing_field_expires),
                         state.expireDate
                     )
                 )

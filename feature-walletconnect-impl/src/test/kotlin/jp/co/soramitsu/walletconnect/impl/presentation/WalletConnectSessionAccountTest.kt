@@ -29,36 +29,46 @@ class WalletConnectSessionAccountTest {
         assertEquals(listOf(evmAddress), session.approvedAddresses("eip155:1"))
         assertEquals(listOf(polkadotAddress), session.approvedAddresses(polkadotChain.caip2id))
         assertTrue(session.approvedAddresses("eip155:56").isEmpty())
+        assertTrue(session.copy(requiresReconnect = true).approvedAddresses("eip155:1").isEmpty())
     }
 
     @Test
     fun `evm account is approved regardless of hex case`() {
         val session = session("eip155:1:$evmAddress")
 
-        assertTrue(session.approvesAccount("eip155:1", ethereumChain.accountIdOf(checksummedEvmAddress), ethereumChain::accountIdOf))
-        assertTrue(session.approvesAccount("eip155:1", evmAddress.fromHex(), ethereumChain::accountIdOf))
+        assertTrue(session.approvesAccount("eip155:1", ethereumChain.accountIdOf(checksummedEvmAddress), ethereumChain::accountIdOf, "personal_sign"))
+        assertTrue(session.approvesAccount("eip155:1", evmAddress.fromHex(), ethereumChain::accountIdOf, "personal_sign"))
     }
 
     @Test
     fun `substrate account is approved in any SS58 format`() {
         val session = session("polkadot:91b171bb158e2d3848fa23a9f1c25182:$polkadotAddress")
 
-        assertTrue(session.approvesAccount(polkadotChain.caip2id, polkadotChain.accountIdOf(genericAddress), polkadotChain::accountIdOf))
+        assertTrue(session.approvesAccount(polkadotChain.caip2id, polkadotChain.accountIdOf(genericAddress), polkadotChain::accountIdOf, "polkadot_signMessage"))
     }
 
     @Test
     fun `account approved on another network or another account is refused`() {
         val session = session("eip155:56:$evmAddress", "eip155:1:0x1111111111111111111111111111111111111111")
 
-        assertFalse(session.approvesAccount("eip155:1", evmAddress.fromHex(), ethereumChain::accountIdOf))
-        assertFalse(session.approvesAccount("eip155:10", evmAddress.fromHex(), ethereumChain::accountIdOf))
+        assertFalse(session.approvesAccount("eip155:1", evmAddress.fromHex(), ethereumChain::accountIdOf, "personal_sign"))
+        assertFalse(session.approvesAccount("eip155:10", evmAddress.fromHex(), ethereumChain::accountIdOf, "personal_sign"))
     }
 
     @Test
     fun `malformed approved address is ignored`() {
         val session = session("polkadot:91b171bb158e2d3848fa23a9f1c25182:not-an-address")
 
-        assertFalse(session.approvesAccount(polkadotChain.caip2id, substrateAccountId, polkadotChain::accountIdOf))
+        assertFalse(session.approvesAccount(polkadotChain.caip2id, substrateAccountId, polkadotChain::accountIdOf, "polkadot_signMessage"))
+    }
+
+    @Test
+    fun `method and account must be approved in the same grant`() {
+        val base = session("eip155:1:$evmAddress")
+        val grant = base.namespaces.getValue("eip155").copy(methods = listOf("personal_sign"))
+        val scoped = base.copy(namespaces = mapOf("eip155:1" to grant))
+        assertTrue(scoped.approvesAccount("eip155:1", evmAddress.fromHex(), ethereumChain::accountIdOf, "personal_sign"))
+        assertFalse(scoped.approvesAccount("eip155:1", evmAddress.fromHex(), ethereumChain::accountIdOf, "eth_sign"))
     }
 
     @Test

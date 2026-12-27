@@ -1,0 +1,12 @@
+<resources>
+    <string name="access_selected">连接后授予的权限</string>
+    <string name="access_session">会话权限</string>
+    <string name="access_no_accounts">未选择匹配的账户</string>
+    <string name="access_send">可请求你发送交易</string>
+    <string name="access_sign_tx">可请求你签署交易，由应用提交</string>
+    <string name="access_message">可请求签署消息</string>
+    <string name="access_typed">可请求签署结构化数据，包括支出许可</string>
+    <string name="access_events">可接收更新</string>
+    <string name="access_reconnect">由于无法确认原始权限，签名已被阻止。请断开应用连接并重新连接，以查看权限。</string>
+    <string name="access_reconnect_label">请重新连接以签名</string>
+</resources>

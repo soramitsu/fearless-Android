@@ -30,6 +30,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
@@ -86,6 +87,7 @@ class SessionProposalFlowTest {
         )
     }
     private val accountRepository = mockk<AccountRepository> {
+        every { allMetaAccountsFlow() } returns MutableStateFlow(emptyList())
         coEvery { getSelectedLightMetaAccount() } returns mockk { every { id } returns 7L }
     }
 
@@ -168,7 +170,19 @@ class SessionProposalFlowTest {
         viewModel.onWalletSelected(wallets[1])
         viewModel.onWalletSelected(wallets[0])
         viewModel.awaitState { state -> state.wallets.map { it.isSelected } == listOf(false, true) }
+        val byNetwork = requireNotNull(viewModel.state.value.access).infoItems.associateBy { it.title }
+        assertEquals(setOf("Ethereum", "Polygon"), byNetwork.keys)
+        assertEquals(false, byNetwork.getValue("Ethereum").subtitle?.contains("eth_signTypedData_v4"))
+        assertEquals(true, byNetwork.getValue("Polygon").subtitle?.contains("eth_signTypedData_v4"))
+        assertEquals(false, byNetwork.getValue("Polygon").subtitle?.contains("eth_sendTransaction"))
         viewModel.onOptionalNetworksClicked()
+        val selected = viewModel.awaitState { it.optionalNetworksSelectorState?.subTitle == "—" }
+        val access = requireNotNull(selected.access).infoItems.single()
+        assertEquals("Ethereum", access.title)
+        assertEquals(true, access.subtitle?.contains("eth_sendTransaction"))
+        assertEquals(false, access.subtitle?.contains("eth_signTypedData_v4"))
+        assertEquals(false, access.subtitle?.contains("accountsChanged"))
+        assertEquals("Polygon", selected.optionalPermissions?.title)
         viewModel.onApproveClick()
 
         coVerify { interactor.approveSession(proposal, setOf(8L), emptySet(), any(), any()) }

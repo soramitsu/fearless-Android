@@ -1,0 +1,12 @@
+<resources>
+    <string name="access_selected">Access if you connect</string>
+    <string name="access_session">Session access</string>
+    <string name="access_no_accounts">No matching account selected</string>
+    <string name="access_send">Can ask you to send transactions</string>
+    <string name="access_sign_tx">Can ask you to sign transactions for the app to submit</string>
+    <string name="access_message">Can request message signatures</string>
+    <string name="access_typed">Can request typed signatures, including spending permits</string>
+    <string name="access_events">Can receive updates</string>
+    <string name="access_reconnect">Signing is blocked because the original permissions are unclear. Disconnect and reconnect the app to review them.</string>
+    <string name="access_reconnect_label">Reconnect to sign</string>
+</resources>
