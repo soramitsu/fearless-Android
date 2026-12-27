@@ -83,6 +83,16 @@ class DappScreenFragment : BaseComposeBottomSheetDialogFragment<DappScreenViewMo
         setStyle(STYLE_NO_TITLE, R.style.CustomBottomSheetDialogTheme)
     }
 
+    override fun onPause() {
+        webView?.setHostResumed(false)
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        webView?.setHostResumed(true)
+    }
+
     @Composable
     override fun Content(padding: PaddingValues) {
         val state by viewModel.state.collectAsStateWithLifecycle()
@@ -158,8 +168,10 @@ class DappScreenFragment : BaseComposeBottomSheetDialogFragment<DappScreenViewMo
         // Bridge calls run on the main thread; each names the main frame's current page.
         webView.jsBridge = DAppBridge(
             deviceInfo = JsonBuilder.device(tonContractMaxMessages, appVersionName).toString(),
-            send = { array -> viewModel.send(array, webView.url) },
-            connect = { version, request -> viewModel.connect(version, request, webView.url) },
+            send = { array -> viewModel.send(array, webView.url, webView::withNativeReview) },
+            connect = { version, request ->
+                viewModel.connect(version, request, webView.url, webView::withNativeReview)
+            },
             restoreConnection = { viewModel.restoreConnection(webView.url) },
             disconnect = { viewModel.disconnect(webView.url) },
             tonapiFetch = { url, options ->

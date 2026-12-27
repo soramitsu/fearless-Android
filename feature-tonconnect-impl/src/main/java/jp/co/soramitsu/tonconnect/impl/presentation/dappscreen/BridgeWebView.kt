@@ -13,6 +13,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -42,6 +44,42 @@ class BridgeWebView @JvmOverloads constructor(
     @Volatile
     private var pageToken: String? = null
 
+    private var hostResumed = true
+    private var reviewDepth = 0
+    private var pagePaused = false
+
+    internal fun setHostResumed(resumed: Boolean) {
+        hostResumed = resumed
+        updatePageActivity()
+    }
+
+    // A separate native dialog covers the page during review, including its raw-data sheet.
+    // Pause only this WebView. Keep its JS promises, timers and bridge intact.
+    private fun updatePageActivity() {
+        val pause = !hostResumed || reviewDepth > 0
+        if (released || pause == pagePaused) return
+        if (pause) onPause() else onResume()
+        pagePaused = pause
+    }
+
+    internal suspend fun <T> withNativeReview(review: suspend () -> T): T {
+        currentCoroutineContext().ensureActive()
+        val token = checkNotNull(pageToken)
+        check(!released && DappBridgeAccess.isAuthorized(token, pageToken, url, trustedOrigin))
+        reviewDepth++
+        try {
+            updatePageActivity()
+            return review()
+        } finally {
+            // Navigation retires the old document's reviews. Never resume a replacement
+            // page or a destroyed view from a late result.
+            if (pageToken == token && !released) {
+                reviewDepth--
+                updatePageActivity()
+            }
+        }
+    }
+
     private val webViewCallback = object : Callback() {
         override fun onPageStarted(url: String, favicon: Bitmap?) {
             super.onPageStarted(url, favicon)
@@ -58,6 +96,7 @@ class BridgeWebView @JvmOverloads constructor(
     override fun destroy() {
         if (released) return
         pageToken = null
+        reviewDepth = 0
         trustedOrigin = null
         jsBridge = null
         pageJob?.cancel()
@@ -67,12 +106,15 @@ class BridgeWebView @JvmOverloads constructor(
     }
 
     private fun initBridge(pageUrl: String) {
-        pageJob?.cancel()
+        val previousJob = pageJob
         pageJob = null
         // Each main-frame page gets a new token, and a page of another origin gets no bridge.
         val token = DappBridgeAccess.newPageToken()
             .takeIf { DappBridgeAccess.isTrustedPage(pageUrl, trustedOrigin) }
         pageToken = token
+        reviewDepth = 0
+        previousJob?.cancel()
+        updatePageActivity()
         val bridge = jsBridge
         if (bridge != null && token != null) {
             executeJS(bridge.jsInjection(token))

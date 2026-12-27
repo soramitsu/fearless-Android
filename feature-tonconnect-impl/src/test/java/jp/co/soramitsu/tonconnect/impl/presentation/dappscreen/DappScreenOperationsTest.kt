@@ -90,6 +90,34 @@ class DappScreenOperationsTest {
     }
 
     @Test
+    fun onlyApprovedRequestsEnterReviewAndBroadcastRunsAfterItCloses() = runTest(dispatcher) {
+        val events = mutableListOf<String>()
+        coEvery { router.openTonConnectionAndWaitForResult(app, null) } coAnswers {
+            events += "connect"
+            signed
+        }
+        coEvery { router.openTonSignRequestWithResult(any(), any(), any()) } coAnswers {
+            events += "sign"
+            Result.success("boc" to "hash")
+        }
+        coEvery { interactor.sendBlockchainMessage(any(), any()) } coAnswers {
+            events += "broadcast"
+            Unit
+        }
+        model.connect(1, request, page) { error("bad version") }
+        model.send(JSONArray(), page) { error("empty request") }
+        model.connect(2, request, page) { present ->
+            events += "enter"
+            present().also { events += "leave" }
+        }
+        model.send(message(), page) { present ->
+            events += "enter"
+            present().also { events += "leave" }
+        }
+        assertEquals(listOf("enter", "connect", "leave", "enter", "sign", "leave", "broadcast"), events)
+    }
+
+    @Test
     fun successfulConnectBindsTheReturnedWalletAndReturnsApproval() = runTest(dispatcher) {
         assertSame(signed, model.connect(2, request, page))
         assertEquals(TonConnectionIdentity(connection), model.sessionConnection)

@@ -32,6 +32,12 @@ import org.json.JSONObject
 import java.util.concurrent.CancellationException
 import javax.inject.Inject
 
+// The browser owns the lifetime of its view. Pass the review scope only for this call.
+internal typealias NativeReview<T> = suspend (suspend () -> T) -> T
+
+private suspend fun <T> presentReview(review: NativeReview<T>?, present: suspend () -> T): T =
+    if (review == null) present() else review(present)
+
 @HiltViewModel
 class DappScreenViewModel @Inject constructor(
     private val interactor: TonConnectInteractor,
@@ -60,15 +66,17 @@ class DappScreenViewModel @Inject constructor(
     suspend fun connect(
         version: Int,
         request: ConnectRequest,
-        pageUrl: String?
+        pageUrl: String?,
+        review: NativeReview<JSONObject>? = null
     ): JSONObject {
         val app = when (val authorization = authorizeConnect(version, request, pageUrl)) {
             is ConnectAuthorization.Rejected -> return JsonBuilder.connectEventError(authorization.error)
             is ConnectAuthorization.Approved -> authorization.app
         }
 
-        val signedRequest =
+        val signedRequest = presentReview(review) {
             tonConnectRouter.openTonConnectionAndWaitForResult(app, request.proofPayload)
+        }
         val result = kotlin.runCatching {
             interactor.respondDappConnectRequest(
                 null,
@@ -107,7 +115,11 @@ class DappScreenViewModel @Inject constructor(
         return ConnectAuthorization.Approved(app)
     }
 
-    suspend fun send(array: JSONArray, pageUrl: String?): JSONObject {
+    suspend fun send(
+        array: JSONArray,
+        pageUrl: String?,
+        review: NativeReview<Result<Pair<String, String>>>? = null
+    ): JSONObject {
         val messages = BridgeEvent.Message.parse(array)
         if (messages.size != 1) {
             return JsonBuilder.responseError(0, BridgeError.BAD_REQUEST)
@@ -120,7 +132,7 @@ class DappScreenViewModel @Inject constructor(
 
         @Suppress("SwallowedException")
         return try {
-            sendTransaction(message, pageUrl).fold(
+            sendTransaction(message, pageUrl, review).fold(
                 { boc -> JsonBuilder.responseSendTransaction(id, boc) },
                 { JsonBuilder.responseError(id, BridgeError.UNKNOWN) }
             )
@@ -137,14 +149,20 @@ class DappScreenViewModel @Inject constructor(
      * Signs only for an established connection of this page, with the wallet that
      * connection is bound to, and only after the request passed validation for it.
      */
-    internal suspend fun sendTransaction(message: BridgeEvent.Message, pageUrl: String?): Result<String> {
+    internal suspend fun sendTransaction(
+        message: BridgeEvent.Message,
+        pageUrl: String?,
+        review: NativeReview<Result<Pair<String, String>>>? = null
+    ): Result<String> {
         val connection = activeConnection(pageUrl) ?: throw BridgeError.Exception(BridgeError.UNKNOWN_APP)
         val signRequest = interactor.prepareSignRequest(message.params, connection.metaId, connection.source.isTestnet)
-        val signResult = tonConnectRouter.openTonSignRequestWithResult(
-            DappModel(TonDappConnection(connection)),
-            message.method.title,
-            signRequest
-        )
+        val signResult = presentReview(review) {
+            tonConnectRouter.openTonSignRequestWithResult(
+                DappModel(TonDappConnection(connection)),
+                message.method.title,
+                signRequest
+            )
+        }
 
         if (signResult.isFailure) return signResult.map { it.first }
 

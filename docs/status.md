@@ -10,6 +10,8 @@ TON Testnet approvals decode single-pool TONSWAP market swaps between T3 and USD
 
 The embedded TON browser exposes only the TON message port and releases it when the page or browser goes away. A lost renderer closes the browser without retrying a pending payment. The signing sheet owns its scroll gestures and accepts one confirmation across holdings updates. Preview uses the admitted wallet and network immediately. A balance refresh can copy the catalog without interrupting confirmation. Sign still checks the current network, connected web session and wallet lock.
 
+The TON browser pauses page rendering while the native connection or signing review is open. The page and its JavaScript bridge stay in place. Closing a review resumes only the current page when the browser is active.
+
 ## Android 4.3.11 (246) — 26 December 2026
 
 [Build 246](releases/4.3.11.md#build-246) includes the Taira, bridge, Buy and QR changes below.

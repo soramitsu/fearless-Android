@@ -5,7 +5,9 @@ import android.webkit.RenderProcessGoneDetail
 import androidx.activity.ComponentActivity
 import io.mockk.mockk
 import jp.co.soramitsu.tonconnect.api.model.BridgeError
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -100,6 +102,66 @@ class BridgeWebViewTest {
         assertNull(view.parent)
         assertEquals(script, shadowOf(view).lastEvaluatedJavascript)
         assertEquals(oldUrl, shadowOf(view).lastLoadedUrl)
+    }
+
+    @Test
+    fun nativeReviewPausesOnlyItsPageAndKeepsTheBridgeAndScriptQueue() = runBlocking {
+        val token = bridge.tokens.single()
+        val original = shadowOf(view).lastLoadedUrl
+        assertFalse(shadowOf(view).wasOnPauseCalled())
+        val result = view.withNativeReview {
+            assertTrue(shadowOf(view).wasOnPauseCalled())
+            view.withNativeReview { view.executeJS("window.reviewPending = true") }
+            assertEquals("window.reviewPending = true", shadowOf(view).lastEvaluatedJavascript)
+            assertFalse(shadowOf(view).wasOnResumeCalled())
+            "accepted"
+        }
+        assertEquals("accepted", result)
+        assertTrue(shadowOf(view).wasOnResumeCalled())
+        assertEquals(original, shadowOf(view).lastLoadedUrl)
+        assertEquals(listOf(token), bridge.tokens)
+        view.postMessage(invocation("send", token).toString())
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, bridge.calls.size)
+        assertTrue(shadowOf(view).lastEvaluatedJavascript.contains("fulfilled"))
+    }
+
+    @Test
+    fun cancelledReviewWaitsForTheHostBeforeResuming() = runBlocking {
+        val failure = runCatching {
+            view.withNativeReview<Unit> {
+                view.setHostResumed(false)
+                throw CancellationException()
+            }
+        }
+        assertTrue(failure.exceptionOrNull() is CancellationException)
+        assertTrue(shadowOf(view).wasOnPauseCalled())
+        assertFalse(shadowOf(view).wasOnResumeCalled())
+        view.setHostResumed(true)
+        assertTrue(shadowOf(view).wasOnResumeCalled())
+    }
+
+    @Test
+    fun releasedPageIsNeverResumedAfterReview() = runBlocking {
+        view.withNativeReview { view.destroy() }
+        view.setHostResumed(true)
+        assertTrue(shadowOf(view).wasOnPauseCalled())
+        assertFalse(shadowOf(view).wasOnResumeCalled())
+        assertTrue(shadowOf(view).wasDestroyCalled())
+    }
+
+    @Test
+    fun navigationDuringReviewInvalidatesOnlyTheOldDocument() = runBlocking {
+        val oldToken = bridge.tokens.single()
+        view.withNativeReview { loadPage("https://dapp.example/next") }
+        assertTrue(shadowOf(view).wasOnResumeCalled())
+        assertEquals(2, bridge.tokens.size)
+        view.withNativeReview {
+            view.postMessage(invocation("send", oldToken).toString())
+            view.postMessage(invocation("send", bridge.tokens.last()).toString())
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, bridge.calls.size)
     }
 
     @Test
