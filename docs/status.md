@@ -6,6 +6,8 @@ The TON Connect raw transaction view shows each address, exact nanotons, encoded
 
 TON Testnet approvals identify T3, USDT and USDC by deriving the connected account’s jetton wallets from the pinned TONSWAP testnet masters and code. A recent deposit can be reviewed before the indexer updates. A provider label alone cannot identify those tokens.
 
+TON Testnet approvals decode single-pool TONSWAP market swaps between T3 and USDT or USDC in either direction. The approval shows exact input, minimum output, expiry, recipients, pool, wallet and TON costs. Unverified instructions retain the warning and raw review.
+
 ## Android 4.3.11 (246) — 26 December 2026
 
 [Build 246](releases/4.3.11.md#build-246) includes the Taira, bridge, Buy and QR changes below.

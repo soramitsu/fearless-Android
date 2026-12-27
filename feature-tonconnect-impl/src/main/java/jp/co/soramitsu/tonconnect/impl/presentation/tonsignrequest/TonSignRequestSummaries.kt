@@ -5,6 +5,7 @@ import jp.co.soramitsu.common.compose.component.SigningSummarySection
 import jp.co.soramitsu.common.compose.component.SigningSummaryViewState
 import jp.co.soramitsu.common.resources.ResourceManager
 import jp.co.soramitsu.common.utils.formatExactTokenAmount
+import jp.co.soramitsu.common.utils.formatSigningTime
 import jp.co.soramitsu.common.utils.tonAccountId
 import jp.co.soramitsu.core.utils.utilityAsset
 import jp.co.soramitsu.feature_tonconnect_impl.R
@@ -62,6 +63,9 @@ class TonSignRequestSummaries internal constructor(
 
                 val owner = AddrStd.parse(tonPublicKey.tonAccountId(true))
                 if (!TonConnectSendTransactionPolicy.isFromWallet(request.fromValue, owner)) return undecoded()
+                TonSwapTestnetSwap.decode(request, owner, System.currentTimeMillis() / 1000L)?.let {
+                    return presentSwap(chain, it)
+                }
                 val verified = TonSwapTestnetJettons.walletsOf(owner)
                 if (wallets.all { it in verified }) verified else jettonsOf(chain, tonPublicKey) + verified
             }
@@ -94,7 +98,12 @@ class TonSignRequestSummaries internal constructor(
             title = null,
             rows = listOf(SigningDetailViewState(string(R.string.common_total), tonAmount(chain, total)))
         ).takeIf { messages.size > 1 }
-        val isComplete = messages.isNotEmpty() && messages.all { it.payload.isComplete && !it.deploysContract }
+        val isComplete = messages.isNotEmpty() && messages.all { message ->
+            val transfer = message.payload as? TonConnectPayloadSummary.JettonTransfer
+            val unverifiedPoolCall = transfer != null && TonSwapTestnetSwap.isPool(transfer.recipient) &&
+                chain.isTestNet && chain.id == tonTestnetChainId
+            message.payload.isComplete && !message.deploysContract && !unverifiedPoolCall
+        }
         val warnings = listOfNotNull(
             string(R.string.signing_warning_ton_state_init).takeIf { messages.any { it.deploysContract } },
             string(R.string.signing_warning_undecoded).takeIf { !isComplete }
@@ -104,6 +113,34 @@ class TonSignRequestSummaries internal constructor(
             sections = sections + listOfNotNull(totalSection),
             warnings = warnings,
             showsRawData = !isComplete
+        )
+    }
+
+    private fun presentSwap(chain: Chain, swap: TonSwapTestnetSwap): SigningSummaryViewState {
+        val action = string(R.string.common_action_swap)
+        val amount = swap.amount.formatExactTokenAmount(swap.input.decimals, swap.input.symbol)
+        val minimum = swap.minimum.formatExactTokenAmount(swap.output.decimals, swap.output.symbol)
+        val owner = swap.owner.toString(userFriendly = true, urlSafe = true, testOnly = true, bounceable = false)
+        val rows = listOf(
+            row(R.string.signing_field_action, action),
+            row(R.string.signing_field_token, "${swap.input.symbol} → ${swap.output.symbol}"),
+            row(R.string.common_amount, amount),
+            row(R.string.polkaswap_minimum_received_title, minimum),
+            row(R.string.signing_field_expires, formatSigningTime(swap.deadline)),
+            row(R.string.signing_field_recipient, owner),
+            row(R.string.ton_signing_swap_refund_to, owner),
+            row(R.string.ton_signing_swap_pool, swap.pool.toString(userFriendly = true, urlSafe = true, testOnly = true, bounceable = true)),
+            row(R.string.signing_field_jetton_wallet, swap.wallet.toString(userFriendly = true, urlSafe = true, testOnly = true, bounceable = true)),
+            row(R.string.signing_field_forward_amount, tonAmount(chain, swap.forwarded)),
+            row(R.string.signing_field_excess_to, owner),
+            row(R.string.signing_field_ton_attached, tonAmount(chain, swap.attached)),
+            row(R.string.ton_signing_swap_query_id, swap.queryId.toString())
+        )
+        return SigningSummaryViewState(
+            headline = "$action · $amount → ${swap.output.symbol}",
+            sections = listOf(SigningSummarySection(title = null, rows = rows)),
+            warnings = emptyList(),
+            showsRawData = true
         )
     }
 

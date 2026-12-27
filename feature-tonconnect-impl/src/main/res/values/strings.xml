@@ -1,0 +1,5 @@
+<resources>
+    <string name="ton_signing_swap_pool">TONSWAP pool</string>
+    <string name="ton_signing_swap_refund_to">Refund to</string>
+    <string name="ton_signing_swap_query_id">Query ID</string>
+</resources>

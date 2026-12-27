@@ -25,10 +25,14 @@ internal object TonSwapTestnetJettons {
     private val t3Code = codeReference("0a802744ee6ce5b65470f5072e03015675ac6071b1132403d7ca3cf73f7113c6", 19)
     private val stableCode = codeReference("8f452d7a4dfd74066b682365177259ed05734435be76b5fd4bd5d8af2b7c3d68", 5)
 
+    val t3 = TonJetton("T3", 9)
+    val usdt = TonJetton("USDT", 6)
+    val usdc = TonJetton("USDC", 6)
+
     fun walletsOf(owner: AddrStd): Map<String, TonJetton> = mapOf(
-        wallet(t3Code, t3Data(owner)) to TonJetton("T3", 9),
-        wallet(stableCode, stableData(owner, USDT)) to TonJetton("USDT", 6),
-        wallet(stableCode, stableData(owner, USDC)) to TonJetton("USDC", 6)
+        wallet(t3Code, t3Data(owner)) to t3,
+        wallet(stableCode, stableData(owner, USDT)) to usdt,
+        wallet(stableCode, stableData(owner, USDC)) to usdc
     )
 
     // A balance row cannot bestow a pinned name on an arbitrary contract.
