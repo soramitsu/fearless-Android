@@ -8,6 +8,8 @@ TON Testnet approvals identify T3, USDT and USDC by deriving the connected accou
 
 TON Testnet approvals decode single-pool TONSWAP market swaps between T3 and USDT or USDC in either direction. The approval shows exact input, minimum output, expiry, recipients, pool, wallet and TON costs. Unverified instructions retain the warning and raw review.
 
+The embedded TON browser exposes only the TON message port and releases it when the page or browser goes away. A lost renderer closes the browser without retrying a pending payment. The signing sheet owns its scroll gestures and accepts one confirmation across holdings updates. It rechecks the connected web session and the wallet lock before signing.
+
 ## Android 4.3.11 (246) — 26 December 2026
 
 [Build 246](releases/4.3.11.md#build-246) includes the Taira, bridge, Buy and QR changes below.

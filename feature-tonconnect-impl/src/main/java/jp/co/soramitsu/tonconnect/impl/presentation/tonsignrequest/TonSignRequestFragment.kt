@@ -37,6 +37,8 @@ class TonSignRequestFragment : BaseComposeBottomSheetDialogFragment<TonSignReque
 
     override fun setupBehavior(behavior: BottomSheetBehavior<FrameLayout>) {
         behavior.state = BottomSheetBehavior.STATE_EXPANDED
+        // The review scrolls within the sheet. A settling sheet must not intercept the next tap.
+        behavior.isDraggable = false
         behavior.isHideable = false
         behavior.skipCollapsed = true
     }

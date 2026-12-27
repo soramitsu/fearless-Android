@@ -24,6 +24,7 @@ import jp.co.soramitsu.common.submission.PriorSendUnresolved
 import jp.co.soramitsu.common.submission.PriorSendWentThrough
 import jp.co.soramitsu.core.models.Ecosystem
 import jp.co.soramitsu.coredb.model.ConnectionSource
+import jp.co.soramitsu.coredb.model.TonConnectionLocal
 import jp.co.soramitsu.feature_tonconnect_impl.R
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
 import jp.co.soramitsu.testshared.submission.UserScreen
@@ -190,6 +191,98 @@ class TonSignRequestPortfolioAdoptionTest {
         vm.onSignClick()
         runCurrent()
         coVerify(exactly = 0) { interactor.signMessage(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun oneTapSurvivesQuoteUpdatesAndCannotSignAgainAfterSuccess() = runTest(dispatcher) {
+        val original = ready("Request wallet")
+        balances.value = original
+        val vm = create(dapp(7))
+        runCurrent()
+        vm.onPreviewClick()
+        runCurrent()
+        val release = CompletableDeferred<Unit>()
+        coEvery { interactor.getConnectedDapps(ConnectionSource.WEB) } coAnswers {
+            release.await()
+            connections.value
+        }
+        vm.onSignClick()
+        assertTrue((vm.state.value as TonSignPreviewViewState).loading)
+        runCurrent()
+        val refreshed = original.shown.copy(amount = BigDecimal.ONE)
+        balances.value = TotalBalance.Ready(
+            original.meta, original.chainsById, original.currencyId, original.fiatSymbol,
+            true, refreshed, original.hidden, refreshed
+        )
+        runCurrent()
+        release.complete(Unit)
+        runCurrent()
+        coVerify(exactly = 1) { interactor.signMessage(chain, "sendTransaction", any(), 7) }
+        vm.onSignClick()
+        runCurrent()
+        coVerify(exactly = 1) { interactor.signMessage(any(), any(), any(), any()) }
+        verify(exactly = 1) { router.backWithResult(any()) }
+    }
+
+    @Test
+    fun lostAndRestoredPortfolioDoesNotResumeAnEarlierTap() = runTest(dispatcher) {
+        val original = ready("Request wallet")
+        balances.value = original
+        val vm = create(dapp(7))
+        runCurrent()
+        vm.onPreviewClick()
+        runCurrent()
+        val release = CompletableDeferred<Unit>()
+        coEvery { interactor.getChain() } coAnswers { release.await(); chain }
+        vm.onSignClick()
+        runCurrent()
+        balances.value = TotalBalance.Unavailable
+        runCurrent()
+        assertFalse((vm.state.value as TonSignPreviewViewState).walletReady)
+        balances.value = original
+        runCurrent()
+        release.complete(Unit)
+        runCurrent()
+        coVerify(exactly = 0) { interactor.signMessage(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun webSigningRechecksTheExactSessionAfterChainLookup() = runTest(dispatcher) {
+        balances.value = ready("Request wallet")
+        val app = dapp(7).copy(connectionSource = ConnectionSource.WEB)
+        val id = requireNotNull(app.connectionIdentityOrNull())
+        val vm = create(app)
+        runCurrent()
+        vm.onPreviewClick()
+        runCurrent()
+        coEvery { interactor.getConnection(id) } returns TonConnectionLocal(
+            id.metaId, "replacement-client", "Dapp", "", id.url, id.source
+        )
+        vm.onSignClick()
+        runCurrent()
+        coVerify(exactly = 1) { interactor.getConnection(id) }
+        coVerify(exactly = 0) { interactor.signMessage(any(), any(), any(), any()) }
+        assertFalse((vm.state.value as TonSignPreviewViewState).walletReady)
+    }
+
+    @Test
+    fun relockDuringWebSessionLookupPreventsTheSignature() = runTest(dispatcher) {
+        balances.value = ready("Request wallet")
+        val app = dapp(7).copy(connectionSource = ConnectionSource.WEB)
+        val id = requireNotNull(app.connectionIdentityOrNull())
+        val vm = create(app)
+        runCurrent()
+        vm.onPreviewClick()
+        runCurrent()
+        coEvery { interactor.getConnection(id) } coAnswers {
+            WalletSessionLock.lock()
+            TonConnectionLocal(id.metaId, app.identifier, "Dapp", "", id.url, id.source)
+        }
+        vm.onSignClick()
+        runCurrent()
+        coVerify(exactly = 1) { interactor.getConnection(id) }
+        coVerify(exactly = 0) { interactor.signMessage(any(), any(), any(), any()) }
+        assertFalse((vm.state.value as TonSignPreviewViewState).loading)
     }
 
     @Test

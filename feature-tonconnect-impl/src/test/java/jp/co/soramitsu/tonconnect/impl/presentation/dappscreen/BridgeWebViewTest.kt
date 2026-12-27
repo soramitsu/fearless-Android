@@ -1,14 +1,18 @@
 package jp.co.soramitsu.tonconnect.impl.presentation.dappscreen
 
 import android.os.Looper
+import android.webkit.RenderProcessGoneDetail
 import androidx.activity.ComponentActivity
+import io.mockk.mockk
 import jp.co.soramitsu.tonconnect.api.model.BridgeError
+import kotlinx.coroutines.CompletableDeferred
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -51,6 +55,51 @@ class BridgeWebViewTest {
         assertTrue(script.contains("fulfilled"))
         assertTrue(script.contains("request-1"))
         assertTrue(script.contains(token))
+    }
+
+    @Test
+    fun onlyTheMessagePortIsExposedAndQueuedMessagesCannotOutliveTheView() {
+        assertNull(shadowOf(view).getJavascriptInterface("AndroidWebViewBridge"))
+        val port = shadowOf(view).getJavascriptInterface("ReactNativeWebView") as BridgeWebView.MessagePort
+        val message = invocation("send", bridge.tokens.last()).toString()
+        Thread { port.postMessage(message) }.apply { start() }.join()
+        view.destroy()
+        port.postMessage(message)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(bridge.calls.isEmpty())
+        assertNull(view.jsBridge)
+        assertNull(view.trustedOrigin)
+        assertNull(view.parent)
+    }
+
+    @Test
+    fun rendererLossReleasesTheBridgeOnceWithoutNavigationOrReplayingTheRequest() {
+        val client = shadowOf(view).webViewClient
+        val oldUrl = shadowOf(view).lastLoadedUrl
+        val script = shadowOf(view).lastEvaluatedJavascript
+        var losses = 0
+        view.addCallback(object : WebViewFixed.Callback() {
+            override fun onRendererGone(view: WebViewFixed) {
+                losses++
+            }
+        })
+        val pending = CompletableDeferred<Unit>()
+        bridge.pending = pending
+        view.postMessage(invocation("send", bridge.tokens.last()).toString())
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, bridge.calls.size)
+        assertTrue(client.onRenderProcessGone(view, mockk<RenderProcessGoneDetail>()))
+        assertTrue(client.onRenderProcessGone(view, mockk<RenderProcessGoneDetail>()))
+        view.destroy()
+        pending.complete(Unit)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(bridge.finishedWaiting)
+        assertEquals(1, bridge.calls.size)
+        assertEquals(1, losses)
+        assertTrue(shadowOf(view).wasDestroyCalled())
+        assertNull(view.parent)
+        assertEquals(script, shadowOf(view).lastEvaluatedJavascript)
+        assertEquals(oldUrl, shadowOf(view).lastLoadedUrl)
     }
 
     @Test
@@ -150,11 +199,18 @@ class BridgeWebViewTest {
 
     private class RecordingBridge : JsBridge("fixture") {
         override val availableFunctions = arrayOf("send", "fail")
+        var pending: CompletableDeferred<Unit>? = null
+        var finishedWaiting = false
         val tokens = mutableListOf<String>()
         val calls = mutableListOf<Pair<String, String>>()
 
         override suspend fun invokeFunction(name: String, args: JSONArray): Any? {
             calls += name to args.toString()
+            try {
+                pending?.await()
+            } finally {
+                finishedWaiting = true
+            }
             return when (name) {
                 "send" -> """{"ok":true}"""
                 "fail" -> error("denied")

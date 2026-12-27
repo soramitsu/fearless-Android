@@ -8,6 +8,8 @@ After a fresh T3 faucet claim, check that the Android preview shows **1 T3** eve
 
 Check a direct swap after claiming T3. Confirm the approval’s minimum matches the signed request and inspect the recipient, refund address, pool and expiry. Keep raw review available. Check that a changed recipient, an unknown pool or added instructions still trigger the warning.
 
+Keep the TONSWAP page open during connection and approval. Scroll to the query ID, tap **Sign** once, and verify a single delivery without a second tap, retry or reload. Test a revoked session and an interrupted renderer separately. Neither should replay a request.
+
 ## MoonPay key in release builds — 25 December 2026
 
 The policy script pins the MoonPay-only list and its key check in `provideBuyTokenIntegration`. The build step of `android-release.yml` does not pass `MOONPAY_PRODUCTION_PUBLIC_KEY`, so it now stops there; pass the live key (`pk_live_...`) if that workflow is used again, as every other way of building a release must. Run `bash scripts/test-android-release-moonpay-key.sh` with the other release guard tests.

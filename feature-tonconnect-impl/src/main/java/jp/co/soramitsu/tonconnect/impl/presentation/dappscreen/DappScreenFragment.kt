@@ -52,6 +52,16 @@ class DappScreenFragment : BaseComposeBottomSheetDialogFragment<DappScreenViewMo
     private var allowedOrigin: String? = null
 
     private val webViewCallback = object : WebViewFixed.Callback() {
+        override fun onRendererGone(view: WebViewFixed) {
+            if (view !== webView) return
+            webView = null
+            allowedOrigin = null
+            if (isAdded) {
+                showMessage(getString(R.string.common_error_general_message))
+                dismissAllowingStateLoss()
+            }
+        }
+
         override fun shouldOverrideUrlLoading(request: WebResourceRequest): Boolean {
             val trustedOrigin = allowedOrigin ?: return true
             return !TonConnectUrlValidator.isSameOrigin(request.url.toString(), trustedOrigin)
@@ -104,6 +114,13 @@ class DappScreenFragment : BaseComposeBottomSheetDialogFragment<DappScreenViewMo
                             webView = createdWebView
                             webViewSetup(createdWebView, state)
                             createdWebView
+                        },
+                        onRelease = { released ->
+                            if (webView === released) {
+                                webView = null
+                                allowedOrigin = null
+                            }
+                            released.destroy()
                         },
                         update = {}
                     )

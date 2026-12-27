@@ -10,7 +10,6 @@ import jp.co.soramitsu.account.api.domain.model.TotalBalance
 import jp.co.soramitsu.account.api.presentation.account.CapturedPortfolioDetail
 import jp.co.soramitsu.account.api.presentation.account.admitRequestPortfolio
 import jp.co.soramitsu.account.api.presentation.account.capturedPortfolioDetailFlow
-import jp.co.soramitsu.account.api.presentation.account.isCurrentRequestPortfolio
 import jp.co.soramitsu.account.api.presentation.account.withAllHoldings
 import jp.co.soramitsu.common.address.AddressIconGenerator
 import jp.co.soramitsu.common.base.BaseViewModel
@@ -73,7 +72,26 @@ class TonSignRequestViewModel @Inject constructor(
     // Set once an earlier payment of the wallet is reported as gone through; this request is never signed from here.
     private var earlierSendWentThrough = false
 
+    private var signed = false
+    private var bindingRevision = 0L
     private var requestPortfolioSource: TotalBalance = TotalBalance.AwaitingSelection
+        set(value) {
+            val old = field as? TotalBalance.Ready
+            // A quote or quantity refresh creates a new Ready with the same account and catalog.
+            // Loading, revocation and every change of authority (including A → B → A) end a tap.
+            if (old == null || value !is TotalBalance.Ready || old.meta !== value.meta ||
+                old.chainsById !== value.chainsById || old.currencyId != value.currencyId || old.fiatSymbol != value.fiatSymbol
+            ) {
+                bindingRevision++
+            }
+            field = value
+        }
+
+    private fun currentWallet(revision: Long, metaId: Long): TotalBalance.Ready? {
+        if (revision != bindingRevision || requestBindingInvalidated || requestMetaId != metaId) return null
+        return (requestPortfolioSource as? TotalBalance.Ready)?.takeIf { it.meta.id == metaId }
+    }
+
     private var requestWalletItem = WalletItemViewState(
         id = 0,
         title = "",
@@ -100,7 +118,8 @@ class TonSignRequestViewModel @Inject constructor(
                 subtitle = "",
                 singleLine = true
             ),
-            wallet = requestWalletItem
+            wallet = requestWalletItem,
+            walletReady = false
         )
         try {
             val connections = if (dApp.metaId == null) {
@@ -160,8 +179,9 @@ class TonSignRequestViewModel @Inject constructor(
                 ).withAllHoldings(captured.source, resourceManager)
                 state.update { previous ->
                     when (previous) {
-                        is TonSignRequestViewState -> previous.copy(wallet = requestWalletItem)
+                        is TonSignRequestViewState -> previous.copy(wallet = requestWalletItem, walletReady = ready != null && !requestBindingInvalidated)
                         is TonSignPreviewViewState -> previous.copy(
+                            walletReady = ready != null && !requestBindingInvalidated,
                             wallet = WalletNameItemViewState(
                                 id = requestWalletItem.id,
                                 title = requestWalletItem.title,
@@ -229,8 +249,9 @@ class TonSignRequestViewModel @Inject constructor(
             .withAllHoldings(TotalBalance.Unavailable, resourceManager)
         state.update { previous ->
             when (previous) {
-                is TonSignRequestViewState -> previous.copy(wallet = requestWalletItem)
+                is TonSignRequestViewState -> previous.copy(wallet = requestWalletItem, walletReady = false)
                 is TonSignPreviewViewState -> previous.copy(
+                    walletReady = false,
                     wallet = WalletNameItemViewState(
                         id = requestWalletItem.id,
                         title = "",
@@ -244,6 +265,7 @@ class TonSignRequestViewModel @Inject constructor(
     }
 
     override fun onClose() {
+        if (signed || (state.value as? TonSignPreviewViewState)?.loading == true) return
         tonConnectRouter.backWithResult(
             TonSignRequestFragment.TON_SIGN_RESULT_KEY to Result.failure<String>(
                 IllegalStateException("User declined request")
@@ -265,9 +287,10 @@ class TonSignRequestViewModel @Inject constructor(
     override fun onPreviewClick() {
         viewModelScope.launch {
             try {
-                val captured = requestPortfolioSource as? TotalBalance.Ready ?: return@launch
+                val revision = bindingRevision
+                val metaId = requestMetaId ?: return@launch
                 val chain = tonConnectInteractor.getChain(dApp.connectionSource?.isTestnet == true)
-                if (!isCurrentRequestPortfolio(captured, requestPortfolioSource, requestMetaId, captured.meta.id)) return@launch
+                val captured = currentWallet(revision, metaId) ?: return@launch
                 val capturedChain = captured.chainsById[chain.id] ?: return@launch
                 if (capturedChain.ecosystem != Ecosystem.Ton || capturedChain.isTestNet != chain.isTestNet) return@launch
 
@@ -319,44 +342,63 @@ class TonSignRequestViewModel @Inject constructor(
         }
     }
 
-    override fun onSignClick() {
-        // A wallet that re-locked meanwhile signs nothing; the request waits for the PIN.
-        if (!WalletSessionLock.isLocked() && !earlierSendWentThrough) signRequest()
+    private suspend fun reviewedWalletId(): Long? {
+        val identity = dApp.connectionIdentityOrNull()
+        if (identity != null && (identity.source == ConnectionSource.WEB || identity.source == ConnectionSource.WEB_TESTNET)) {
+            // Recheck the exact embedded browser session, even when another global wallet is selected.
+            val connection = tonConnectInteractor.getConnection(identity) ?: return null
+            return connection.metaId.takeIf {
+                it == identity.metaId && connection.source == identity.source &&
+                    connection.url == identity.url && connection.clientId == dApp.identifier
+            }
+        }
+        val connectedDapps = tonConnectInteractor.getConnectedDapps(ConnectionSource.WEB).apps
+        return tonRequestWalletId(dApp.metaId, dApp.url, connectedDapps.map { it.url to it.metaId })
     }
 
-    private fun signRequest() {
+    override fun onSignClick() {
+        val preview = state.value as? TonSignPreviewViewState ?: return
+        if (signed || preview.loading || preview.summary == null || !preview.walletReady) return
+        if (WalletSessionLock.isLocked() || earlierSendWentThrough) return
+        val revision = bindingRevision
+        val walletId = preview.wallet.id
+        currentWallet(revision, walletId) ?: return
+        // Claim the tap synchronously, before scheduling either suspending lookup.
+        state.value = preview.copy(loading = true)
         viewModelScope.launch {
-            val preview = state.value as? TonSignPreviewViewState ?: return@launch
-            if (preview.loading || summary.value == null) return@launch
-            val captured = requestPortfolioSource as? TotalBalance.Ready ?: return@launch
-            // Own the in-flight confirmation before the first suspension, including binding lookups.
-            state.value = preview.copy(loading = true)
             try {
-                val connectedDapps = tonConnectInteractor.getConnectedDapps(ConnectionSource.WEB).apps
-                val metaId = tonRequestWalletId(dApp.metaId, dApp.url, connectedDapps.map { it.url to it.metaId })
-                if (metaId == null || metaId != requestMetaId) {
+                val chain = tonConnectInteractor.getChain(dApp.connectionSource?.isTestnet == true)
+                currentWallet(revision, walletId) ?: return@launch
+                val metaId = reviewedWalletId()
+                if (metaId == null || metaId != walletId) {
                     invalidateRequestPortfolio()
                     return@launch
                 }
-                if (!isCurrentRequestPortfolio(captured, requestPortfolioSource, requestMetaId, metaId)) return@launch
-                val chain = tonConnectInteractor.getChain(dApp.connectionSource?.isTestnet == true)
-                if (!isCurrentRequestPortfolio(captured, requestPortfolioSource, requestMetaId, metaId)) return@launch
-                val capturedChain = captured.chainsById[chain.id] ?: return@launch
+                // Use only the latest admitted portfolio. No holdings or details from before
+                // either suspension are used to authorize a signature.
+                val current = currentWallet(revision, metaId) ?: return@launch
+                val capturedChain = current.chainsById[chain.id] ?: return@launch
                 if (capturedChain.ecosystem != Ecosystem.Ton || capturedChain.isTestNet != chain.isTestNet) return@launch
+                if (WalletSessionLock.isLocked()) return@launch
                 // The switch may have been vetoed while the request was shown.
                 if (!featureToggles.tonDappSigningEnabled) {
                     showSigningPaused()
                     return@launch
                 }
-                val signed = tonConnectInteractor.signMessage(chain, method, signRequest, metaId)
-                tonConnectRouter.backWithResult(TonSignRequestFragment.TON_SIGN_RESULT_KEY to Result.success(signed))
+                val signature = tonConnectInteractor.signMessage(chain, method, signRequest, metaId)
+                signed = true
+                tonConnectRouter.backWithResult(TonSignRequestFragment.TON_SIGN_RESULT_KEY to Result.success(signature))
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
                 onSignFailure(failure)
             } finally {
                 state.update { previous ->
-                    (previous as? TonSignPreviewViewState)?.copy(loading = false) ?: previous
+                    if (previous is TonSignPreviewViewState) {
+                        previous.copy(loading = false, walletReady = !signed && previous.walletReady)
+                    } else {
+                        previous
+                    }
                 }
             }
         }

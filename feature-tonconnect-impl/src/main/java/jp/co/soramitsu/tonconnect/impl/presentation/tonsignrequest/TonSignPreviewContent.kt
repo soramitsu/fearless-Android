@@ -13,8 +13,6 @@ import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.platform.rememberNestedScrollInteropConnection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -43,7 +41,8 @@ data class TonSignPreviewViewState(
     val wallet: WalletNameItemViewState,
     val loading: Boolean,
     /** What the request signs; null while it is being decoded, when nothing can be signed yet. */
-    val summary: SigningSummaryViewState? = null
+    val summary: SigningSummaryViewState? = null,
+    val walletReady: Boolean = true
 ) : TonSignRequestFlowState {
     companion object {
         val default = TonSignPreviewViewState(
@@ -74,7 +73,6 @@ fun TonSignPreviewContent(state: TonSignPreviewViewState, callback: TonSignPrevi
         Column(
             modifier = Modifier
                 .padding(horizontal = 16.dp)
-                .nestedScroll(rememberNestedScrollInteropConnection())
         ) {
             ToolbarBottomSheet(
                 title = stringResource(id = R.string.common_preview),
@@ -138,7 +136,7 @@ fun TonSignPreviewContent(state: TonSignPreviewViewState, callback: TonSignPrevi
                         .fillMaxWidth()
                         .height(48.dp),
                     text = stringResource(id = R.string.common_sign),
-                    enabled = state.summary != null,
+                    enabled = state.walletReady && state.summary != null && !state.loading,
                     loading = state.loading || state.summary == null,
                     onClick = callback::onSignClick
                 )

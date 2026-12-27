@@ -9,6 +9,7 @@ import android.net.Uri
 import android.util.AttributeSet
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -25,6 +26,7 @@ open class WebViewFixed @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
     defStyle: Int = android.R.attr.webViewStyle,
+    private val observePageDetails: Boolean = true,
 ) : WebView(context, attrs, defStyle) {
 
     open class Callback {
@@ -36,6 +38,7 @@ open class WebViewFixed @JvmOverloads constructor(
             return false
         }
 
+        open fun onRendererGone(view: WebViewFixed) {}
         open fun onPageFinished(url: String) {}
         open fun onReceivedTitle(title: String) {}
         open fun onProgressChanged(newProgress: Int) {}
@@ -43,6 +46,9 @@ open class WebViewFixed @JvmOverloads constructor(
             return true
         }
     }
+
+    protected var released = false
+        private set
 
     private var isPageLoaded = false
         set(value) {
@@ -89,6 +95,7 @@ open class WebViewFixed @JvmOverloads constructor(
                 url: String,
                 favicon: Bitmap?
             ) {
+                if (released) return
                 super.onPageStarted(view, url, favicon)
                 isPageLoaded = true
                 callbacks.forEach { it.onPageStarted(url, favicon) }
@@ -109,7 +116,19 @@ open class WebViewFixed @JvmOverloads constructor(
                 callbacks.forEach { it.onPageFinished(url) }
             }
 
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                // A dead renderer cannot be reused. The owner must never replay a request by reloading.
+                if (view !== this@WebViewFixed) return false
+                if (!released) {
+                    val listeners = callbacks.toList()
+                    destroy()
+                    listeners.forEach { it.onRendererGone(this@WebViewFixed) }
+                }
+                return true
+            }
+
             override fun onLoadResource(view: WebView?, url: String) {
+                if (!observePageDetails || released) return
                 var isStop = false
                 for (callback in callbacks) {
                     if (!callback.onLoadResource(url)) {
@@ -122,6 +141,12 @@ open class WebViewFixed @JvmOverloads constructor(
             }
         }
 
+        if (observePageDetails) {
+            installPageObservers()
+        }
+    }
+
+    private fun installPageObservers() {
         webChromeClient = object : WebChromeClient() {
             override fun onReceivedTitle(view: WebView?, title: String) {
                 super.onReceivedTitle(view, title)
@@ -159,6 +184,7 @@ open class WebViewFixed @JvmOverloads constructor(
     }
 
     fun executeJS(code: String) {
+        if (released) return
         if (isPageLoaded) {
             evaluateJavascript(code)
         } else {
@@ -193,20 +219,21 @@ open class WebViewFixed @JvmOverloads constructor(
     }
 
     fun reset() {
-        super.loadDataWithBaseURL(null, "", "text/html", "utf-8", null)
+        if (released) return
         super.clearHistory()
-        try {
-            (this.parent as ViewGroup).removeView(this)
-        } catch (ignored: Throwable) {
-        }
+        (parent as? ViewGroup)?.removeView(this)
     }
 
     override fun destroy() {
-        reset()
-        try {
-            removeAllViews()
-        } catch (ignored: Throwable) {
-        }
+        if (released) return
+        released = true
+        callbacks.clear()
+        jsExecuteQueue.clear()
+        removeCallbacks(onScrollRunnable)
+        removeCallbacks(onElementFocusRunnable)
+        // Detach first. Loading an empty document during teardown starts more Chromium work
+        // and is invalid after renderer loss.
+        (parent as? ViewGroup)?.removeView(this)
         super.destroy()
     }
 
