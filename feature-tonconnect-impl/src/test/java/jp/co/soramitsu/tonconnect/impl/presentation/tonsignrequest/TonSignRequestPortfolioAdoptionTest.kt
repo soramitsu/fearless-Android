@@ -3,6 +3,7 @@ package jp.co.soramitsu.tonconnect.impl.presentation.tonsignrequest
 import android.graphics.drawable.PictureDrawable
 import androidx.arch.core.executor.testing.InstantTaskExecutorRule
 import androidx.lifecycle.SavedStateHandle
+import com.google.gson.JsonParser
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -30,6 +31,7 @@ import jp.co.soramitsu.tonconnect.api.domain.TonConnectInteractor
 import jp.co.soramitsu.tonconnect.api.domain.TonConnectRouter
 import jp.co.soramitsu.tonconnect.api.model.DappConfig
 import jp.co.soramitsu.tonconnect.api.model.DappModel
+import jp.co.soramitsu.tonconnect.api.model.TonConnectRawMessage
 import jp.co.soramitsu.tonconnect.api.model.TonConnectSignRequest
 import jp.co.soramitsu.tonconnect.impl.presentation.featureToggleStore
 import jp.co.soramitsu.tonconnect.impl.presentation.pauseTonSigning
@@ -56,7 +58,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.ton.boc.BagOfCells
+import org.ton.cell.buildCell
 import java.math.BigDecimal
+import java.util.Base64
 
 /** Requires actual Android module dependencies and generated R; excluded from pure host packet. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -466,13 +471,63 @@ class TonSignRequestPortfolioAdoptionTest {
         coVerify(exactly = 0) { interactor.signMessage(any(), any(), any(), any()) }
     }
 
+    @Test
+    fun rawPreviewUsesEncodedFieldsEvenAfterDecodingTheFaucetPayload() = runTest(dispatcher) {
+        val sender = "0:" + "11".repeat(32)
+        val recipient = "0:" + "22".repeat(32)
+        val cell = buildCell { storeUInt(0x46434c4d, 32) }
+        val payload = Base64.getEncoder().encodeToString(BagOfCells(cell).toByteArray())
+        val claim = TonConnectRawMessage(recipient, 97_713_252L, null, payload)
+        val second = TonConnectRawMessage(sender, Long.MAX_VALUE, "state+init/==", null)
+        val request = TonConnectSignRequest(sender, 1_900_000_000L, listOf(claim, second), "-3")
+        // A summary has already parsed the contract call before the raw-data row is opened.
+        assertEquals(cell, claim.payload)
+        assertEquals(recipient, claim.address.toString(userFriendly = false))
+        val vm = create(dapp(7), request = request)
+
+        vm.onTableRowClick(1)
+        vm.onTableItemClick(1)
+
+        val reviews = mutableListOf<String>()
+        verify(exactly = 2) { router.openRawData(capture(reviews)) }
+        val expected = JsonParser.parseString(
+            """
+            {
+                "from": "$sender", "network": "-3", "valid_until": 1900000000,
+                "messages": [
+                    {"address": "$recipient", "amount": "97713252", "payload": "$payload"},
+                    {"address": "$sender", "amount": "9223372036854775807", "stateInit": "state+init/=="}
+                ]
+            }
+            """.trimIndent()
+        )
+        reviews.forEach { assertEquals(expected, JsonParser.parseString(it)) }
+        coVerify(exactly = 0) { interactor.signMessage(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun rawPreviewOmitsAbsentFieldsAndDoesNotParseUndecodableData() = runTest(dispatcher) {
+        val message = TonConnectRawMessage("unparsed", 0L, null, "invalid payload")
+        val request = TonConnectSignRequest(null, null, listOf(message), null)
+        val vm = create(dapp(7), request = request)
+
+        vm.onTableRowClick(42)
+        vm.onTableItemClick(1)
+
+        val review = slot<String>()
+        verify(exactly = 1) { router.openRawData(capture(review)) }
+        val expected = """{"messages":[{"address":"unparsed","amount":"0","payload":"invalid payload"}]}"""
+        assertEquals(JsonParser.parseString(expected), JsonParser.parseString(review.captured))
+    }
+
     private fun create(
         dapp: DappModel,
-        summaries: TonSignRequestSummaries = TonSignRequestSummaries(resources) { _, _ -> emptyMap() }
+        summaries: TonSignRequestSummaries = TonSignRequestSummaries(resources) { _, _ -> emptyMap() },
+        request: TonConnectSignRequest = mockk()
     ): TonSignRequestViewModel = TonSignRequestViewModel(
         SavedStateHandle(
             mapOf(
-                TonSignRequestFragment.TON_SIGN_REQUEST_KEY to mockk<TonConnectSignRequest>(),
+                TonSignRequestFragment.TON_SIGN_REQUEST_KEY to request,
                 TonSignRequestFragment.DAPP_KEY to dapp,
                 TonSignRequestFragment.METHOD_KEY to "sendTransaction"
             )

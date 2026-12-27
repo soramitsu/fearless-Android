@@ -2,7 +2,8 @@ package jp.co.soramitsu.tonconnect.impl.presentation.tonsignrequest
 
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
-import com.google.gson.Gson
+import com.google.gson.JsonArray
+import com.google.gson.JsonObject
 import dagger.hilt.android.lifecycle.HiltViewModel
 import jp.co.soramitsu.account.api.domain.interfaces.TotalBalanceUseCase
 import jp.co.soramitsu.account.api.domain.model.TotalBalance
@@ -373,19 +374,35 @@ class TonSignRequestViewModel @Inject constructor(
         showError(message = message, positiveClick = ended, onBackClick = ended)
     }
 
-    override fun onTableItemClick(id: Int) {
-        if (id == TRANSACTION_RAW_DATA_CLICK_ID) {
-            tonConnectRouter.openRawData(Gson().toJson(signRequest))
-        }
-    }
+    override fun onTableItemClick(id: Int) = onTableRowClick(id)
 
     override fun onTableRowClick(id: Int) {
         if (id == TRANSACTION_RAW_DATA_CLICK_ID) {
-            tonConnectRouter.openRawData(Gson().toJson(signRequest))
+            tonConnectRouter.openRawData(signRequest.rawDataJson())
         }
     }
 
     companion object {
         private const val TRANSACTION_RAW_DATA_CLICK_ID = 1
     }
+}
+
+// The summary may have evaluated lazy TON SDK cells. Only the encoded request fields
+// belong in the review, regardless of which fields the summary decoded.
+private fun TonConnectSignRequest.rawDataJson(): String {
+    val request = JsonObject()
+    fromValue?.let { request.addProperty("from", it) }
+    networkValue?.let { request.addProperty("network", it) }
+    validUntil?.let { request.addProperty("valid_until", it) }
+    val encodedMessages = JsonArray()
+    for (message in messages) {
+        val encoded = JsonObject()
+        encoded.addProperty("address", message.addressValue)
+        encoded.addProperty("amount", message.amount.toString())
+        message.payloadValue?.let { encoded.addProperty("payload", it) }
+        message.stateInitValue?.let { encoded.addProperty("stateInit", it) }
+        encodedMessages.add(encoded)
+    }
+    request.add("messages", encodedMessages)
+    return request.toString()
 }

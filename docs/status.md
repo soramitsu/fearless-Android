@@ -2,6 +2,8 @@
 
 With TON Testnet selected, Swap on Home and on a testnet asset opens [TONSWAP Testnet](https://test.tonswap.org/swap) in the TON dApp browser. The link carries no wallet address or token symbol. Choose the pair and review the quote in TONSWAP. Fearless asks for approval to connect and for each transaction. Connections to this origin use TON Testnet (`-3`) only. Existing mainnet sessions for this site cannot authorize swaps. SORA swaps still use Polkaswap.
 
+The TON Connect raw transaction view shows each address, exact nanotons, encoded payload and state initialization when supplied. Opening it after a contract preview no longer serializes decoded TON cells.
+
 ## Android 4.3.11 (246) — 26 December 2026
 
 [Build 246](releases/4.3.11.md#build-246) includes the Taira, bridge, Buy and QR changes below.
