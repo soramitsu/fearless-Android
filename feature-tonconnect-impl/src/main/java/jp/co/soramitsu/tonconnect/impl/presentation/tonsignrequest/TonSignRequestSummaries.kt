@@ -9,19 +9,21 @@ import jp.co.soramitsu.common.utils.tonAccountId
 import jp.co.soramitsu.core.utils.utilityAsset
 import jp.co.soramitsu.feature_tonconnect_impl.R
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
+import jp.co.soramitsu.runtime.multiNetwork.chain.model.tonTestnetChainId
 import jp.co.soramitsu.runtime.multiNetwork.chain.remote.TonRemoteSource
 import jp.co.soramitsu.tonconnect.api.model.TonConnectSignRequest
 import jp.co.soramitsu.tonconnect.impl.domain.TonConnectMessageSummaries
 import jp.co.soramitsu.tonconnect.impl.domain.TonConnectMessageSummary
 import jp.co.soramitsu.tonconnect.impl.domain.TonConnectPayloadSummary
 import jp.co.soramitsu.tonconnect.impl.domain.TonConnectPayloadSummary.ForwardPayload
+import jp.co.soramitsu.tonconnect.impl.domain.TonConnectSendTransactionPolicy
 import kotlinx.coroutines.withTimeoutOrNull
 import org.ton.block.AddrStd
 import java.math.BigInteger
 import java.util.concurrent.CancellationException
 import javax.inject.Inject
 
-/** A jetton the user holds, as the network names it. */
+/** Display metadata for a jetton transfer, keyed by the sender’s token wallet. */
 data class TonJetton(val symbol: String, val decimals: Int)
 
 /** What a TON Connect `sendTransaction` request does, for the approval screens. */
@@ -48,10 +50,22 @@ class TonSignRequestSummaries internal constructor(
         } catch (ignored: Exception) {
             return undecoded()
         }
-        val jettons = if (messages.any { it.payload is TonConnectPayloadSummary.JettonTransfer }) {
-            jettonsOf(chain, tonPublicKey)
-        } else {
-            emptyMap()
+        val wallets = messages.filter { it.payload is TonConnectPayloadSummary.JettonTransfer }
+            .map { it.destinationAddress.key() }
+        val jettons = when {
+            wallets.isEmpty() -> emptyMap()
+            chain.isTestNet && chain.id == tonTestnetChainId -> {
+                if (tonPublicKey.size != TON_PUBLIC_KEY_SIZE ||
+                    request.networkValue?.let { it != tonTestnetChainId } == true ||
+                    request.fromValue?.isBlank() == true
+                ) return undecoded()
+
+                val owner = AddrStd.parse(tonPublicKey.tonAccountId(true))
+                if (!TonConnectSendTransactionPolicy.isFromWallet(request.fromValue, owner)) return undecoded()
+                val verified = TonSwapTestnetJettons.walletsOf(owner)
+                if (wallets.all { it in verified }) verified else jettonsOf(chain, tonPublicKey) + verified
+            }
+            else -> jettonsOf(chain, tonPublicKey)
         }
         return present(chain, messages, jettons)
     }
@@ -189,6 +203,7 @@ class TonSignRequestSummaries internal constructor(
     private fun string(id: Int) = resourceManager.getString(id)
 
     companion object {
+        private const val TON_PUBLIC_KEY_SIZE = 32
         private const val TON_DECIMALS = 9
         private const val TON_SYMBOL = "TON"
         private const val JETTONS_TIMEOUT_MILLIS = 10_000L
@@ -214,7 +229,11 @@ class TonSignRequestSummaries internal constructor(
                 val asset = chain.assets.firstOrNull { asset ->
                     master != null && runCatching { AddrStd.parse(asset.id).key() == master.key() }.getOrDefault(false)
                 }
-                wallet.key() to TonJetton(asset?.symbol ?: balance.jetton.symbol, asset?.precision ?: balance.jetton.decimals)
+                val symbol = asset?.symbol ?: balance.jetton.symbol
+                if (chain.isTestNet && chain.id == tonTestnetChainId && TonSwapTestnetJettons.isReserved(master?.key(), symbol)) {
+                    return@mapNotNull null
+                }
+                wallet.key() to TonJetton(symbol, asset?.precision ?: balance.jetton.decimals)
             }.toMap()
         } catch (error: CancellationException) {
             throw error
