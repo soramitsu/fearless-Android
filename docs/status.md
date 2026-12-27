@@ -1,3 +1,8 @@
+## Android 4.3.12 (247) — 27 December 2026
+
+[Build 247](releases/4.3.12.md) limits WalletConnect signing to approved methods on each network.
+It follows Play build 246 and keeps Room at version 84.
+
 ## Android 4.3.11 (246) — 26 December 2026
 
 [Build 246](releases/4.3.11.md#build-246) includes the Taira, bridge, Buy and QR changes below.

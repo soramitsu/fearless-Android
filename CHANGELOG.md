@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## 4.3.12 (247)
+
+- Review the signing permissions each app requests on each network when connecting with WalletConnect.
+- If an older connection has incomplete permissions, disconnect and connect again before signing.
+
 ## 4.3.11 (246)
 
 - Buy lists supported assets and lets you copy the full wallet address before opening MoonPay.

@@ -1530,10 +1530,10 @@ fi
 
 expected_version_name="$(version_property versionName)-ias"
 expected_version_code="$(version_property versionCode)"
-[[ "$expected_version_name" == "4.3.11-ias" ]] ||
-  fail "IAS versionName must remain exactly 4.3.11-ias for this testing candidate."
-[[ "$expected_version_code" == "246" ]] ||
-  fail "IAS versionCode must remain exactly 246 for this testing candidate."
+[[ "$expected_version_name" == "4.3.12-ias" ]] ||
+  fail "IAS versionName must remain exactly 4.3.12-ias for this testing candidate."
+[[ "$expected_version_code" == "247" ]] ||
+  fail "IAS versionCode must remain exactly 247 for this testing candidate."
 
 # Firebase and Google Play services are not part of the app: no source set may hold a Google
 # Services configuration, and the bundle must not carry the resources one would generate.
