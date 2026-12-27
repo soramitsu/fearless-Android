@@ -111,21 +111,30 @@ internal object WcPayloads {
         for ((key, namespace) in namespaces) {
             val chains = namespace.chains.orEmpty()
             for (chain in chains) {
-                if (key != chain && key != chain.substringBefore(':')) {
-                    refuse(WcErrors.UNSUPPORTED_NAMESPACE_KEY, "Unsupported namespace key.")
-                }
-                val asked = scopesFor(chain, proposal.requiredNamespaces, proposal.optionalNamespaces)
-                if (asked.isEmpty()) refuse(WcErrors.UNSUPPORTED_CHAINS, "Unsupported chains.")
-                if (namespace.methods.any { method -> asked.none { method in it.methods } }) {
-                    refuse(WcErrors.UNSUPPORTED_METHODS, "Unsupported methods.")
-                }
-                if (namespace.events.any { event -> asked.none { event in it.events } }) {
-                    refuse(WcErrors.INVALID_EVENT, "Unsupported events.")
-                }
+                checkChainApproval(proposal, key, namespace, chain)
             }
             val accountsValid = namespace.accounts.isNotEmpty() &&
                 namespace.accounts.all { WcLimits.isCaip10(it) && it.substringBeforeLast(':') in chains }
             if (!accountsValid) refuse(WcErrors.UNSUPPORTED_ACCOUNTS, "Unsupported accounts.")
+        }
+    }
+
+    private fun checkChainApproval(
+        proposal: WcStoredProposal,
+        key: String,
+        namespace: WcStoredSessionNamespace,
+        chain: String
+    ) {
+        if (key != chain && key != chain.substringBefore(':')) {
+            refuse(WcErrors.UNSUPPORTED_NAMESPACE_KEY, "Unsupported namespace key.")
+        }
+        val asked = scopesFor(chain, proposal.requiredNamespaces, proposal.optionalNamespaces)
+        if (asked.isEmpty()) refuse(WcErrors.UNSUPPORTED_CHAINS, "Unsupported chains.")
+        if (namespace.methods.any { method -> asked.none { method in it.methods } }) {
+            refuse(WcErrors.UNSUPPORTED_METHODS, "Unsupported methods.")
+        }
+        if (namespace.events.any { event -> asked.none { event in it.events } }) {
+            refuse(WcErrors.INVALID_EVENT, "Unsupported events.")
         }
     }
 
@@ -137,30 +146,60 @@ internal object WcPayloads {
     fun requiresReconnect(session: WcStoredSession): Boolean {
         val required = session.requiredNamespaces ?: return true
         val optional = session.optionalNamespaces ?: return true
-        if (session.namespaces.isEmpty()) return true
-        for ((key, scope) in required.entries + optional.entries) {
-            val chains = scope.chains ?: listOf(key)
-            if (chains.isEmpty() || (!session.scopedPermissions && chains.distinct().size > 1)) return true
-            if (chains.any { !WcLimits.isCaip2(it) || (key != it && key != it.substringBefore(':')) }) return true
-            if (scope.methods.any { !WcLimits.isName(it) }) return true
-        }
+        val scoped = session.scopedPermissions
+        val history = required.entries + optional.entries
         val seen = mutableSetOf<String>()
-        for ((key, grant) in session.namespaces) {
-            val chains = approvedChains(grant)
-            if (grant.accounts.isEmpty() || grant.accounts.any { !WcLimits.isCaip10(it) }) return true
-            if (!session.scopedPermissions && chains.size > 1) return true
-            for (chain in chains) {
-                if (!seen.add(chain) || (key != chain && key != chain.substringBefore(':'))) return true
-                if (grant.chains?.contains(chain) == false || grant.accounts.none { it.startsWith("$chain:") }) return true
-                val scopes = scopesFor(chain, required, optional)
-                if (scopes.isEmpty() || grant.methods.any { method -> scopes.none { method in it.methods } }) return true
-                if (!session.scopedPermissions && scopes.none { it.methods.containsAll(grant.methods) }) return true
+        return session.namespaces.isEmpty() ||
+            history.any { (key, scope) -> !validHistory(key, scope, scoped) } ||
+            session.namespaces.any { (key, grant) ->
+                val chains = approvedChains(grant)
+                !validGrant(key, grant, chains, scoped) || chains.any { chain ->
+                    !seen.add(chain) || !methodsCovered(grant.methods, scopesFor(chain, required, optional), scoped)
+                }
             }
-        }
-        return false
     }
 
-    fun permits(session: WcStoredSession, chain: String, method: String): Boolean {
+    private fun validHistory(
+        key: String,
+        scope: WcStoredProposalNamespace,
+        scoped: Boolean
+    ): Boolean {
+        val chains = scope.chains ?: listOf(key)
+        if (chains.isEmpty() || !scoped && chains.distinct().size > 1) return false
+        return chains.all { WcLimits.isCaip2(it) && matchesKey(key, it) } && scope.methods.all { WcLimits.isName(it) }
+    }
+
+    private fun matchesKey(key: String, chain: String) = key == chain || key == chain.substringBefore(':')
+
+    private fun validGrant(
+        key: String,
+        grant: WcStoredSessionNamespace,
+        chains: Set<String>,
+        scoped: Boolean
+    ): Boolean {
+        if (grant.accounts.isEmpty() || grant.accounts.any { !WcLimits.isCaip10(it) }) return false
+        if (!scoped && chains.size > 1) return false
+        return chains.all { chain ->
+            matchesKey(key, chain) && grant.chains?.contains(chain) != false &&
+                grant.accounts.any { it.startsWith("$chain:") }
+        }
+    }
+
+    private fun methodsCovered(
+        methods: List<String>,
+        scopes: List<WcStoredProposalNamespace>,
+        scoped: Boolean
+    ): Boolean {
+        if (scopes.isEmpty()) return false
+        if (!scoped) return scopes.any { it.methods.containsAll(methods) }
+        return methods.all { method -> scopes.any { method in it.methods } }
+    }
+
+    fun permits(
+        session: WcStoredSession,
+        chain: String,
+        method: String
+    ): Boolean {
         if (requiresReconnect(session)) return false
         val grant = session.namespaces[chain] ?: session.namespaces[chain.substringBefore(':')] ?: return false
         return method in grant.methods && grant.accounts.any { it.startsWith("$chain:") }

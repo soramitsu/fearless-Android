@@ -387,10 +387,12 @@ class WalletConnectClientTest {
         val proposal = awaitEvent<WalletConnectEvent.SessionProposal>().proposal
         assertEquals(listOf("personal_sign"), proposal.optionalNamespaces.getValue("eip155:1").methods)
         assertEquals(listOf("eth_sign"), proposal.optionalNamespaces.getValue("eip155").methods)
-        val broad = mapOf("eip155" to namespace(
-            chains = listOf("eip155:1", "eip155:56"), accounts = listOf(account, "eip155:56:alice"),
-            methods = listOf("personal_sign", "eth_sign")
-        ).copy(events = emptyList()))
+        val broad = mapOf(
+            "eip155" to namespace(
+                chains = listOf("eip155:1", "eip155:56"), accounts = listOf(account, "eip155:56:alice"),
+                methods = listOf("personal_sign", "eth_sign")
+            ).copy(events = emptyList())
+        )
         assertThrows(IllegalArgumentException::class.java) {
             runBlocking { client.approveSession(proposal.id, broad) }
         }
@@ -406,7 +408,11 @@ class WalletConnectClientTest {
             runBlocking { client.updateSession(session.topic, broad) }
         }
         val refused = dapp.request("personal_sign", WcTestDapp.paramsOf("[]"), chainId = "eip155:56")
-        eventually { dapp.sessionMessages().filterIsInstance<WcJsonRpc.Error>().any { it.id == refused && it.code == WcErrors.UNAUTHORIZED_METHOD } }
+        eventually {
+            dapp.sessionMessages().filterIsInstance<WcJsonRpc.Error>().any {
+                it.id == refused && it.code == WcErrors.UNAUTHORIZED_METHOD
+            }
+        }
         val valid = dapp.request("personal_sign", WcTestDapp.paramsOf("[]"))
         eventually { client.pendingRequests(session.topic).any { it.request.id == valid } }
         runBlocking {
@@ -475,11 +481,17 @@ class WalletConnectClientTest {
         storage.json = Json.encodeToString(WcStoredState.serializer(), state.copy(sessions = listOf(legacy)))
 
         val restarted = client(fresh = false)
-        eventually { restarted.session(topic)?.requiresReconnect == false && topic in relay.subscriptions && relay.current != null }
+        eventually {
+            restarted.session(topic)?.requiresReconnect == false && topic in relay.subscriptions && relay.current != null
+        }
         val id = dapp.request("personal_sign", WcTestDapp.paramsOf("[]"))
         eventually { restarted.pendingRequests(topic).any { it.request.id == id } }
         runBlocking { restarted.respond(topic, id, JsonPrimitive("reviewed")) }
-        assertTrue(dapp.sessionMessages().filterIsInstance<WcJsonRpc.Result>().any { it.id == id && it.result == JsonPrimitive("reviewed") })
+        assertTrue(
+            dapp.sessionMessages().filterIsInstance<WcJsonRpc.Result>().any {
+                it.id == id && it.result == JsonPrimitive("reviewed")
+            }
+        )
     }
 
     @Test
@@ -502,7 +514,9 @@ class WalletConnectClientTest {
         storage.json = Json.encodeToString(WcStoredState.serializer(), state.copy(sessions = listOf(legacy)))
 
         val restarted = client(fresh = false)
-        eventually { restarted.session(topic)?.requiresReconnect == true && topic in relay.subscriptions && relay.current != null }
+        eventually {
+            restarted.session(topic)?.requiresReconnect == true && topic in relay.subscriptions && relay.current != null
+        }
         assertTrue(restarted.pendingRequests(topic).isEmpty())
         assertThrows(IllegalStateException::class.java) {
             runBlocking { restarted.respond(topic, pending, JsonPrimitive("stale")) }
@@ -511,7 +525,11 @@ class WalletConnectClientTest {
             runBlocking { restarted.updateSession(topic, approvedNamespaces()) }
         }
         val refused = dapp.request("personal_sign", WcTestDapp.paramsOf("[]"))
-        eventually { dapp.sessionMessages().filterIsInstance<WcJsonRpc.Error>().any { it.id == refused && it.code == WcErrors.UNAUTHORIZED_METHOD } }
+        eventually {
+            dapp.sessionMessages().filterIsInstance<WcJsonRpc.Error>().any {
+                it.id == refused && it.code == WcErrors.UNAUTHORIZED_METHOD
+            }
+        }
         assertTrue(restarted.pendingRequests(topic).isEmpty())
         runBlocking { restarted.disconnect(topic) }
         assertNull(restarted.session(topic))

@@ -70,8 +70,11 @@ internal fun connectionAccess(
         val names = networks.joinToString { id -> chains.find { it.caip2id == id }?.name ?: id }
         val methods = scope.methods
         val lines = buildList {
-            if (scope.accounts.isEmpty()) add(resources.getString(R.string.access_no_accounts))
-            else addAll(scope.accounts.distinct())
+            if (scope.accounts.isEmpty()) {
+                add(resources.getString(R.string.access_no_accounts))
+            } else {
+                addAll(scope.accounts.distinct())
+            }
             if ("eth_sendTransaction" in methods) add(resources.getString(R.string.access_send))
             if ("eth_signTransaction" in methods || "polkadot_signTransaction" in methods) {
                 add(resources.getString(R.string.access_sign_tx))

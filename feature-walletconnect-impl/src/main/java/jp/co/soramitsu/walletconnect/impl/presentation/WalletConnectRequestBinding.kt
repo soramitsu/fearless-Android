@@ -31,7 +31,8 @@ private fun WalletConnectRequest.signedContent() = listOf(topic, chainId, reques
 internal fun WalletConnectSession.approvedAddresses(caip2ChainId: String, method: String? = null): List<String> {
     if (requiresReconnect) return emptyList()
     val grant = namespaces[caip2ChainId] ?: namespaces[caip2ChainId.substringBefore(':')] ?: return emptyList()
-    if (grant.chains?.contains(caip2ChainId) == false || (method != null && method !in grant.methods)) return emptyList()
+    val methodMissing = method != null && method !in grant.methods
+    if (grant.chains?.contains(caip2ChainId) == false || methodMissing) return emptyList()
     val chainPrefix = "$caip2ChainId:"
     return grant.accounts.filter { it.startsWith(chainPrefix) }
         .map { it.removePrefix(chainPrefix) }

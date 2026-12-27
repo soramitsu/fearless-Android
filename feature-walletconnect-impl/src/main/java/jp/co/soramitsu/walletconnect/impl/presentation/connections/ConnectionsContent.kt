@@ -28,7 +28,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import co.jp.soramitsu.feature_walletconnect_impl.R as WalletConnectR
 import coil.compose.AsyncImage
 import jp.co.soramitsu.common.R
 import jp.co.soramitsu.common.compose.component.AccentButton
@@ -49,6 +48,7 @@ import jp.co.soramitsu.common.compose.theme.alertYellow
 import jp.co.soramitsu.common.compose.theme.black2
 import jp.co.soramitsu.common.compose.theme.black4
 import jp.co.soramitsu.common.compose.theme.white50
+import co.jp.soramitsu.feature_walletconnect_impl.R as WalletConnectR
 
 data class ConnectionsScreenViewState(
     val items: List<SessionItemState>,

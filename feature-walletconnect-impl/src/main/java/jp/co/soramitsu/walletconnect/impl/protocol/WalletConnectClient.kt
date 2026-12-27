@@ -360,7 +360,9 @@ class WalletConnectClient internal constructor(
                 relayProtocol = session.relayProtocol, expiry = session.expiry, verify = WcStoredVerify.from(WalletConnectVerifyContext.unknown(null))
             )
             checkApprovable(asProposal, approved)
-            require(!WcPayloads.requiresReconnect(session.copy(namespaces = approved))) { "Reconnect the dApp to review its permissions" }
+            require(!WcPayloads.requiresReconnect(session.copy(namespaces = approved))) {
+                "Reconnect the dApp to review its permissions"
+            }
             val params = buildJsonObject { put("namespaces", WcPayloads.sessionNamespacesJson(approved)) }
             publisher.send(topic, WcJsonRpc.Request(ids.next(), WcMethods.SESSION_UPDATE, params), WcRpcOptionsTable.updateRequest)
             changeSession(topic) { it.copy(namespaces = approved) }

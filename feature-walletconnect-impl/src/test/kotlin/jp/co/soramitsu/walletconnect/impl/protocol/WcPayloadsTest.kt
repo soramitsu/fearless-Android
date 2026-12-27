@@ -149,10 +149,12 @@ class WcPayloadsTest {
         assertTrue(WcModels.session(session).namespaces.getValue("eip155").methods.isEmpty())
         assertTrue(WcPayloads.requiresReconnect(session.copy(scopedPermissions = true)))
 
-        val exact = session.copy(namespaces = mapOf(
-            "eip155:1" to grant.copy(chains = null, accounts = grant.accounts.take(1), methods = listOf("personal_sign")),
-            "eip155:56" to grant.copy(chains = null, accounts = grant.accounts.takeLast(1), methods = listOf("eth_sign"))
-        ))
+        val exact = session.copy(
+            namespaces = mapOf(
+                "eip155:1" to grant.copy(chains = null, accounts = grant.accounts.take(1), methods = listOf("personal_sign")),
+                "eip155:56" to grant.copy(chains = null, accounts = grant.accounts.takeLast(1), methods = listOf("eth_sign"))
+            )
+        )
         assertTrue(WcPayloads.permits(exact, "eip155:1", "personal_sign"))
         assertTrue(WcPayloads.permits(exact, "eip155:56", "eth_sign"))
         assertFalse(WcPayloads.permits(exact, "eip155:1", "eth_sign"))
@@ -175,9 +177,11 @@ class WcPayloadsTest {
     fun `a merged legacy grant cannot draw its methods from different proposal entries`() {
         val session = WcStoredSession(
             "t", "k", "self", "peer", "p", "irn", 100, true,
-            namespaces = mapOf("eip155" to WcStoredSessionNamespace(
-                null, listOf("eip155:1:alice"), listOf("personal_sign", "eth_sign"), emptyList()
-            )),
+            namespaces = mapOf(
+                "eip155" to WcStoredSessionNamespace(
+                    null, listOf("eip155:1:alice"), listOf("personal_sign", "eth_sign"), emptyList()
+                )
+            ),
             requiredNamespaces = proposal().optionalNamespaces,
             optionalNamespaces = mapOf("eip155:1" to WcStoredProposalNamespace(null, listOf("eth_sign"), emptyList())),
             peer = proposal().proposer
