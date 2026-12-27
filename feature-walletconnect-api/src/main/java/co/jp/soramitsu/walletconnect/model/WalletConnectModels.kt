@@ -74,7 +74,8 @@ data class WalletConnectSession(
     /** Whether the dApp confirmed the session. */
     val acknowledged: Boolean,
     /** Where the dApp ran when it proposed the session, as WalletConnect Verify attested it. */
-    val verifyContext: WalletConnectVerifyContext? = null
+    val verifyContext: WalletConnectVerifyContext? = null,
+    val requiresReconnect: Boolean = false
 )
 
 /**
