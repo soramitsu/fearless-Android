@@ -67,6 +67,7 @@ class TonSignRequestViewModel @Inject constructor(
         savedStateHandle.get<String>(TonSignRequestFragment.METHOD_KEY).orEmpty()
 
     private var requestMetaId: Long? = null
+    private var requestChainId: String? = null
     private var requestBindingInvalidated = false
 
     // Set once an earlier payment of the wallet is reported as gone through; this request is never signed from here.
@@ -80,12 +81,20 @@ class TonSignRequestViewModel @Inject constructor(
             // A quote or quantity refresh creates a new Ready with the same account and catalog.
             // Loading, revocation and every change of authority (including A → B → A) end a tap.
             if (old == null || value !is TotalBalance.Ready || old.meta !== value.meta ||
-                old.chainsById !== value.chainsById || old.currencyId != value.currencyId || old.fiatSymbol != value.fiatSymbol
+                !old.hasSameCatalog(value) || old.currencyId != value.currencyId || old.fiatSymbol != value.fiatSymbol
             ) {
                 bindingRevision++
             }
             field = value
         }
+
+    // The asset reader copies the map whenever balances change. Only the same chain
+    // instances under exactly the same keys can keep a pending confirmation valid.
+    private fun TotalBalance.Ready.hasSameCatalog(other: TotalBalance.Ready): Boolean {
+        if (chainsById === other.chainsById) return true
+        return chainsById.size == other.chainsById.size &&
+            chainsById.all { (id, chain) -> other.chainsById[id] === chain }
+    }
 
     private fun currentWallet(revision: Long, metaId: Long): TotalBalance.Ready? {
         if (revision != bindingRevision || requestBindingInvalidated || requestMetaId != metaId) return null
@@ -147,6 +156,7 @@ class TonSignRequestViewModel @Inject constructor(
                 return@launch
             }
             val requestChain = tonConnectInteractor.getChain(dApp.connectionSource?.isTestnet == true)
+            requestChainId = requestChain.id
             val bindings = if (dApp.metaId != null) {
                 flowOf(dApp.metaId)
             } else {
@@ -285,60 +295,51 @@ class TonSignRequestViewModel @Inject constructor(
     }
 
     override fun onPreviewClick() {
-        viewModelScope.launch {
-            try {
-                val revision = bindingRevision
-                val metaId = requestMetaId ?: return@launch
-                val chain = tonConnectInteractor.getChain(dApp.connectionSource?.isTestnet == true)
-                val captured = currentWallet(revision, metaId) ?: return@launch
-                val capturedChain = captured.chainsById[chain.id] ?: return@launch
-                if (capturedChain.ecosystem != Ecosystem.Ton || capturedChain.isTestNet != chain.isTestNet) return@launch
+        val request = state.value as? TonSignRequestViewState ?: return
+        if (!request.walletReady) return
 
-                val walletItemState = WalletNameItemViewState(
-                    id = captured.meta.id,
-                    title = captured.meta.name,
-                    isSelected = false,
-                    walletIcon = requestWalletItem.walletIcon
+        // Admission already checked this wallet and network. Render the review in this
+        // tap, without suspending for a second catalog lookup. Sign still checks afresh.
+        val captured = currentWallet(bindingRevision, request.wallet.id) ?: return
+        val chain = captured.chainsById[requestChainId ?: return] ?: return
+        if (chain.ecosystem != Ecosystem.Ton || chain.isTestNet != (dApp.connectionSource?.isTestnet == true)) return
+        try {
+            val walletItemState = WalletNameItemViewState(
+                id = captured.meta.id,
+                title = captured.meta.name,
+                isSelected = false,
+                walletIcon = requestWalletItem.walletIcon
+            )
+
+            val icon = GradientIconState.Remote(chain.icon, "0098ED")
+
+            val tableItems = listOf(
+                TitleValueViewState(
+                    resourceManager.getString(R.string.common_dapp),
+                    dApp.name
+                ),
+                TitleValueViewState(
+                    resourceManager.getString(R.string.common_host),
+                    kotlin.runCatching { URL(dApp.url.orEmpty()).host }.getOrNull()
+                ),
+                TitleValueViewState(
+                    resourceManager.getString(R.string.common_network),
+                    chain.name
                 )
+            )
 
-                val icon = GradientIconState.Remote(chain.icon, "0098ED")
-
-                val tableItems = listOf(
-                    TitleValueViewState(
-                        resourceManager.getString(R.string.common_dapp),
-                        dApp.name
-                    ),
-                    TitleValueViewState(
-                        resourceManager.getString(R.string.common_host),
-                        kotlin.runCatching { URL(dApp.url.orEmpty()).host }.getOrNull()
-                    ),
-                    TitleValueViewState(
-                        resourceManager.getString(R.string.common_network),
-                        chain.name
-                    )
-                )
-
-                val previewState = TonSignPreviewViewState(
-                    chainIcon = icon,
-                    method = method,
-                    tableItems = previewTableItems(tableItems, summary.value),
-                    wallet = walletItemState,
-                    loading = false,
-                    summary = summary.value
-                )
-
-                state.update { prevState ->
-                    if (prevState != null && prevState is TonSignRequestViewState) {
-                        previewState
-                    } else {
-                        prevState
-                    }
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                showError(failure)
-            }
+            state.value = TonSignPreviewViewState(
+                chainIcon = icon,
+                method = method,
+                tableItems = previewTableItems(tableItems, summary.value),
+                wallet = walletItemState,
+                loading = false,
+                summary = summary.value
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            showError(failure)
         }
     }
 

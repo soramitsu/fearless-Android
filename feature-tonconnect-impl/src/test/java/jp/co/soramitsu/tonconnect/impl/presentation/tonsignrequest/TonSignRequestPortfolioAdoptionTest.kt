@@ -521,31 +521,100 @@ class TonSignRequestPortfolioAdoptionTest {
     }
 
     @Test
-    fun failedPreviewLookupReportsErrorAndCanRetryWithoutSigning() = runTest(dispatcher) {
+    fun readyPreviewIsImmediateAndDoesNotReadTheNetworkTwice() = runTest(dispatcher) {
         balances.value = ready("Request wallet")
         val vm = create(dapp(7))
         runCurrent()
-        coEvery { interactor.getChain() } throws IllegalStateException("preview chain unavailable")
+        assertTrue((vm.state.value as TonSignRequestViewState).walletReady)
+        vm.onPreviewClick()
+        val preview = vm.state.value as TonSignPreviewViewState
+        assertEquals("Request wallet", preview.wallet.title)
         vm.onPreviewClick()
         runCurrent()
-        assertTrue(vm.state.value is TonSignRequestViewState)
-        assertEquals("preview chain unavailable", vm.errorLiveData.value?.peekContent())
+        assertSame(preview, vm.state.value)
+        coVerify(exactly = 1) { interactor.getChain() }
         coVerify(exactly = 0) { interactor.signMessage(any(), any(), any(), any()) }
-        coEvery { interactor.getChain() } returns chain
-        vm.onPreviewClick()
-        runCurrent()
-        assertTrue(vm.state.value is TonSignPreviewViewState)
     }
 
     @Test
-    fun cancelledPreviewLookupDoesNotReportOrdinaryErrorOrSign() = runTest(dispatcher) {
+    fun portfolioRefreshWithACopiedCatalogPreservesOneSignTap() = runTest(dispatcher) {
+        val original = ready("Request wallet")
+        balances.value = original
+        val vm = create(dapp(7))
+        runCurrent()
+        vm.onPreviewClick()
+        runCurrent()
+        val release = CompletableDeferred<Unit>()
+        coEvery { interactor.getChain() } coAnswers { release.await(); chain }
+        vm.onSignClick()
+        runCurrent()
+        val copied = original.chainsById.toMap()
+        assertNotSame(original.chainsById, copied)
+        val refreshed = original.shown.copy(amount = BigDecimal.ONE)
+        balances.value = TotalBalance.Ready(
+            original.meta, copied, original.currencyId, original.fiatSymbol,
+            false, refreshed, original.hidden, refreshed
+        )
+        runCurrent()
+        release.complete(Unit)
+        runCurrent()
+        coVerify(exactly = 1) { interactor.signMessage(chain, "sendTransaction", any(), 7) }
+        verify(exactly = 1) { router.backWithResult(any()) }
+    }
+
+    @Test
+    fun replacingTheChainUnderTheSameKeyCancelsTheTapEvenIfRestored() = runTest(dispatcher) {
+        val original = ready("Request wallet")
+        val replacement = mockk<Chain> {
+            every { ecosystem } returns Ecosystem.Ton
+            every { isTestNet } returns false
+        }
+        balances.value = original
+        val vm = create(dapp(7))
+        runCurrent()
+        vm.onPreviewClick()
+        runCurrent()
+        val release = CompletableDeferred<Unit>()
+        coEvery { interactor.getChain() } coAnswers { release.await(); chain }
+        vm.onSignClick()
+        runCurrent()
+        balances.value = TotalBalance.Ready(
+            original.meta, mapOf("ton" to replacement), original.currencyId, original.fiatSymbol,
+            false, original.shown, original.hidden, original.allHoldings
+        )
+        runCurrent()
+        balances.value = original
+        runCurrent()
+        release.complete(Unit)
+        runCurrent()
+        coVerify(exactly = 0) { interactor.signMessage(any(), any(), any(), any()) }
+        assertFalse((vm.state.value as TonSignPreviewViewState).loading)
+    }
+
+    @Test
+    fun failedNetworkRecheckReportsErrorWithoutSigning() = runTest(dispatcher) {
         balances.value = ready("Request wallet")
         val vm = create(dapp(7))
         runCurrent()
-        coEvery { interactor.getChain() } throws CancellationException("preview cancelled")
+        coEvery { interactor.getChain() } throws IllegalStateException("chain unavailable")
         vm.onPreviewClick()
+        vm.onSignClick()
         runCurrent()
-        assertTrue(vm.state.value is TonSignRequestViewState)
+        assertFalse((vm.state.value as TonSignPreviewViewState).loading)
+        assertEquals("chain unavailable", vm.errorLiveData.value?.peekContent())
+        coVerify(exactly = 0) { interactor.signMessage(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun cancelledNetworkRecheckDoesNotReportOrdinaryErrorOrSign() = runTest(dispatcher) {
+        balances.value = ready("Request wallet")
+        val vm = create(dapp(7))
+        runCurrent()
+        coEvery { interactor.getChain() } throws CancellationException("network recheck cancelled")
+        vm.onPreviewClick()
+        vm.onSignClick()
+        runCurrent()
+        assertFalse((vm.state.value as TonSignPreviewViewState).loading)
         assertNull(vm.errorLiveData.value)
         coVerify(exactly = 0) { interactor.signMessage(any(), any(), any(), any()) }
     }

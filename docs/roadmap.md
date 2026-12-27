@@ -8,7 +8,7 @@ After a fresh T3 faucet claim, check that the Android preview shows **1 T3** eve
 
 Check a direct swap after claiming T3. Confirm the approval’s minimum matches the signed request and inspect the recipient, refund address, pool and expiry. Keep raw review available. Check that a changed recipient, an unknown pool or added instructions still trigger the warning.
 
-Keep the TONSWAP page open during connection and approval. Scroll to the query ID, tap **Sign** once, and verify a single delivery without a second tap, retry or reload. Test a revoked session and an interrupted renderer separately. Neither should replay a request.
+Keep the TONSWAP page open during connection and approval. Tap **Preview** once while balances refresh, scroll to the query ID, tap **Sign** once, and verify a single delivery without a second tap, retry or reload. Test a revoked session and an interrupted renderer separately. Neither should replay a request.
 
 ## MoonPay key in release builds — 25 December 2026
 
