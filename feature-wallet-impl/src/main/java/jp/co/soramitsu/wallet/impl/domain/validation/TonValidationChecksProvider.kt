@@ -2,17 +2,14 @@ package jp.co.soramitsu.wallet.impl.domain.validation
 
 import jp.co.soramitsu.account.api.domain.interfaces.AccountRepository
 import jp.co.soramitsu.account.api.domain.model.accountId
-import jp.co.soramitsu.common.utils.orZero
+import jp.co.soramitsu.common.utils.TON_BASE_FORWARD_AMOUNT
 import jp.co.soramitsu.core.utils.utilityAsset
 import jp.co.soramitsu.runtime.multiNetwork.chain.ChainsRepository
 import jp.co.soramitsu.wallet.api.domain.TransferValidationResult
 import jp.co.soramitsu.wallet.impl.domain.interfaces.WalletRepository
 import jp.co.soramitsu.wallet.impl.domain.model.Asset
 import jp.co.soramitsu.wallet.impl.domain.model.planksFromAmount
-import java.math.BigDecimal
 import java.math.BigInteger
-
-private const val BASE_TON_DECIMAL_AMOUNT = 0.2
 
 class TonValidationChecksProvider(
     private val chainsRepository: ChainsRepository,
@@ -52,12 +49,17 @@ class TonValidationChecksProvider(
         } else {
             amountInPlanks > transferable
         }
-        val baseUtilityAssetBalance = BigDecimal(BASE_TON_DECIMAL_AMOUNT)
-        val baseUtilityAssetBalanceInPlanks = utilityAsset.token.configuration.planksFromAmount(baseUtilityAssetBalance)
+        // A jetton transfer carries Toncoin for its own processing, on top of the network fee. A Toncoin payment needs no
+        // more than its amount and fee, which the check above already covers.
+        val requiredUtility = if (asset.token.configuration.isUtility) {
+            fee
+        } else {
+            fee + utilityAsset.token.configuration.planksFromAmount(TON_BASE_FORWARD_AMOUNT)
+        }
 
         return mapOf(
-            TransferValidationResult.InsufficientBalance to (throwInsufficientBalanceError),
-            TransferValidationResult.InsufficientUtilityAssetBalance to (fee.compareTo(utilityAssetBalance) == 1 || utilityAssetBalance.compareTo(baseUtilityAssetBalanceInPlanks) == -1)
+            TransferValidationResult.InsufficientBalance to throwInsufficientBalanceError,
+            TransferValidationResult.InsufficientUtilityAssetBalance to (requiredUtility > utilityAssetBalance)
         )
     }
 }

@@ -279,6 +279,33 @@ class ValidateTransferUseCaseCoverageTest {
         assertEquals(TransferValidationResult.InsufficientBalance, tooMuch)
     }
 
+    @Test
+    fun `a small Toncoin balance can be sent down to its fee`() = runBlocking {
+        feeAsset = { balance(it, "0.05") }
+        val fee = units(tonCoin, "0.01")
+
+        assertEquals(TransferValidationResult.Valid, send(balance(tonCoin, "0.05"), units(tonCoin, "0.04"), TON_RECIPIENT, fee))
+        assertEquals(
+            TransferValidationResult.InsufficientBalance,
+            send(balance(tonCoin, "0.05"), units(tonCoin, "0.041"), TON_RECIPIENT, fee)
+        )
+    }
+
+    @Test
+    fun `a jetton needs the Toncoin it carries and the fee`() = runBlocking {
+        val jetton = tonCoin.copy(id = "0:" + "cd".repeat(32), symbol = "usdt", precision = 6, isUtility = false)
+        val fee = units(tonCoin, "0.01")
+
+        feeAsset = { balance(it, "0.075") }
+        assertEquals(TransferValidationResult.Valid, send(balance(jetton, "5"), units(jetton, "5"), TON_RECIPIENT, fee))
+
+        feeAsset = { balance(it, "0.073") }
+        assertEquals(
+            TransferValidationResult.InsufficientUtilityAssetBalance,
+            send(balance(jetton, "5"), units(jetton, "5"), TON_RECIPIENT, fee)
+        )
+    }
+
     private suspend fun soraToPolkadot(amount: BigInteger, destinationFee: BigDecimal? = null) = xcm(
         origin = balance(soraDot, "10"),
         destination = polkadot,
