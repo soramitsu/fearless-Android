@@ -1,3 +1,8 @@
+## Android 4.3.12 (248) — 31 December 2026
+
+[Build 248](releases/4.3.12.md#build-248) fixes TON token payments and adds the Bitcoin, Solana and TON changes to build
+247, which was not published. Room remains at version 84.
+
 ## Android 4.3.12 (247) — 27 December 2026
 
 [Build 247](releases/4.3.12.md) limits WalletConnect signing to approved methods on each network.

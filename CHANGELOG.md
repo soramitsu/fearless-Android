@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## 4.3.12 (248)
+
+- Payments of TON tokens such as USD₮ carry enough Toncoin to be processed. Before, a USD₮ payment carried too little,
+  so it could fail on the network.
+- A wallet with less than 0.2 TON can send, and TON tokens with 18 decimals can be sent.
+- A TON payment link keeps its memo, amount and token. The memo is shown before you approve, and the wallet asks for one
+  when the recipient needs it.
+- Solana tokens still load when the main Solana node refuses, and a token you hold can be sent while the list is not
+  available. A failed update keeps the last known amount instead of showing zero.
+- The wallet says why a Solana token cannot be sent when the token's own rules do not allow it.
+- Bitcoin balance and history use another service when one refuses, and longer histories load in full.
+
 ## 4.3.12 (247)
 
 - Review the signing permissions each app requests on each network when connecting with WalletConnect.
