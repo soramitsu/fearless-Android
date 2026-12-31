@@ -128,6 +128,8 @@ class ConfirmSendViewModelCoverageTest {
             validations.incrementAndGet()
             validation
         }
+        coEvery { it.validateTransfer(any(), any(), any(), any(), any(), any(), any(), any()) } returns
+            Result.success(TransferValidationResult.Valid)
     }
     private val currentAddress = mockk<CurrentAccountAddressUseCase>().also {
         coEvery { it.invoke(CHAIN) } returns SENDER
@@ -340,6 +342,32 @@ class ConfirmSendViewModelCoverageTest {
 
         assertEquals("memo", (performed.single().additionalParams as TonTransferParams).comment)
         assertNull(performed.single().quoteId)
+    }
+
+    @Test fun `a TON payment is approved only while the balance covers it with the fee now shown`() {
+        every { chain.ecosystem } returns Ecosystem.Ton
+        // The previous screen checked a fee of 1; this screen shows a newer one.
+        coEvery { interactor.observeTransferFee(any()) } returns flowOf(BigDecimal("1.000000000001"))
+        val checkedFees = CopyOnWriteArrayList<BigInteger?>()
+        var enough = false
+        coEvery { validator.validateTransfer(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+            checkedFees += arg<BigInteger?>(4)
+            Result.success(if (enough) TransferValidationResult.Valid else TransferValidationResult.InsufficientBalance)
+        }
+        val vm = viewModel()
+
+        vm.onNextClick()
+        await { vm.errorWithTitleLiveData.value != null && vm.state.value.buttonState.enabled && !vm.state.value.isLoading }
+        assertEquals(text(CommonR.string.choose_amount_error_too_big), vm.errorWithTitleLiveData.value?.peekContent()?.second)
+        assertTrue(performed.isEmpty())
+
+        // A fee that moved is no reason to refuse a payment that the balance still covers.
+        enough = true
+        vm.onNextClick()
+        await { performed.size == 1 }
+        assertEquals(List(2) { BigInteger("1000000000001") }, checkedFees)
+        assertEquals(BigDecimal.TEN, performed.single().amount)
+        assertEquals(RECIPIENT, performed.single().recipient)
     }
 
     @Test fun `an uncertain Ethereum transfer displays its hash and disables a second submission`() {

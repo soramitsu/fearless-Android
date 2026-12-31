@@ -51,6 +51,7 @@ import jp.co.soramitsu.runtime.ext.isUniversalWalletBitcoin
 import jp.co.soramitsu.runtime.ext.isUniversalWalletIroha
 import jp.co.soramitsu.runtime.ext.isUniversalWalletSolana
 import jp.co.soramitsu.runtime.multiNetwork.ChainRegistry
+import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.bokoloCashTokenId
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.getSupportedAddressExplorers
 import jp.co.soramitsu.wallet.api.domain.TransferValidationResult
@@ -61,6 +62,7 @@ import jp.co.soramitsu.wallet.impl.data.mappers.mapAssetToAssetModel
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmBroadcastUnknown
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmFeeChanged
 import jp.co.soramitsu.wallet.impl.data.network.blockchain.EvmSendJournal
+import jp.co.soramitsu.wallet.impl.domain.model.Asset as WalletAsset
 import jp.co.soramitsu.wallet.impl.presentation.send.evmStatusMessage
 import jp.co.soramitsu.wallet.impl.data.repository.tranfser.NativeSendException
 import jp.co.soramitsu.wallet.impl.data.repository.tranfser.NativeSendQuoteStore
@@ -473,6 +475,7 @@ class ConfirmSendViewModel @Inject constructor(
                         return@launch
                     }
                 }
+                if (chain.ecosystem == Ecosystem.Ton && !tonPaymentStillFits(chain, asset, inPlanks, selfAddress)) return@launch
                 performTransfer(reviewedFee)
             } catch (error: CancellationException) {
                 throw error
@@ -486,6 +489,28 @@ class ConfirmSendViewModel @Inject constructor(
             TransferSeal.cancelIfPending()
             submissionState.compareAndSet(SubmissionState.Pending, SubmissionState.Ready)
         }
+    }
+
+    /**
+     * Whether the balance covers the payment with the fee that is shown now, which is newer than the one checked on
+     * the previous screen; a shortage is shown. The network fee is taken even when the wallet contract cannot afford
+     * the payment and moves nothing.
+     */
+    private suspend fun tonPaymentStillFits(chain: Chain, asset: WalletAsset, amountInPlanks: BigInteger, selfAddress: String): Boolean {
+        val shownFee = feeFlow.value?.let { requireNotNull(chain.utilityAsset).planksFromAmount(it) }
+        val result = validateTransferUseCase.validateTransfer(
+            amountInPlanks = amountInPlanks,
+            asset = asset,
+            destinationAddress = transferDraft.recipientAddress,
+            senderAddress = selfAddress,
+            fee = shownFee,
+            confirmedValidations = confirmedValidations,
+            transferMyselfAvailable = true,
+            skipEdValidation = skipEdValidation
+        ).requireValue()
+        val shortage = ValidationException.fromValidationResult(result, resourceManager) ?: return true
+        showError(shortage)
+        return false
     }
 
     override fun onItemClick(code: Int) {
