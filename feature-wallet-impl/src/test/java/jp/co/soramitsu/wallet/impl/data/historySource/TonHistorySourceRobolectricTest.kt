@@ -16,6 +16,7 @@ import jp.co.soramitsu.wallet.impl.domain.model.Operation
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -85,6 +86,49 @@ class TonHistorySourceRobolectricTest {
 
         assertEquals("77", withoutExtrinsics.nextCursor)
         assertTrue(withoutExtrinsics.isEmpty())
+    }
+
+    @Test
+    fun actionsTheAppDoesNotKnowDoNotHideThePage(): Unit = runBlocking {
+        coEvery { remote.getAccountEvents(any(), any(), any(), any(), any(), any()) } returns events(
+            """{"events": [
+              {"event_id": "new", "timestamp": 20, "lt": 20, "in_progress": false, "extra": 0, "is_scam": false, "account": $ADDRESS,
+               "actions": [{"type": "GasRelay", "status": "ok", "base_transactions": []}]},
+              {"event_id": "broken", "timestamp": 15, "lt": 15, "in_progress": false, "extra": 0, "is_scam": false, "account": $ADDRESS,
+               "actions": [{"type": "TonTransfer", "status": "ok", "TonTransfer": {"amount": 1}}]},
+              {"event_id": "known", "timestamp": 10, "lt": 10, "in_progress": false, "extra": 0, "is_scam": false, "account": $ADDRESS,
+               "actions": [{"type": "TonTransfer", "status": "ok",
+                 "TonTransfer": {"sender": $ADDRESS, "recipient": $ADDRESS, "amount": 3}}]}
+            ]}"""
+        )
+
+        val page = source.getOperations(10, null, TransactionFilter.entries.toSet(), publicKey, chain, ton, "UQme")
+
+        assertEquals(listOf("new:0", "known:0"), page.map { it.id })
+        assertEquals("Unknown", (page.first().type as Operation.Type.Extrinsic).call)
+        assertEquals("10", page.nextCursor)
+    }
+
+    @Test
+    fun aPageOfUnreadableEventsIsAFailureAndNotAnEmptyHistory() {
+        coEvery { remote.getAccountEvents(any(), any(), any(), any(), any(), any()) } returns events(
+            """{"events": [{"event_id": "broken", "timestamp": 15, "lt": 15, "in_progress": false, "extra": 0, "is_scam": false,
+               "account": $ADDRESS, "actions": [{"type": "TonTransfer", "status": "ok", "TonTransfer": {"amount": 1}}]}]}"""
+        )
+
+        assertThrows(Exception::class.java) {
+            runBlocking { source.getOperations(10, null, TransactionFilter.entries.toSet(), publicKey, chain, ton, "UQme") }
+        }
+    }
+
+    @Test
+    fun aJettonsHistoryLeavesOutOtherJettons(): Unit = runBlocking {
+        val other = usdt.copy(id = "0:" + "ab".repeat(32))
+        coEvery { remote.getAccountEvents(any(), any(), any(), any(), any(), any()) } returns events(EVENTS)
+
+        val page = source.getOperations(10, null, TransactionFilter.entries.toSet(), publicKey, chain, other, "UQme")
+
+        assertTrue(page.isEmpty())
     }
 
     private fun events(json: String): AccountEvents = Gson().fromJson(json, AccountEvents::class.java)

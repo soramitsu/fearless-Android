@@ -69,7 +69,7 @@ class TonHistorySource(
             accountEvents.events.filter { event -> event.actions.any { it.isJetton() } }
         }
 
-        val operations = kotlin.runCatching { filteredActions.map { event ->
+        val mappedEvents = filteredActions.map { event -> kotlin.runCatching {
             val fee = if (0 > event.extra) {
                 abs(event.extra)
             } else {
@@ -133,6 +133,9 @@ class TonHistorySource(
                         )
                     }
 
+                    // Another jetton's transfer is not part of this jetton's history.
+                    action.jettonTransfer != null && chainAsset.type == ChainAssetType.Jetton -> return@mapIndexedNotNull null
+
                     else -> {
                         if (!filters.contains(TransactionFilter.EXTRINSIC) && action.type !in listOf(AccountEventAction.Type.tonTransfer, AccountEventAction.Type.jettonTransfer)) {
                             return@mapIndexedNotNull null
@@ -140,7 +143,7 @@ class TonHistorySource(
                         Operation.Type.Extrinsic(
                             hash = event.eventId,
                             module = "",
-                            call = action.type.value,
+                            call = (action.type ?: AccountEventAction.Type.unknown).value,
                             fee = fee,
                             status = status
                         )
@@ -156,8 +159,10 @@ class TonHistorySource(
                 )
             }
             mappedActions
-        }.flatten() }.getOrNull() ?: emptyList()
+        } }
+        // One unreadable event does not hide the others, but a page of them is a failure and not an empty history.
+        if (mappedEvents.isNotEmpty() && mappedEvents.all { it.isFailure }) mappedEvents.first().getOrThrow()
 
-        return CursorPage(nextCursor, operations)
+        return CursorPage(nextCursor, mappedEvents.flatMap { it.getOrDefault(emptyList()) })
     }
 }
