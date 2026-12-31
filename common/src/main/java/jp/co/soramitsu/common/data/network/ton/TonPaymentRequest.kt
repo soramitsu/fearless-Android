@@ -51,7 +51,7 @@ class TonPaymentRequest private constructor(
             parameters["exp"]?.let { expiry ->
                 if ((expiry.toLongOrNull() ?: return null) <= nowSeconds) return null
             }
-            return TonPaymentRequest(address, units, parameters["text"]?.takeIf(String::isNotBlank), jetton)
+            return TonPaymentRequest(address, units, parameters["text"]?.trim()?.takeIf(String::isNotEmpty), jetton)
         }
     }
 }

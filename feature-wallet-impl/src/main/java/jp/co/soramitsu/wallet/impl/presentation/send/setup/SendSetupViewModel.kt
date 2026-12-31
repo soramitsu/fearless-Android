@@ -47,6 +47,7 @@ import jp.co.soramitsu.common.utils.isZero
 import jp.co.soramitsu.common.utils.orZero
 import jp.co.soramitsu.common.utils.requireValue
 import jp.co.soramitsu.common.validation.ExistentialDepositCrossedWarning
+import jp.co.soramitsu.core.models.ChainAssetType
 import jp.co.soramitsu.core.models.ChainId
 import jp.co.soramitsu.core.models.Ecosystem
 import jp.co.soramitsu.runtime.ext.isValidRecipientAddress
@@ -316,8 +317,11 @@ class SendSetupViewModel @Inject constructor(
     private val feeInPlanksFlow = combine(feeAmountFlow, assetFlow) { fee, asset ->
         fee ?: return@combine null
         asset ?: return@combine null
-        val scaledFee = fee.setScale(asset.token.configuration.precision, RoundingMode.DOWN)
-        asset.token.planksFromAmount(scaledFee)
+        // A jetton's fee is paid in Toncoin, whose precision differs from the jetton's.
+        val paidIn = asset.token.configuration.takeIf { it.type != ChainAssetType.Jetton }
+            ?: walletInteractor.getChain(asset.token.configuration.chainId).utilityAsset
+            ?: return@combine null
+        paidIn.planksFromAmount(fee.setScale(paidIn.precision, RoundingMode.DOWN))
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -901,7 +905,7 @@ class SendSetupViewModel @Inject constructor(
             payload,
             recipientAddress,
             tip,
-            messageInputState.value?.text,
+            messageInputState.value?.text?.trim(),
             sendMax = maxSelection?.let { it.first == "$chainId:$assetId" && it.second.compareTo(amount) == 0 } == true,
             walletId = wallet.id, walletSelectionEpoch = epoch
         )

@@ -19,6 +19,7 @@ class TonPaymentRequestTest {
         assertEquals("Order #104+7", request.comment)
         assertNull(request.jetton)
         assertEquals("a+b", parse("ton://transfer/$ADDRESS?text=a+b")?.comment)
+        assertEquals("104 5", parse("ton://transfer/$ADDRESS?text=%20104%205%0A")?.comment)
     }
 
     @Test

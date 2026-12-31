@@ -19,6 +19,7 @@ import jp.co.soramitsu.common.compose.component.RecipientAddressInput
 import jp.co.soramitsu.common.resources.ClipboardManager
 import jp.co.soramitsu.common.resources.ResourceManager
 import jp.co.soramitsu.common.utils.formatting.shortenAddress
+import jp.co.soramitsu.core.models.ChainAssetType
 import jp.co.soramitsu.core.models.Ecosystem
 import jp.co.soramitsu.feature_wallet_impl.BuildConfig
 import jp.co.soramitsu.feature_wallet_impl.R
@@ -364,20 +365,48 @@ class SendSetupInteractionTest {
 
     @Test
     fun aRecipientThatNeedsAMemoIsNotPaidWithoutOne() {
-        coEvery { wallet.tonRecipientNeedsMemo("ton", WalletTestModels.TON_RAW) } returns true
         val vm = tonModel()
+        coEvery { wallet.tonRecipientNeedsMemo("ton", WalletTestModels.TON_RAW) } returns true
         vm.onAddressInput(WalletTestModels.TON_RAW)
         vm.onAmountInput(BigDecimal("2"))
         await { vm.state.value.feeInfoState.feeAmount != null && vm.state.value.buttonState.enabled }
         vm.onNextClick()
-        await { vm.errorLiveData.value != null }
-        assertEquals("res:" + R.string.send_ton_memo_required, vm.errorLiveData.value!!.peekContent())
+        await { vm.errorLiveData.value?.getContentIfNotHandled() == "res:" + R.string.send_ton_memo_required }
         verify(exactly = 0) { router.openSendConfirm(any(), any(), any(), any(), any()) }
 
-        vm.onCommentInput("104")
-        await { vm.state.value.commentState?.text == "104" && vm.state.value.buttonState.enabled }
+        vm.onCommentInput("   ")
+        await { vm.state.value.commentState?.text == "   " && vm.state.value.buttonState.enabled }
         vm.onNextClick()
-        await { runCatching { verify(exactly = 1) { router.openSendConfirm(any(), any(), any(), any(), any()) } }.isSuccess }
+        await { vm.errorLiveData.value?.getContentIfNotHandled() == "res:" + R.string.send_ton_memo_required }
+        verify(exactly = 0) { router.openSendConfirm(any(), any(), any(), any(), any()) }
+
+        vm.onCommentInput(" 104 5\n")
+        await { vm.state.value.commentState?.text == " 104 5\n" && vm.state.value.buttonState.enabled }
+        val draft = slot<TransferDraft>()
+        every { router.openSendConfirm(capture(draft), any(), any(), any(), any()) } returns Unit
+        vm.onNextClick()
+        await { draft.isCaptured }
+        assertEquals("104 5", draft.captured.message)
+    }
+
+    @Test
+    fun theFeeOfAJettonIsCheckedInToncoinUnits() {
+        val toncoin = config.copy(id = "toncoin", chainId = "ton", precision = 9, isUtility = true)
+        for (decimals in listOf(6, 18)) {
+            config = toncoin.copy(id = "jetton$decimals", precision = decimals, isUtility = false, type = ChainAssetType.Jetton)
+            chain = WalletTestModels.chain(id = "ton", assets = listOf(toncoin, config), ecosystem = Ecosystem.Ton)
+            asset = WalletTestModels.fundedAsset(config)
+            coEvery { wallet.getSelectedMetaAccount() } returns WalletTestModels.metaAccount(ton = ByteArray(32) { 1 })
+            val vm = model()
+            vm.onAddressInput(WalletTestModels.TON_RAW)
+            vm.onAmountInput(BigDecimal("2"))
+            await { vm.state.value.feeInfoState.feeAmount != null && vm.state.value.buttonState.enabled }
+            vm.onNextClick()
+            // The fee of this fixture is 0.25 TON.
+            await { runCatching { coVerify {
+                validator.validateTransfer(any(), asset, any(), any(), BigInteger("250000000"), any(), any(), any())
+            } }.isSuccess }
+        }
     }
 
     private fun tonModel(arguments: Map<String, Any?> = emptyMap()): SendSetupViewModel {

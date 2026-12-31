@@ -43,6 +43,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.ton.block.Coins
+import org.ton.cell.Cell
 import org.ton.tlb.loadTlb
 
 /** Fee emulation and submission of [TonTransferService] with local TON indexer doubles; no network is used. */
@@ -207,6 +208,55 @@ class TonTransferServiceCoverageTest {
         assertEquals(listOf(6, 9, 18).map { it to BigInteger.valueOf(64_000_000) }, gas)
     }
 
+    @Test
+    fun `an empty memo sends no comment and a memo of any length is sent whole`(): Unit = runBlocking {
+        val chain = chain(utility, jetton)
+        coEvery { remote.getSeqno(chain, senderAccountId) } returns 5
+        coEvery { remote.loadJettonBalances(chain, any()) } returns jettonWallets(JETTON_MASTER)
+        coEvery { keys.getKeypairFor(chain, publicKey) } returns BaseKeypair(ByteArray(32) { 7 }, publicKey)
+        val toncoin = mockk<Asset>(relaxed = true) {
+            every { id } returns "ton"
+            every { chainId } returns CHAIN_ID
+            every { type } returns ChainAssetType.Normal
+            every { precision } returns 9
+        }
+        for (memo in listOf(null, "", "  ", "104", "é".repeat(61), "x".repeat(124), "メモ".repeat(100))) {
+            val expected = memo?.takeIf(String::isNotBlank)
+            for (asset in listOf(toncoin, jetton)) {
+                val sent = slot<SendBlockchainMessageRequest>()
+                coEvery { remote.sendBlockchainMessage(chain, capture(sent)) } returns "accepted"
+                service(chain).transfer(transfer(asset, TonTransferParams(memo)))
+                val body = messageBody(requireNotNull(sent.captured.boc))
+                assertEquals("$memo", expected, if (asset === jetton) forwardedComment(body) else comment(body))
+            }
+        }
+    }
+
+    /** The body cell of the one internal message in a signed V4R2 external message, or null when it has none. */
+    private fun messageBody(boc: String): Cell? = boc.parseCell().refs.last().refs.single().refs.lastOrNull()
+
+    private fun forwardedComment(body: Cell?): String? {
+        val slice = requireNotNull(body).beginParse()
+        slice.skipBits(OP_CODE_BITS + QUERY_ID_BITS)
+        slice.loadTlb(Coins)
+        slice.skipBits(2 * STANDARD_ADDRESS_BITS + 1)
+        assertEquals(BigInteger.ONE, slice.loadTlb(Coins).amount.value)
+        return if (slice.loadBit()) comment(slice.loadRef()) else null
+    }
+
+    /** A text comment: op code 0, then its bytes, continued in the next cell. */
+    private fun comment(body: Cell?): String? {
+        if (body == null) return null
+        assertEquals(0L, body.beginParse().loadUInt(OP_CODE_BITS).toLong())
+        val bytes = java.io.ByteArrayOutputStream()
+        var cell: Cell? = body
+        while (cell != null) {
+            bytes.write(cell.bits.toByteArray().let { if (cell === body) it.copyOfRange(OP_CODE_BITS / 8, it.size) else it })
+            cell = cell.refs.firstOrNull()
+        }
+        return bytes.toString(Charsets.UTF_8.name())
+    }
+
     /** The coins of the one internal message in a signed V4R2 external message, read from its raw bits. */
     private fun attachedNanoton(boc: String): BigInteger {
         val signedBody = boc.parseCell().refs.last()
@@ -270,6 +320,8 @@ class TonTransferServiceCoverageTest {
     private companion object {
         const val CHAIN_ID = "ton-fixture"
         const val JETTON_MASTER = "jetton-fixture"
+        const val OP_CODE_BITS = 32
+        const val QUERY_ID_BITS = 64
         const val INTERNAL_MESSAGE_FLAG_BITS = 4
         const val EMPTY_ADDRESS_BITS = 2
         const val STANDARD_ADDRESS_BITS = 267
