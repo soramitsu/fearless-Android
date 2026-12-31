@@ -98,6 +98,16 @@ class TonRemoteSource(
         )
     }
 
+    /**
+     * Whether the owner of [recipient], usually an exchange, credits a payment only by its memo. The registry node keeps
+     * that list; TI has none. Throws when it cannot be read.
+     */
+    suspend fun recipientRequiresMemo(chain: Chain, recipient: String): Boolean = TonRateLimit.retrying(wait) {
+        val node = providers.registryNode(endpointsOf(chain), "TI does not know which recipients need a memo")
+        val account = tonApi.getAccountData("${node.baseUrl}/v2/accounts/${encodePathSegment(recipient)}")
+        account.get("memo_required")?.takeIf { it.isJsonPrimitive }?.asBoolean == true
+    }
+
     suspend fun loadJettonBalances(chain: Chain, accountId: String): JettonsBalances {
         return withProvider(
             chain = chain,

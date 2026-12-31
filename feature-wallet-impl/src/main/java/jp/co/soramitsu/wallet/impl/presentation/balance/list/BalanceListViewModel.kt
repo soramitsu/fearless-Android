@@ -1,6 +1,7 @@
 package jp.co.soramitsu.wallet.impl.presentation.balance.list
 
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinPaymentRequest
+import jp.co.soramitsu.common.data.network.ton.TonPaymentRequest
 import jp.co.soramitsu.runtime.ext.universalWalletBitcoinIndexerNetwork
 import jp.co.soramitsu.common.feedback.TransferSeal
 import android.util.Log
@@ -106,6 +107,7 @@ import jp.co.soramitsu.wallet.impl.domain.CurrentAccountAddressUseCase
 import jp.co.soramitsu.wallet.impl.domain.QR_PREFIX_WALLET_CONNECT
 import jp.co.soramitsu.wallet.impl.domain.SendPausePolicy
 import jp.co.soramitsu.wallet.impl.domain.interfaces.WalletInteractor
+import jp.co.soramitsu.wallet.impl.domain.model.amountFromPlanks
 import jp.co.soramitsu.wallet.impl.domain.model.AssetWithStatus
 import jp.co.soramitsu.wallet.impl.presentation.AssetListHelper
 import jp.co.soramitsu.wallet.impl.presentation.AssetPayload
@@ -1496,6 +1498,10 @@ class BalanceListViewModel @Inject constructor(
                         }
                         return@launch
                     }
+                    if (TonPaymentRequest.isLink(content)) {
+                        openTonPayment(content)
+                        return@launch
+                    }
                     val soraFormat =
                         interactor.tryReadSoraFormat(content)
                     if (soraFormat != null) {
@@ -1535,6 +1541,30 @@ class BalanceListViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    /**
+     * The send screen gets the whole link: its memo must reach the payment together with the address. A link with an
+     * amount but no jetton asks for Toncoin. One with neither leaves the choice of asset open, as exchanges use such links
+     * for jetton deposits too.
+     */
+    private suspend fun openTonPayment(link: String) {
+        val request = TonPaymentRequest.parse(link)
+        val assets = interactor.getChains().first().firstOrNull { it.ecosystem == Ecosystem.Ton && !it.isTestNet }?.assets.orEmpty()
+        val asset = when {
+            request?.jetton != null -> assets.firstOrNull { it.id == request.jetton }
+            request?.units != null -> assets.firstOrNull { it.isUtility }
+            else -> null
+        }
+        if (request == null || asset == null && (request.jetton != null || request.units != null)) {
+            showError(resourceManager.getString(R.string.send_ton_link_unsupported))
+            return
+        }
+        router.openSend(
+            assetPayload = asset?.let { AssetPayload(it.chainId, it.id) },
+            initialSendToAddress = link,
+            amount = request.units?.let { units -> asset?.amountFromPlanks(units) }
+        )
     }
 
     private suspend fun readTonQrContent(qrContent: String) {

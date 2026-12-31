@@ -382,7 +382,8 @@ class WalletFeatureModule {
         xcmEntitiesFetcher: XcmEntitiesFetcher,
         chainsRepository: ChainsRepository,
         networkStateService: NetworkStateService,
-        tokenRepository: TokenRepository
+        tokenRepository: TokenRepository,
+        tonRemoteSource: TonRemoteSource
     ): WalletInteractor = WalletInteractorImpl(
         walletRepository,
         addressBookRepository,
@@ -395,7 +396,8 @@ class WalletFeatureModule {
         xcmEntitiesFetcher,
         chainsRepository,
         networkStateService,
-        tokenRepository
+        tokenRepository,
+        tonRemoteSource = tonRemoteSource
     )
 
     @Provides

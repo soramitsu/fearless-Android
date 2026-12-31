@@ -1,6 +1,7 @@
 package jp.co.soramitsu.wallet.impl.presentation.send.setup
 
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinPaymentRequest
+import jp.co.soramitsu.common.data.network.ton.TonPaymentRequest
 import jp.co.soramitsu.runtime.ext.universalWalletBitcoinIndexerNetwork
 import jp.co.soramitsu.runtime.ext.isUniversalWalletBitcoin
 import jp.co.soramitsu.runtime.ext.isUniversalWalletIroha
@@ -46,6 +47,7 @@ import jp.co.soramitsu.common.utils.isZero
 import jp.co.soramitsu.common.utils.orZero
 import jp.co.soramitsu.common.utils.requireValue
 import jp.co.soramitsu.common.validation.ExistentialDepositCrossedWarning
+import jp.co.soramitsu.core.models.ChainId
 import jp.co.soramitsu.core.models.Ecosystem
 import jp.co.soramitsu.runtime.ext.isValidRecipientAddress
 import jp.co.soramitsu.core.utils.utilityAsset
@@ -150,7 +152,9 @@ class SendSetupViewModel @Inject constructor(
         _openValidationWarningEvent
 
     val payload: AssetPayload? = savedStateHandle[SendSetupFragment.KEY_PAYLOAD]
-    private val initSendToAddress: String? = savedStateHandle[SendSetupFragment.KEY_INITIAL_ADDRESS]
+    private val initialTonPayment: TonPaymentRequest? =
+        savedStateHandle.get<String>(SendSetupFragment.KEY_INITIAL_ADDRESS)?.let { TonPaymentRequest.parse(it) }
+    private val initSendToAddress: String? = initialTonPayment?.address ?: savedStateHandle[SendSetupFragment.KEY_INITIAL_ADDRESS]
     private val tokenCurrencyId: String? = savedStateHandle[SendSetupFragment.KEY_TOKEN_ID]
     private val initSendToAmount: BigDecimal? =
         savedStateHandle[SendSetupFragment.KEY_INITIAL_AMOUNT]
@@ -642,7 +646,7 @@ class SendSetupViewModel @Inject constructor(
             messageInputState.update { prevState ->
                 if (chain.ecosystem == Ecosystem.Ton) {
                     prevState ?: TextInputViewState(
-                        "",
+                        initialTonPayment?.comment.orEmpty(),
                         resourceManager.getString(R.string.common_message)
                     )
                 } else {
@@ -831,6 +835,11 @@ class SendSetupViewModel @Inject constructor(
                 buttonStateFlow.update { prevState -> prevState.copy(loading = false, enabled = true) }
                 return@launch
             }
+            if (missesRequiredMemo(asset.token.configuration.chainId, recipientAddress)) {
+                showError(resourceManager.getString(R.string.send_ton_memo_required))
+                buttonStateFlow.update { prevState -> prevState.copy(loading = false, enabled = true) }
+                return@launch
+            }
             // all checks have passed - go to next step
             buttonStateFlow.update { prevState -> prevState.copy(loading = false, enabled = true) }
             onNextStep()
@@ -978,6 +987,10 @@ class SendSetupViewModel @Inject constructor(
             }
 
             if (chain?.ecosystem == Ecosystem.Ton) {
+                if (TonPaymentRequest.isLink(content)) {
+                    fillTonPayment(content, chain)
+                    return@launch
+                }
 
                 if (chain.isValidRecipientAddress(content)) {
                     fillQrContentToAddressField(content)
@@ -1026,6 +1039,35 @@ class SendSetupViewModel @Inject constructor(
         }
         return addressChains
     }
+
+    /** Fills address, memo and amount together, or nothing: a payment without its memo may never be credited. */
+    private fun fillTonPayment(link: String, chain: Chain) {
+        val request = TonPaymentRequest.parse(link)
+        val asset = assetFlow.value?.token?.configuration
+        when {
+            request == null || request.jetton != null && request.jetton != asset?.id ->
+                showError(resourceManager.getString(R.string.send_ton_link_unsupported))
+
+            !chain.isValidRecipientAddress(request.address) -> showInvalidAddressError()
+
+            else -> {
+                fillQrContentToAddressField(request.address)
+                messageInputState.update { it?.copy(text = request.comment.orEmpty()) }
+                // An amount in the link counts nanotons, or units of the jetton that the link names.
+                val units = request.units
+                if (units != null && asset != null && (request.jetton != null || asset.isUtility)) {
+                    val amount = asset.amountFromPlanks(units)
+                    maxSelection = null
+                    sendAllToggleState.value = ToggleState.INITIAL
+                    initialAmountFlow.value = amount
+                    onAmountInput(amount)
+                }
+            }
+        }
+    }
+
+    private suspend fun missesRequiredMemo(chainId: ChainId, recipient: String): Boolean =
+        messageInputState.value?.text?.isBlank() == true && walletInteractor.tonRecipientNeedsMemo(chainId, recipient)
 
     private fun fillQrContentToAddressField(content: String) {
         setRecipientInput(content)

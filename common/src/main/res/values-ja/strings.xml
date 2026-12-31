@@ -1584,6 +1584,8 @@
     <string name="send_solana_token_scaled">このトークンは表示される数量と実際に送金される数量が異なるため、Fearlessでは送金できません。</string>
     <string name="send_solana_token_recipient_account">受取人はこのトークンのアカウントをまだ持っておらず、このトークンの新しいアカウントは凍結された状態で作成されます。先にアカウントを開設するよう受取人に依頼してください。</string>
     <string name="send_solana_token_memo">この送金に含まれるアカウントは、メモ付きの場合だけこのトークンを受け付けます。Fearlessはまだメモを追加できません。</string>
+    <string name="send_ton_memo_required">このアドレスへの送金にはメモが必要です。受取人から伝えられたメモをメッセージ欄に入力してください。</string>
+    <string name="send_ton_link_unsupported">この支払いリンクにはFearlessで送金できない内容が含まれています。アドレス、数量、メモを手動で入力してください。</string>
     <string name="send_storage_unavailable">保持された送金を検証できません。二重送金を防ぐため、送金は停止されています。アプリのデータを保持して、もう一度お試しください。</string>
     <string name="send_bitcoin_address_help">このネットワークの Bitcoin アドレスを入力してください。レガシー、P2SH、ネイティブ SegWit、Taproot に対応しています。</string>
     <string name="send_insufficient_spendable">利用可能残高が送金額とネットワーク手数料に足りません。保留中のBitcoinは先に承認される必要があります。</string>

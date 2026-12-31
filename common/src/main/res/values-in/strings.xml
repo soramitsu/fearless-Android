@@ -1625,6 +1625,8 @@
     <string name="send_solana_token_scaled">Jumlah yang ditampilkan untuk token ini berbeda dari jumlah yang dipindahkan oleh transfer, jadi Fearless tidak dapat mengirimnya.</string>
     <string name="send_solana_token_recipient_account">Penerima belum memiliki akun untuk token ini, dan akun baru token ini dimulai dalam keadaan beku. Minta penerima membukanya terlebih dahulu.</string>
     <string name="send_solana_token_memo">Salah satu akun dalam transfer ini hanya menerima token ini dengan memo, yang belum dapat ditambahkan oleh Fearless.</string>
+    <string name="send_ton_memo_required">Alamat ini memerlukan memo agar pembayaran Anda dikreditkan. Masukkan memo dari penerima sebagai pesan.</string>
+    <string name="send_ton_link_unsupported">Tautan pembayaran ini meminta sesuatu yang tidak dapat dikirim oleh Fearless. Masukkan sendiri alamat, jumlah, dan memonya.</string>
     <string name="send_storage_unavailable">Pembayaran tersimpan tidak dapat diverifikasi. Pengiriman diblokir untuk mencegah duplikasi. Simpan data aplikasi ini dan coba lagi.</string>
     <string name="send_bitcoin_address_help">Gunakan alamat Bitcoin untuk jaringan ini. Legacy, P2SH, SegWit asli, dan Taproot didukung.</string>
     <string name="send_insufficient_spendable">Saldo yang dapat dibelanjakan tidak cukup untuk jumlah ini dan biaya jaringan. Dana Bitcoin tertunda harus dikonfirmasi terlebih dahulu.</string>

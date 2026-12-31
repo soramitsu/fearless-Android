@@ -330,6 +330,68 @@ class SendSetupInteractionTest {
     }
 
     @Test
+    fun aTonPaymentLinkFillsAddressAmountAndMemoTogether() {
+        val vm = tonModel()
+        vm.qrCodeScanned("ton://transfer/${WalletTestModels.TON_RAW}?amount=1500000000&text=Order%20104")
+        await {
+            vm.state.value.addressInputState is RecipientAddressInput.Filled &&
+                vm.state.value.commentState?.text == "Order 104" &&
+                vm.state.value.amountInputState.tokenAmount.compareTo(BigDecimal("1.5")) == 0
+        }
+        assertEquals("Order 104", vm.state.value.commentState!!.text)
+    }
+
+    @Test
+    fun aTonPaymentLinkThatCannotBeSentWholeChangesNothing() {
+        val vm = tonModel()
+        vm.onCommentInput("kept")
+        for (query in listOf("bin=te6cck", "jetton=${WalletTestModels.TON_RAW}&text=104", "amount=1.5&text=104")) {
+            vm.qrCodeScanned("ton://transfer/${WalletTestModels.TON_RAW}?$query")
+            await { vm.errorLiveData.value?.getContentIfNotHandled() == "res:" + R.string.send_ton_link_unsupported }
+        }
+        assertTrue(vm.state.value.addressInputState is RecipientAddressInput.Empty)
+        assertEquals("kept", vm.state.value.commentState!!.text)
+    }
+
+    @Test
+    fun aTonPaymentLinkFromTheHomeScreenKeepsItsMemo() {
+        val link = "ton://transfer/${WalletTestModels.TON_RAW}?text=Order%20104"
+        val vm = tonModel(mapOf(SendSetupFragment.KEY_INITIAL_ADDRESS to link))
+        await { vm.state.value.addressInputState is RecipientAddressInput.Filled && vm.state.value.commentState != null }
+        assertEquals("Order 104", vm.state.value.commentState!!.text)
+        coVerify { wallet.validateSendAddress(any(), WalletTestModels.TON_RAW) }
+    }
+
+    @Test
+    fun aRecipientThatNeedsAMemoIsNotPaidWithoutOne() {
+        coEvery { wallet.tonRecipientNeedsMemo("ton", WalletTestModels.TON_RAW) } returns true
+        val vm = tonModel()
+        vm.onAddressInput(WalletTestModels.TON_RAW)
+        vm.onAmountInput(BigDecimal("2"))
+        await { vm.state.value.feeInfoState.feeAmount != null && vm.state.value.buttonState.enabled }
+        vm.onNextClick()
+        await { vm.errorLiveData.value != null }
+        assertEquals("res:" + R.string.send_ton_memo_required, vm.errorLiveData.value!!.peekContent())
+        verify(exactly = 0) { router.openSendConfirm(any(), any(), any(), any(), any()) }
+
+        vm.onCommentInput("104")
+        await { vm.state.value.commentState?.text == "104" && vm.state.value.buttonState.enabled }
+        vm.onNextClick()
+        await { runCatching { verify(exactly = 1) { router.openSendConfirm(any(), any(), any(), any(), any()) } }.isSuccess }
+    }
+
+    private fun tonModel(arguments: Map<String, Any?> = emptyMap()): SendSetupViewModel {
+        config = config.copy(chainId = "ton", precision = 9)
+        chain = WalletTestModels.chain(id = "ton", assets = listOf(config), ecosystem = Ecosystem.Ton)
+        asset = WalletTestModels.fundedAsset(config)
+        coEvery { wallet.getSelectedMetaAccount() } returns WalletTestModels.metaAccount(ton = ByteArray(32) { 1 })
+        coEvery { wallet.tonRecipientNeedsMemo(any(), any()) } returns false
+        val vm = model(arguments)
+        await { vm.state.value.commentState != null }
+        return vm
+    }
+
+    @Test
     fun initialRecipientChoosesItsSingleSupportedChain() {
         val vm = model(mapOf(SendSetupFragment.KEY_INITIAL_ADDRESS to WalletTestModels.BOB), withPayload = false)
         await { shared.chainId != null }

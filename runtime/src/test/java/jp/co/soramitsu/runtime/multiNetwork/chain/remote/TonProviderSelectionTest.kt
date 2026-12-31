@@ -87,6 +87,21 @@ class TonProviderSelectionTest {
     }
 
     @Test
+    fun `whether a recipient needs a memo comes from the registry node, also while TI serves mainnet`() = runBlocking {
+        tiProves(network = "mainnet")
+        registryNodeServes(KEEPER, globalId = -239)
+        val source = source()
+        for ((answer, expected) in listOf("""{"memo_required":true}""" to true, """{"memo_required":false}""" to false, "{}" to false)) {
+            tonNetwork.get("$KEEPER/v2/accounts/$address", body = answer)
+            assertEquals(expected, source.recipientRequiresMemo(shippedMainnet, address))
+        }
+
+        tonNetwork.get("$KEEPER/v2/accounts/$address", status = 500, body = "{}")
+        assertThrows(HttpException::class.java) { runBlocking { source.recipientRequiresMemo(shippedMainnet, address) } }
+        Unit
+    }
+
+    @Test
     fun `TI that proves mainnet answers and TonAPI is not asked`() = runBlocking {
         tiProves(network = "mainnet")
         tonNetwork.get("$TI/api/indexer/v1/accounts/$address/balances", body = deployed.body("balances").withNetwork("mainnet"))

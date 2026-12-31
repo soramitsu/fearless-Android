@@ -242,7 +242,10 @@ class ConfirmSendViewModel @Inject constructor(
 
             chainFlow.onEach { chain ->
                 state.update { it.copy(nativeReview = chain.isUniversalWalletBitcoin() || chain.isUniversalWalletSolana() || chain.isUniversalWalletIroha(), networkInfoItem = TitleValueViewState(
-                    title = resourceManager.getString(R.string.common_network), value = chain.name)) }
+                    title = resourceManager.getString(R.string.common_network), value = chain.name),
+                    // An exchange credits a payment by its memo, so it is part of what is reviewed.
+                    memoInfoItem = transferDraft.message?.takeIf { memo -> chain.ecosystem == Ecosystem.Ton && memo.isNotBlank() }
+                        ?.let { memo -> TitleValueViewState(resourceManager.getString(R.string.common_message), memo) }) }
             }.launchIn(viewModelScope)
 
             recipientFlow.onEach { recipient ->

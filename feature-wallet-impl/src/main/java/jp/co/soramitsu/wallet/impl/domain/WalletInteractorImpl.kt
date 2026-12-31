@@ -46,6 +46,7 @@ import jp.co.soramitsu.coredb.model.AssetUpdateItem
 import jp.co.soramitsu.runtime.multiNetwork.ChainRegistry
 import jp.co.soramitsu.runtime.multiNetwork.chain.ChainsRepository
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
+import jp.co.soramitsu.runtime.multiNetwork.chain.remote.TonRemoteSource
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.isPolkadotOrKusama
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.polkadotChainId
 import jp.co.soramitsu.fearless_utils.extensions.toHexString
@@ -111,7 +112,8 @@ class WalletInteractorImpl(
     private val chainsRepository: ChainsRepository,
     private val networkStateService: NetworkStateService,
     private val tokenRepository: TokenRepository,
-    private val coroutineContext: CoroutineContext = Dispatchers.Default
+    private val coroutineContext: CoroutineContext = Dispatchers.Default,
+    private val tonRemoteSource: TonRemoteSource? = null
 ) : WalletInteractor {
 
     override fun assetsFlow(): Flow<List<AssetWithStatus>> = assetsFlowAndAccount().map { it.second }
@@ -393,6 +395,14 @@ class WalletInteractorImpl(
         val regex = Regex("ton://transfer/([a-zA-Z0-9_\\-:.]+)")
         regex.find(input)?.groupValues?.get(1)
     }.getOrNull()
+
+    override suspend fun tonRecipientNeedsMemo(chainId: ChainId, recipient: String): Boolean = try {
+        tonRemoteSource?.recipientRequiresMemo(chainsRepository.getChain(chainId), recipient) == true
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        false
+    }
 
     override fun extractEthAddress(input: String): String? = kotlin.runCatching {
         val regex = Regex("""\b(0x[a-fA-F0-9]{40})\b""")

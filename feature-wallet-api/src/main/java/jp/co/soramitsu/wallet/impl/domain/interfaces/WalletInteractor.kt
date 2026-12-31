@@ -152,6 +152,9 @@ interface WalletInteractor {
     suspend fun getExportSourceTypes(chainId: ChainId, walletId: Long? = null): MutableSet<ExportSource>
     fun selectedLightMetaAccountFlow(): Flow<LightMetaAccount>
     fun extractTonAddress(input: String): String?
+
+    /** True when [recipient] is known to need a memo; false when it is not, or when that could not be read. */
+    suspend fun tonRecipientNeedsMemo(chainId: ChainId, recipient: String): Boolean
     fun extractEthAddress(input: String): String?
     fun tryReadAmountFromQrContent(input: String): BigDecimal?
 }

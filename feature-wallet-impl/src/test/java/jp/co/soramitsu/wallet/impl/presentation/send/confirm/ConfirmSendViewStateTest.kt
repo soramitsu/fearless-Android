@@ -14,4 +14,13 @@ class ConfirmSendViewStateTest {
         assertEquals(network, state.tableItems.first())
         assertEquals(from, state.tableItems[1])
     }
+
+    @Test fun `a memo is reviewed next to its recipient`() {
+        val to = TitleValueViewState("To", "exchange")
+        val memo = TitleValueViewState("Message", "104")
+        val amount = TitleValueViewState("Amount", "7 TON")
+        val state = ConfirmSendViewState("", toInfoItem = to, memoInfoItem = memo, amountInfoItem = amount,
+            buttonState = ButtonViewState("Confirm", true))
+        assertEquals(listOf(to, memo, amount), state.tableItems)
+    }
 }

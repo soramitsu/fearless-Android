@@ -232,6 +232,29 @@ class BalanceListInteractionTest {
         }
     }
 
+    @Test fun aTonPaymentLinkReachesTheSendScreenWhole() {
+        val master = "0:b113a994b5024a16719f69139328eb759596c38a25f59028b146fecdc3621dfe"
+        val toncoin = config.copy(id = "toncoin", chainId = "-239", precision = 9, isUtility = true)
+        val usdt = config.copy(id = master, chainId = "-239", precision = 6, isUtility = false)
+        every { wallet.getChains() } returns flowOf(
+            listOf(WalletTestModels.chain(id = "-239", assets = listOf(toncoin, usdt), ecosystem = jp.co.soramitsu.core.models.Ecosystem.Ton))
+        )
+        val vm = model()
+        val prefix = "ton://transfer/${WalletTestModels.TON_RAW}"
+        val native = "$prefix?amount=1500000000&text=104"
+        val jetton = "$prefix?jetton=$master&amount=2500000&text=104"
+        val memoOnly = "$prefix?text=104"
+        val unknownJetton = "$prefix?jetton=${WalletTestModels.TON_RAW}"
+        val withPayload = "$prefix?bin=te6cck"
+        listOf(native, jetton, memoOnly, unknownJetton, withPayload).forEach(vm::qrCodeScanned)
+        main.dispatcher.scheduler.runCurrent()
+
+        verify(exactly = 1) { router.openSend(AssetPayload("-239", "toncoin"), native, null, match { it.compareTo(BigDecimal("1.5")) == 0 }) }
+        verify(exactly = 1) { router.openSend(AssetPayload("-239", master), jetton, null, match { it.compareTo(BigDecimal("2.5")) == 0 }) }
+        verify(exactly = 1) { router.openSend(null, memoOnly, null, null) }
+        verify(exactly = 3) { router.openSend(any(), any(), any(), any()) }
+    }
+
     @Test fun soraQrPreservesTheRequestedAmountAndToken() {
         // The view model looks for the build's SORA network: the test network in debug builds, mainnet in release.
         val soraChainId = if (BuildConfig.DEBUG) soraTestChainId else soraMainChainId

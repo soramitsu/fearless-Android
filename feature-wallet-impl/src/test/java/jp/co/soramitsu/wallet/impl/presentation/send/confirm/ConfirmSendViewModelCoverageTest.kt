@@ -331,6 +331,9 @@ class ConfirmSendViewModelCoverageTest {
     @Test fun `a TON transfer carries its memo`() {
         every { chain.ecosystem } returns Ecosystem.Ton
         val vm = viewModel(transferDraft = draftOf(message = "memo"))
+        await { vm.state.value.memoInfoItem != null }
+        assertEquals("memo", vm.state.value.memoInfoItem!!.value)
+        assertEquals(text(R.string.common_message), vm.state.value.memoInfoItem!!.title)
 
         vm.onNextClick()
         await { performed.size == 1 }

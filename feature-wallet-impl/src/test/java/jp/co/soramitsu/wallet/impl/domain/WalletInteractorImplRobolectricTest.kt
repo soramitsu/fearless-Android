@@ -89,6 +89,25 @@ class WalletInteractorImplRobolectricTest {
     )
 
     @Test
+    fun aMemoIsAskedForOnlyWhenTheNetworkSaysSo(): Unit = runBlocking {
+        val chain = mockk<jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain>()
+        val ton = mockk<jp.co.soramitsu.runtime.multiNetwork.chain.remote.TonRemoteSource> {
+            coEvery { recipientRequiresMemo(chain, "exchange") } returns true
+            coEvery { recipientRequiresMemo(chain, "friend") } returns false
+            coEvery { recipientRequiresMemo(chain, "unread") } throws java.io.IOException("offline")
+        }
+        coEvery { chains.getChain("-239") } returns chain
+        val withTon = WalletInteractorImpl(
+            walletRepository, addressBook, accounts, history, chainRegistry, files, preferences, fiat,
+            mockk(relaxed = true), chains, networkState, mockk(relaxed = true), tonRemoteSource = ton
+        )
+
+        assertTrue(withTon.tonRecipientNeedsMemo("-239", "exchange"))
+        assertEquals(false, withTon.tonRecipientNeedsMemo("-239", "friend"))
+        assertEquals(false, withTon.tonRecipientNeedsMemo("-239", "unread"))
+    }
+
+    @Test
     fun assetReadsUseTheSelectedAccountOnTheRequestedChain(): Unit = runBlocking {
         val asset = mockk<Asset>(relaxed = true)
         coEvery { walletRepository.getAsset(1L, WalletTestModels.substrateAccountId, dot, null) } returns asset

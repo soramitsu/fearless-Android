@@ -1622,6 +1622,8 @@
     <string name="send_solana_token_scaled">The amount shown for this token differs from the amount a transfer moves, so Fearless cannot send it.</string>
     <string name="send_solana_token_recipient_account">The recipient has no account for this token yet, and new accounts of this token start frozen. Ask the recipient to open one first.</string>
     <string name="send_solana_token_memo">An account in this transfer only accepts this token with a memo, which Fearless cannot add yet.</string>
+    <string name="send_ton_memo_required">This address needs a memo to credit your payment. Enter the memo that the recipient gave you as the message.</string>
+    <string name="send_ton_link_unsupported">This payment link asks for something Fearless cannot send. Enter the address, the amount and the memo yourself.</string>
     <string name="send_storage_unavailable">The retained payment could not be verified. Sending is blocked to prevent a duplicate. Keep this app data and try again.</string>
     <string name="send_bitcoin_address_help">Use a Bitcoin address for this network. Legacy, P2SH, native SegWit and Taproot are supported.</string>
     <string name="send_insufficient_spendable">The spendable balance is too low for this amount and its network fee. Pending Bitcoin funds must confirm first.</string>

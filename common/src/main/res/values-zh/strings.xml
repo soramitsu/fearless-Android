@@ -1584,6 +1584,8 @@
     <string name="send_solana_token_scaled">此代币显示的数量与转账实际移动的数量不同，因此 Fearless 无法发送。</string>
     <string name="send_solana_token_recipient_account">收款人还没有此代币的账户，而此代币的新账户在创建时处于冻结状态。请让收款人先开设账户。</string>
     <string name="send_solana_token_memo">此转账中的一个账户只接受附带备注的此代币，Fearless 暂时无法添加备注。</string>
+    <string name="send_ton_memo_required">向此地址付款需要备注才能入账。请在消息栏中输入收款人提供的备注。</string>
+    <string name="send_ton_link_unsupported">此付款链接包含 Fearless 无法发送的内容。请自行输入地址、金额和备注。</string>
     <string name="send_storage_unavailable">无法验证已保留的付款。为防止重复付款，发送已被阻止。请保留此应用的数据并重试。</string>
     <string name="send_bitcoin_address_help">请使用此网络的比特币地址。支持传统地址、P2SH、原生隔离见证和 Taproot。</string>
     <string name="send_insufficient_spendable">可用余额不足以支付此金额及网络费用。待处理的 Bitcoin 资金必须先获得确认。</string>
