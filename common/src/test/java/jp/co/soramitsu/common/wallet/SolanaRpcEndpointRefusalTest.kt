@@ -67,10 +67,11 @@ class SolanaRpcEndpointRefusalTest {
         assertEquals(403, refused.code())
         now += 60_000; mainnetBetaUp = true; posts.clear()
         assertEquals(emptyList<Any>(), client.tokenAccounts(WALLET, SolanaTransferTransactionBuilder.SPL_TOKEN_PROGRAM_ADDRESS))
-        assertEquals(listOf(PUBLICNODE to "getTokenAccountsByOwner", MAINNET_BETA to "getTokenAccountsByOwner"), posts)
+        // The endpoint that serves other reads is not asked first for token lists, which it refuses.
+        assertEquals(listOf(MAINNET_BETA to "getTokenAccountsByOwner"), posts)
         posts.clear()
         assertEquals(2_500_000_000L, client.balance(WALLET))
-        assertEquals(listOf(MAINNET_BETA to "getBalance"), posts)
+        assertEquals(listOf(PUBLICNODE to "getBalance"), posts)
     }
 
     @Test

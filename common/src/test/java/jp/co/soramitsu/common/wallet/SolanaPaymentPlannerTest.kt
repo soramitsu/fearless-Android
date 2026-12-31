@@ -187,8 +187,84 @@ class SolanaPaymentPlannerTest {
         Unit
     }
 
+    @Test
+    fun `an SPL token already held is sent from its associated account while every node refuses the token list`() = runBlocking<Unit> {
+        val refusal = java.io.IOException("owner queries are refused")
+        val rpc = Client().apply { listingFailure = refusal }
+        val planner = SolanaPaymentPlanner(rpc)
+        val own = SolanaTransferTransactionBuilder.deriveAssociatedTokenAccountAddress(SENDER, MINT)
+        rpc.held[own] = SolanaRpcTokenAccount(own, SENDER, MINT, SPL, BigInteger("5000000"), 6, false)
+
+        val quote = planner.token(SENDER, RECIPIENT, MINT, 6, BigInteger("3000000"))
+        assertEquals(listOf(SolanaTokenDebit(own, BigInteger("3000000"))), quote.tokenDebits)
+        planner.revalidate(quote)
+        val max = planner.token(SENDER, RECIPIENT, MINT, 6, BigInteger.ONE, sendMax = true)
+        assertEquals(BigInteger("5000000"), max.amount)
+
+        // More than was found may be in an account nobody could list: a failed read, not "insufficient funds".
+        val short = assertThrows(java.io.IOException::class.java) { runBlocking { planner.token(SENDER, RECIPIENT, MINT, 6, BigInteger("5000001")) } }
+        assertEquals(refusal.message, short.message)
+        rpc.held.clear()
+        assertThrows(java.io.IOException::class.java) { runBlocking { planner.token(SENDER, RECIPIENT, MINT, 6, BigInteger.ONE, sendMax = true) } }
+    }
+
+    @Test
+    fun `a Token-2022 token is sent from accounts seen earlier while every node refuses the token list`() = runBlocking<Unit> {
+        val rpc = Client().apply { mintProgram = TOKEN2022; trailer = IMMUTABLE_OWNER; listingFailure = java.io.IOException("refused") }
+        val own = SolanaTransferTransactionBuilder.deriveAssociatedTokenAccountAddress(SENDER, MINT, SolanaTokenProgram.Token2022)
+        val rows = listOf(own to "4", SOURCE to "6").map { (address, amount) ->
+            SolanaRpcTokenAccount(address, SENDER, MINT, TOKEN2022, BigInteger(amount), 6, false)
+        }
+        rows.forEach { rpc.held[it.address] = it }
+        // Seen earlier, but handed to someone else since: never a source of this wallet's payment.
+        rpc.held[SECOND_SOURCE] = rows[1].copy(address = SECOND_SOURCE, walletOwner = RECIPIENT)
+        val asked = mutableListOf<Pair<String, String>>()
+        val planner = SolanaPaymentPlanner(rpc) { wallet, mint -> asked += wallet to mint; listOf(SOURCE, SECOND_SOURCE) }
+
+        val quote = planner.token(SENDER, RECIPIENT, MINT, 6, BigInteger.TEN)
+
+        assertEquals(listOf(SENDER to MINT), asked)
+        assertEquals(setOf(own, SOURCE), quote.tokenDebits.map { it.account }.toSet())
+        assertEquals(BigInteger.TEN, quote.tokenDebits.fold(BigInteger.ZERO) { sum, debit -> sum + debit.amount })
+        assertEquals(170, rpc.rentSize)
+        planner.revalidate(quote)
+    }
+
+    @Test
+    fun `an extended Token-2022 mint sets the rent of the new account and one that starts frozen needs an existing one`() = runBlocking<Unit> {
+        val hook = SolanaTokenFixtures.extension(14, ByteArray(64).also { it[0] = 1 })
+        val rpc = Client().apply { mintProgram = TOKEN2022; trailer = IMMUTABLE_OWNER; mintExtensions = hook }
+        val planner = SolanaPaymentPlanner(rpc)
+        val quote = planner.token(SENDER, RECIPIENT, MINT, 6, BigInteger.ONE)
+        assertEquals(175, rpc.rentSize)
+        assertEquals(890880L + 175 * 6960L, quote.accountRentLamports)
+        planner.revalidate(quote)
+
+        // The token changed between review and signing.
+        rpc.mintExtensions = hook + SolanaTokenFixtures.extension(26, ByteArray(33).also { it[32] = 1 })
+        val paused = assertThrows(SolanaPaymentQuoteException::class.java) { runBlocking { planner.revalidate(quote) } }
+        assertEquals(SolanaPaymentQuoteException.Code.TOKEN_PAUSED, paused.code)
+
+        rpc.mintExtensions = SolanaTokenFixtures.extension(6, byteArrayOf(2))
+        val frozen = assertThrows(SolanaPaymentQuoteException::class.java) {
+            runBlocking { planner.token(SENDER, RECIPIENT, MINT, 6, BigInteger.ONE) }
+        }
+        assertEquals(SolanaPaymentQuoteException.Code.TOKEN_NEEDS_RECIPIENT_ACCOUNT, frozen.code)
+        rpc.destination = info(tokenData(MINT, RECIPIENT, BigInteger.ZERO) + IMMUTABLE_OWNER, TOKEN2022)
+        val existing = planner.token(SENDER, RECIPIENT, MINT, 6, BigInteger.ONE)
+        assertEquals(false, existing.createsAssociatedAccount)
+        planner.revalidate(existing)
+        // Every sendable token goes out as TransferChecked, never as the unchecked Transfer.
+        val message = Base64.getDecoder().decode(existing.message.messageBase64)
+        assertEquals(12, message[message.size - 10].toInt())
+    }
+
     private class Client : SolanaRpcClient by mock(SolanaRpcClient::class.java) {
         var mintSize = 82
+        var mintExtensions = byteArrayOf()
+        var listingFailure: Exception? = null
+        /** Accounts as they are on chain, whether or not anyone lists them. */
+        val held = mutableMapOf<String, SolanaRpcTokenAccount>()
         var trailer = byteArrayOf()
         var rentSize = 0
         var mintProgram = SPL
@@ -208,13 +284,19 @@ class SolanaPaymentPlannerTest {
         override suspend fun accountInfo(address: String, commitment: SolanaRpcCommitment, rpcUrl: String?): SolanaRpcAccountInfo? = when (address.also { accountReads += it }) {
             SENDER -> info(ByteArray(0), SYSTEM).copy(lamports = nativeBalance)
             RECIPIENT -> null
-            MINT -> info(ByteArray(mintSize).also { it[44] = 6; it[45] = 1 }, mintProgram)
+            MINT -> info(SolanaTokenFixtures.mint(mintSize, mintExtensions), mintProgram)
+            in held -> held.getValue(address).let { info(tokenData(it.mint, it.walletOwner, it.amount) + trailer, mintProgram) }
             SOURCE, SECOND_SOURCE -> info(tokenData(MINT, SENDER, sourceAmountOverride ?: sources.single { it.address == address }.amount) + trailer, mintProgram)
             else -> destination
         }
         override suspend fun balance(address: String, commitment: SolanaRpcCommitment, rpcUrl: String?) = nativeBalance
-        override suspend fun tokenAccounts(address: String, programAddress: String, commitment: SolanaRpcCommitment, rpcUrl: String?) =
-            sources.map { it.copy(ownerProgram = programAddress) }.also { tokenAccountReads++ }
+        override suspend fun tokenAccounts(address: String, programAddress: String, commitment: SolanaRpcCommitment, rpcUrl: String?): List<SolanaRpcTokenAccount> {
+            tokenAccountReads++
+            listingFailure?.let { throw it }
+            return sources.map { it.copy(ownerProgram = programAddress) }
+        }
+        override suspend fun tokenAccountsAt(addresses: List<String>, commitment: SolanaRpcCommitment, rpcUrl: String?) =
+            addresses.map { held[it] }
         override suspend fun minimumBalanceForRentExemption(dataLength: Int, commitment: SolanaRpcCommitment, rpcUrl: String?) = when (dataLength) {
             0 -> 890880L
             else -> (890880L + dataLength * 6960L).also { rentSize = dataLength }

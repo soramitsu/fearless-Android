@@ -46,6 +46,16 @@ class SolanaRpcEndpointsTest {
     }
 
     @Test
+    fun `publicnode is asked for ten accounts at a time and every other node for a hundred`() {
+        for (url in listOf(PUBLICNODE, "$PUBLICNODE/", "https://Solana-RPC.PublicNode.com.")) {
+            assertEquals(url, 10, SolanaRpcEndpoints.accountsPerRequest(url))
+        }
+        for (url in listOf(MAINNET_BETA, VIBESTATION, PROVIDER, CUSTOM, LOCAL, "not a url")) {
+            assertEquals(url, 100, SolanaRpcEndpoints.accountsPerRequest(url))
+        }
+    }
+
+    @Test
     fun `an unusable build provider is ignored and never reaches another cluster`() {
         for (provider in listOf(null, "", "  ", "http://provider.invalid/rpc", "https://provider.invalid/#fragment", "ftp://provider.invalid")) {
             assertEquals(listOf(MAINNET_BETA, PUBLICNODE, VIBESTATION), SolanaRpcEndpoints.ordered(MAINNET, MAINNET_BETA, buildProvider = provider))

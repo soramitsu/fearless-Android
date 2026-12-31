@@ -37,6 +37,24 @@ class WalletProviderPoolTest {
     }
 
     @Test
+    fun `a separate pool learns nothing from the other one and shares its clock`() = runTest {
+        var now = 0L
+        val pool = WalletProviderPool { now }
+        val nodes = listOf("primary", "fallback")
+        pool.execute(nodes) { if (it == "primary") throw rateLimit("60"); "ok" }
+        val calls = mutableListOf<String>()
+
+        val separate = pool.separate()
+        separate.execute(nodes) { calls += it; if (it == "primary") throw rateLimit("60"); "ok" }
+        assertEquals(listOf("primary", "fallback"), calls)
+        now = 60_001
+        calls.clear()
+        separate.execute(nodes) { calls += it; if (it == "fallback") throw IOException(); "ok" }
+
+        assertEquals(listOf("fallback", "primary"), calls)
+    }
+
+    @Test
     fun `all cooling providers fail without a new network attempt then recover`() = runTest {
         var now = 0L
         val pool = WalletProviderPool { now }

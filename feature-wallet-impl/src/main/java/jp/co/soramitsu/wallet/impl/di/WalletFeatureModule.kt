@@ -789,7 +789,8 @@ class WalletFeatureModule {
         networkScanStateStore: NetworkScanStateStore,
         accountRepository: AccountRepository,
         metadataDescriptorStore: AssetMetadataDescriptorStore,
-        wrappedAccounts: jp.co.soramitsu.wallet.impl.data.BitcoinWrappedAccounts
+        wrappedAccounts: jp.co.soramitsu.wallet.impl.data.BitcoinWrappedAccounts,
+        assetDao: AssetDao
     ): BalanceLoader.Provider {
         return BalanceLoaderProvider(
             chainRegistry,
@@ -808,7 +809,8 @@ class WalletFeatureModule {
             BitcoinBalanceSync(BitcoinReceiveDiscovery(bitcoinIndexerClient)),
             accountRepository,
             metadataDescriptorStore,
-            wrappedAccounts
+            wrappedAccounts,
+            assetDao
         )
     }
 

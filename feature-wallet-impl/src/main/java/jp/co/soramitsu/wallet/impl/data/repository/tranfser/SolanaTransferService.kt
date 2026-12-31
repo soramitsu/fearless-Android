@@ -35,7 +35,9 @@ class SolanaTransferService(
     private val pollDelayMillis: Long = 500L,
     private val network: UniversalWalletRegistry.SolanaNetwork = chain.universalWalletSolanaIndexerNetwork()
         ?: throw NativeSendException(NativeSendException.Code.UNSUPPORTED_ACCOUNT),
-    private val currentChain: suspend () -> Chain = { chain }
+    private val currentChain: suspend () -> Chain = { chain },
+    /** Token accounts of a wallet and mint seen by earlier balance reads, for when no node lists them. */
+    private val knownTokenAccounts: (wallet: String, mint: String) -> List<String> = { _, _ -> emptyList() }
 ) : TransferService {
     private val networkIdentity = SolanaSendNetworkIdentity(requireNotNull(chain.universalWalletSolanaIndexerNetwork()).genesisHash, network.genesisHash)
     private val guard = NativeSendAccountGuard(chain, accountRepository, pausePolicy, networkIdentity, currentChain)
@@ -61,7 +63,7 @@ class SolanaTransferService(
         val binding = guard.bind(transfer)
         val create: suspend () -> NativeSendQuoteStore.Quote.Solana = {
             val endpoints = currentRpcUrls()
-            val planner = SolanaPaymentPlanner(rpcClient.withGenesisHash(network.genesisHash).withEndpoints(endpoints))
+            val planner = SolanaPaymentPlanner(rpcClient.withGenesisHash(network.genesisHash).withEndpoints(endpoints), knownTokenAccounts)
             val native = transfer.chainAsset.isNative == true && transfer.chainAsset.id == network.nativeAsset.id && binding.precision == 9
             val plan = if (native) {
                 planner.native(binding.sender, binding.recipient, transfer.amountInPlanks.toLongExact(), sendMax = transfer.sendMax)

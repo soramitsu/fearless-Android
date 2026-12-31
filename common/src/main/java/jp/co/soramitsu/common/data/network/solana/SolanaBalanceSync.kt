@@ -13,7 +13,8 @@ class SolanaBalanceSync(
         network: UniversalWalletRegistry.SolanaNetwork,
         baseUrl: String?,
         includeTokenMetadata: Boolean,
-        fallbackUrls: List<String>
+        fallbackUrls: List<String>,
+        heldMints: Set<String>
     ): SolanaBalanceSyncResult {
         val resolvedBaseUrl = baseUrl ?: network.indexerBaseUrl
         SolanaIndexerRoutes.balancesUrl(wallet, resolvedBaseUrl)
@@ -236,8 +237,8 @@ data class SolanaBalanceSyncResult(
     val balances: List<UniversalWalletIndexedAssetBalance>,
     val frozenTokenAccounts: Set<String> = emptySet(),
     /**
-     * False when the native balance was read but the token inventory was not (refused, unreachable or
-     * inconsistent). [tokenBalances] is then empty and says nothing about tokens: keep their last-known amounts.
+     * False when no complete token list could be had. [tokenBalances] then holds only tokens that were read one by
+     * one and are current; it says nothing about any other token, which must keep its last-known amount.
      */
     val tokensAvailable: Boolean = true
 )

@@ -20,6 +20,9 @@ object SolanaRpcEndpoints {
         SOLANAVIBESTATION_MAINNET_RPC_URL)
     // Keyed by host: the limit applies to the node whatever path, query, case or trailing slash names it.
     private val REQUEST_SPACING_MILLIS = mapOf("public.rpc.solanavibestation.com" to 700L)
+    // A node answers getMultipleAccounts for up to 100 accounts; publicnode refuses more than 10 with HTTP 403.
+    private const val ACCOUNTS_PER_REQUEST = 100
+    private val SMALLER_ACCOUNT_BATCHES = mapOf("solana-rpc.publicnode.com" to 10)
 
     /**
      * The node [url] names: its host in lowercase without a trailing dot, so every spelling of one host compares
@@ -33,6 +36,9 @@ object SolanaRpcEndpoints {
 
     /** How long after one request to [url]'s host the next may start; 0 for endpoints that accept bursts. */
     fun requestSpacingMillis(url: String): Long = rateLimitedHost(url)?.let { REQUEST_SPACING_MILLIS.getValue(it) } ?: 0L
+
+    /** How many accounts one request to [url]'s host may name. */
+    fun accountsPerRequest(url: String): Int = SMALLER_ACCOUNT_BATCHES[hostOf(url)] ?: ACCOUNTS_PER_REQUEST
 
     /** [selected] must be a valid endpoint; invalid [others] and an invalid [buildProvider] are skipped. */
     fun ordered(genesisHash: String, selected: String, others: List<String> = emptyList(), buildProvider: String? = null): List<String> {

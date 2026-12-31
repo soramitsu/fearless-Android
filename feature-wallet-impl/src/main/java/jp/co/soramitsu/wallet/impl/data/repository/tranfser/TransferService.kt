@@ -121,7 +121,10 @@ class TransferServiceProvider(
                 quotes = quoteStore,
                 executor = NativeSendExecutor(requireNotNull(sendJournal), onPaymentReleased),
                 pausePolicy = sendPausePolicy,
-                currentChain = { currentChain?.invoke(chain.id) ?: chain }
+                currentChain = { currentChain?.invoke(chain.id) ?: chain },
+                knownTokenAccounts = { wallet, mint ->
+                    chain.universalWalletSolanaIndexerNetwork()?.let { solanaBalanceSync.knownTokenAccounts(wallet, it, mint) }.orEmpty()
+                }
             )
         } else if (chain.isUniversalWalletIroha()) {
             IrohaTransferService(

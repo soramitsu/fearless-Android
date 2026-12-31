@@ -38,7 +38,9 @@ class SolanaBalanceLoader(
     chain: Chain,
     private val solanaBalanceSync: SolanaBalanceSource,
     private val persistDiscoveredAssets: suspend (List<Asset>) -> Unit = {},
-    private val scanStateStore: NetworkScanStateStore? = null
+    private val scanStateStore: NetworkScanStateStore? = null,
+    /** Ids of this network's assets that the account was last shown to hold. */
+    private val heldAssetIds: suspend (metaId: Long) -> Set<String> = { emptySet() }
 ) : BalanceLoader(chain) {
 
     private val trigger = BalanceUpdateTrigger.observe()
@@ -91,7 +93,8 @@ class SolanaBalanceLoader(
                 network = network,
                 baseUrl = endpoints.first(),
                 includeTokenMetadata = true,
-                fallbackUrls = endpoints.drop(1)
+                fallbackUrls = endpoints.drop(1),
+                heldMints = heldMints(metaAccount.id, network)
             )
         } catch (error: CancellationException) {
             throw error
@@ -118,12 +121,11 @@ class SolanaBalanceLoader(
                 .groupBy(UniversalWalletIndexedAssetBalance::assetId)
                 .values
                 .map { balances -> balances.first().toUnverifiedSolanaAsset() }
-            // Without a token inventory only SOL is current. Token rows get no update, so they keep their
-            // last-known amounts instead of being zeroed, and the network is marked outdated below.
-            val availableAssets = if (result.tokensAvailable) {
-                (chain.assets + discoveredAssets).distinctBy(Asset::id)
-            } else {
-                chain.assets.filter { matchesNativeSolanaIdentity(it, network) }
+            // Without a complete token list only SOL and the tokens that were read one by one are current. The others
+            // get no update, so they keep their last-known amounts, and the network is marked outdated below.
+            val availableAssets = (chain.assets + discoveredAssets).distinctBy(Asset::id).filter { asset ->
+                result.tokensAvailable || matchesNativeSolanaIdentity(asset, network) ||
+                    result.tokenBalances.any { asset.matchesIndexedBalance(it) }
             }
             val updates = availableAssets.map { asset ->
                 val indexedBalance = indexedBalanceForAsset(asset, network, result)
@@ -176,6 +178,15 @@ class SolanaBalanceLoader(
             )
             emptyList()
         }
+    }
+
+    private suspend fun heldMints(
+        metaId: Long,
+        network: jp.co.soramitsu.common.model.UniversalWalletRegistry.SolanaNetwork
+    ): Set<String> {
+        val held = heldAssetIds(metaId)
+        return chain.assets.filter { it.id in held && !matchesNativeSolanaIdentity(it, network) }
+            .mapTo(mutableSetOf()) { asset -> asset.currencyId?.takeIf(String::isNotBlank) ?: asset.id }
     }
 
     private fun validateAuthoritativeResult(

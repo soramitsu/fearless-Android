@@ -29,6 +29,10 @@ import jp.co.soramitsu.common.data.network.iroha.RetrofitIrohaToriiClient
 import jp.co.soramitsu.common.data.network.rpc.SocketSingleRequestExecutor
 import jp.co.soramitsu.common.data.network.solana.RetrofitSolanaIndexerClient
 import jp.co.soramitsu.common.data.network.solana.RetrofitSolanaRpcClient
+import jp.co.soramitsu.common.data.network.solana.JupiterTokenAccountListing
+import jp.co.soramitsu.common.data.network.solana.MoltNodeTokenAccountListing
+import jp.co.soramitsu.common.data.network.solana.SolanaHoldingsApi
+import jp.co.soramitsu.common.data.network.solana.SolanaRpcBalanceSource
 import jp.co.soramitsu.common.data.network.solana.SolanaBalanceSource
 import jp.co.soramitsu.common.data.network.solana.SolanaIndexerApi
 import jp.co.soramitsu.common.data.network.solana.SolanaIndexerClient
@@ -261,8 +265,15 @@ class NetworkModule {
 
     @Provides
     @Singleton
-    fun provideSolanaBalanceSync(client: SolanaRpcClient): SolanaBalanceSource {
-        return jp.co.soramitsu.common.data.network.solana.SolanaRpcBalanceSource(client)
+    fun provideSolanaHoldingsApi(apiCreator: NetworkApiCreator): SolanaHoldingsApi {
+        return apiCreator.create(SolanaHoldingsApi::class.java, followRedirects = false)
+    }
+
+    /** The listings are named here and nowhere else: sends and history never reach them. */
+    @Provides
+    @Singleton
+    fun provideSolanaBalanceSync(client: SolanaRpcClient, api: SolanaRpcApi, holdings: SolanaHoldingsApi): SolanaBalanceSource {
+        return SolanaRpcBalanceSource(client, listOf(MoltNodeTokenAccountListing(api), JupiterTokenAccountListing(holdings)))
     }
 
     @Provides

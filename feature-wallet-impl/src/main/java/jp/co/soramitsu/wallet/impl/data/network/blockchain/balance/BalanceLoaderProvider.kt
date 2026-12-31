@@ -1,5 +1,6 @@
 package jp.co.soramitsu.wallet.impl.data.network.blockchain.balance
 
+import java.math.BigInteger
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinIndexerClient
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinBalanceSync
 import jp.co.soramitsu.account.api.domain.interfaces.AccountRepository
@@ -9,8 +10,10 @@ import jp.co.soramitsu.common.model.AssetMetadataDescriptorStore
 import jp.co.soramitsu.core.models.ChainAssetType
 import jp.co.soramitsu.core.models.Ecosystem
 import jp.co.soramitsu.core.utils.utilityAsset
+import jp.co.soramitsu.coredb.dao.AssetDao
 import jp.co.soramitsu.coredb.dao.OperationDao
 import jp.co.soramitsu.coredb.dao.ChainDao
+import jp.co.soramitsu.coredb.model.cache.CachedNumericState
 import jp.co.soramitsu.coredb.model.chain.ChainAssetLocal
 import jp.co.soramitsu.runtime.ext.hasNonCanonicalUniversalWalletIrohaIdentity
 import jp.co.soramitsu.runtime.ext.isUniversalWalletBitcoin
@@ -43,7 +46,8 @@ class BalanceLoaderProvider(
     private val bitcoinBalanceSync: BitcoinBalanceSync? = null,
     private val accountRepository: AccountRepository? = null,
     private val metadataDescriptorStore: AssetMetadataDescriptorStore? = null,
-    private val wrappedAccounts: jp.co.soramitsu.wallet.impl.data.BitcoinWrappedAccounts? = null
+    private val wrappedAccounts: jp.co.soramitsu.wallet.impl.data.BitcoinWrappedAccounts? = null,
+    private val assetDao: AssetDao? = null
 ): BalanceLoader.Provider {
 
     override fun invoke(chain: Chain): BalanceLoader {
@@ -63,7 +67,8 @@ class BalanceLoaderProvider(
                 chain,
                 solanaBalanceSync,
                 persistDiscoveredAssets = ::persistDiscoveredAssets,
-                scanStateStore = scanStateStore
+                scanStateStore = scanStateStore,
+                heldAssetIds = { metaId -> heldAssetIds(metaId, chain.id) }
             )
             chain.isUniversalWalletIroha() -> IrohaBalanceLoader(
                 chain,
@@ -94,6 +99,11 @@ class BalanceLoaderProvider(
             else -> throw IllegalStateException("Cannot find BalanceLoader for ${chain.name}")
         }
     }
+
+    private suspend fun heldAssetIds(metaId: Long, chainId: String): Set<String> =
+        assetDao?.getPortfolioBalances(metaId).orEmpty()
+            .filter { it.chainId == chainId && ((it.free as? CachedNumericState.Known<BigInteger>)?.value?.signum() ?: 0) > 0 }
+            .mapTo(mutableSetOf()) { it.id }
 
     private suspend fun persistDiscoveredAssets(assets: List<jp.co.soramitsu.core.models.Asset>) {
         if (assets.isEmpty()) return

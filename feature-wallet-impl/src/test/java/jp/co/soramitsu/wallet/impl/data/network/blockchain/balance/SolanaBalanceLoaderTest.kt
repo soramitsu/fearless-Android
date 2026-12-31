@@ -1,5 +1,10 @@
 package jp.co.soramitsu.wallet.impl.data.network.blockchain.balance
 
+import org.mockito.Mockito.`when`
+import jp.co.soramitsu.coredb.model.cache.CachedNumericState
+import jp.co.soramitsu.coredb.dao.AssetDao
+import jp.co.soramitsu.common.data.network.solana.SolanaBalanceSyncResult
+import jp.co.soramitsu.common.data.network.solana.SolanaBalanceSource
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runCurrent
 import java.math.BigInteger
@@ -193,6 +198,8 @@ class SolanaBalanceLoaderTest {
                     SolanaRpcTokenAccount(USDC_TOKEN_ACCOUNT, account.address, USDC_MINT, programAddress, BigInteger("42000000"), 6, false)
                 ) else emptyList()
             }
+            override suspend fun tokenAccountsAt(addresses: List<String>, commitment: SolanaRpcCommitment, rpcUrl: String?):
+                List<SolanaRpcTokenAccount?> = throw java.io.IOException("token accounts refused by every endpoint")
         }
         val scans = NetworkScanStateStore(InMemoryPreferences())
         val stored = mutableMapOf<String, BigInteger?>()
@@ -216,6 +223,41 @@ class SolanaBalanceLoaderTest {
         refuseTokens = false
         assertEquals(listOf("SOL", USDC_MINT), loader.loadBalance(setOf(meta)).map { it.id }.sorted())
         assertEquals(false, scans.states.value.getValue(NetworkScanKey(meta.id, chain.id)).isStale)
+    }
+
+    @Test
+    fun `without any token list a held token is read directly and the others keep their last amount`() = runBlocking {
+        val usdc = solanaTokenAsset(UniversalWalletRegistry.solanaMainnet.id, isTestNet = false)
+        val held = usdc.copy(id = SECOND_MINT, currencyId = SECOND_MINT)
+        val silent = usdc.copy(id = THIRD_MINT, currencyId = THIRD_MINT)
+        val chain = solanaChain(isTestNet = false, assets = listOf(
+            solanaAsset(UniversalWalletRegistry.solanaMainnet.id, isTestNet = false), usdc, held, silent
+        ))
+        val account = SolanaKeyDerivation.deriveAccount(MNEMONIC)
+        val meta = metaAccount(chain, publicKey = account.publicKey, accountId = account.publicKey)
+        val token2022 = jp.co.soramitsu.common.data.network.solana.SolanaTokenProgram.Token2022
+        val heldAccount = SolanaTransferTransactionBuilder.deriveAssociatedTokenAccountAddress(account.address, SECOND_MINT, token2022)
+        val rpc = object : SolanaRpcClient by mock(SolanaRpcClient::class.java) {
+            override fun withEndpoints(rpcUrls: List<String>): SolanaRpcClient = this
+            override fun withGenesisHash(expectedGenesisHash: String): SolanaRpcClient = this
+            override suspend fun balance(address: String, commitment: SolanaRpcCommitment, rpcUrl: String?) = 5L
+            override suspend fun tokenAccounts(address: String, programAddress: String, commitment: SolanaRpcCommitment,
+                rpcUrl: String?): List<SolanaRpcTokenAccount> = throw java.io.IOException("refused")
+            override suspend fun tokenAccountsAt(addresses: List<String>, commitment: SolanaRpcCommitment, rpcUrl: String?) =
+                addresses.map { address ->
+                    if (address != heldAccount) null
+                    else SolanaRpcTokenAccount(address, account.address, SECOND_MINT, token2022.programAddress, BigInteger("41"), 6, false)
+                }
+        }
+        val scans = NetworkScanStateStore(InMemoryPreferences())
+
+        val updates = SolanaBalanceLoader(chain, SolanaRpcBalanceSource(rpc) { 1234 }, scanStateStore = scans,
+            heldAssetIds = { metaId -> if (metaId == meta.id) setOf("SOL", SECOND_MINT, THIRD_MINT) else emptySet() })
+            .loadBalance(setOf(meta))
+
+        // USDC and the third token were not found, which proves nothing without a list: they get no update and no zero.
+        assertEquals(mapOf("SOL" to BigInteger("5"), SECOND_MINT to BigInteger("41")), updates.associate { it.id to it.freeInPlanks })
+        assertTrue(scans.states.value.getValue(NetworkScanKey(meta.id, chain.id)).isStale)
     }
 
     @Test
@@ -548,6 +590,56 @@ class SolanaBalanceLoaderTest {
         assertTrue(provider.invoke(solanaChain(isTestNet = false)) is SolanaBalanceLoader)
     }
 
+    @Test
+    fun `the provider names the tokens that the wallet was last shown to hold`() = runBlocking {
+        val chain = solanaChain(isTestNet = false, assets = listOf(
+            solanaAsset(UniversalWalletRegistry.solanaMainnet.id, isTestNet = false),
+            solanaTokenAsset(UniversalWalletRegistry.solanaMainnet.id, isTestNet = false),
+            solanaTokenAsset(UniversalWalletRegistry.solanaMainnet.id, isTestNet = false).copy(id = SECOND_MINT, currencyId = SECOND_MINT)
+        ))
+        val account = SolanaKeyDerivation.deriveAccount(MNEMONIC)
+        val meta = metaAccount(chain, publicKey = account.publicKey, accountId = account.publicKey)
+        fun row(assetId: String, chainId: String, amount: CachedNumericState<BigInteger>) =
+            mock(CachedAssetRead::class.java).also {
+                `when`(it.id).thenReturn(assetId)
+                `when`(it.chainId).thenReturn(chainId)
+                `when`(it.free).thenReturn(amount)
+            }
+        val rows = listOf(
+            row("SOL", chain.id, CachedNumericState.Known(BigInteger.TEN)),
+            row(SECOND_MINT, chain.id, CachedNumericState.Known(BigInteger.ONE)),
+            row(USDC_MINT, chain.id, CachedNumericState.Known(BigInteger.ZERO)),
+            row(USDC_MINT, "another network", CachedNumericState.Known(BigInteger.TEN))
+        )
+        val assets = mock(AssetDao::class.java)
+        `when`(assets.getPortfolioBalances(meta.id)).thenReturn(rows)
+        var asked: Set<String>? = null
+        val source = object : SolanaBalanceSource {
+            override suspend fun balances(wallet: String, network: UniversalWalletRegistry.SolanaNetwork, baseUrl: String?,
+                includeTokenMetadata: Boolean, fallbackUrls: List<String>, heldMints: Set<String>): SolanaBalanceSyncResult {
+                asked = heldMints
+                throw java.io.IOException("offline")
+            }
+        }
+        val provider = BalanceLoaderProvider(
+            chainRegistry = mock(ChainRegistry::class.java),
+            remoteStorageSource = mock(RemoteStorageSource::class.java),
+            ethereumRemoteSource = mock(EthereumRemoteSource::class.java),
+            substrateSource = mock(SubstrateRemoteSource::class.java),
+            operationDao = NoopOperationDao(),
+            tonRemoteSource = mock(TonRemoteSource::class.java),
+            chainsRepository = mock(ChainsRepository::class.java),
+            tonSyncDataRepository = mock(TonSyncDataRepository::class.java),
+            bitcoinIndexerClient = mock(BitcoinIndexerClient::class.java),
+            solanaBalanceSync = source,
+            irohaToriiClient = mock(IrohaToriiClient::class.java),
+            assetDao = assets
+        )
+
+        assertTrue(provider.invoke(chain).loadBalance(setOf(meta)).isEmpty())
+        assertEquals(setOf(SECOND_MINT), asked)
+    }
+
     private class FakeSolanaIndexerClient(
         response: SolanaWalletBalancesResponse = balancesResponse(),
         private val metadata: List<SolanaTokenMetadata> = emptyList()
@@ -843,6 +935,7 @@ class SolanaBalanceLoaderTest {
         const val USDC_MINT = "So11111111111111111111111111111111111111112"
         const val USDC_TOKEN_ACCOUNT = "9xQeWvG816bUx9EPfQ4vF5xXw4wa9VFeTuzA7h4sFnH"
         const val SECOND_MINT = "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5i7Twj9EonXy7"
+        const val THIRD_MINT = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"
         const val SECOND_TOKEN_ACCOUNT = "11111111111111111111111111111111"
     }
 }

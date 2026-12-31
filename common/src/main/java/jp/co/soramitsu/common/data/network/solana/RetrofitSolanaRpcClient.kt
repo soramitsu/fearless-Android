@@ -33,7 +33,9 @@ class RetrofitSolanaRpcClient(
     },
     private val providers: WalletProviderPool = WalletProviderPool(),
     private val expectedGenesisHash: String = UniversalWalletRegistry.SOLANA_MAINNET_GENESIS_HASH,
-    private val pacer: SolanaRequestPacer = SolanaRequestPacer.Shared
+    private val pacer: SolanaRequestPacer = SolanaRequestPacer.Shared,
+    // Nodes that serve everything else refuse owner queries, so those refusals must not rest the endpoint for other reads.
+    private val ownerQueryProviders: WalletProviderPool = providers.separate()
 ) : SolanaRpcClient {
     private val nextId = AtomicLong(1)
     private val configuredEndpoints = (listOf(defaultRpcUrl) + fallbackRpcUrls).map(SolanaRpcRoutes::normalizeRpcUrl).distinct()
@@ -43,8 +45,9 @@ class RetrofitSolanaRpcClient(
         val configured = rpcUrls.map(SolanaRpcRoutes::normalizeRpcUrl).distinct()
         // Sticky successes belong to one ordered configuration. A new selected first peer
         // must not inherit a former configuration's preferred fallback or cooldown.
-        val routing = if (configured == configuredEndpoints) providers else WalletProviderPool()
-        return RetrofitSolanaRpcClient(api, rpcUrls.first(), rpcUrls.drop(1), routing, expectedGenesisHash, pacer)
+        val unchanged = configured == configuredEndpoints
+        return RetrofitSolanaRpcClient(api, rpcUrls.first(), rpcUrls.drop(1), if (unchanged) providers else WalletProviderPool(),
+            expectedGenesisHash, pacer, if (unchanged) ownerQueryProviders else WalletProviderPool())
     }
 
     override fun withGenesisHash(expectedGenesisHash: String): RetrofitSolanaRpcClient {
@@ -88,14 +91,33 @@ class RetrofitSolanaRpcClient(
         val program = SolanaRpcRoutes.normalizePublicKey(programAddress)
         require(program in setOf(SolanaTransferTransactionBuilder.SPL_TOKEN_PROGRAM_ADDRESS, SolanaTransferTransactionBuilder.TOKEN_2022_PROGRAM_ADDRESS))
         return request("getTokenAccountsByOwner", jsonArray(wallet, jsonObject("programId" to program),
-            jsonObject("commitment" to commitment.value, "encoding" to "jsonParsed")), rpcUrl) { result ->
-            val response = result.asObjectOrThrow(SolanaRpcException.Code.INVALID_TOKEN_ACCOUNTS_RESPONSE)
-            normalizeContext(response["context"], SolanaRpcException.Code.INVALID_TOKEN_ACCOUNTS_RESPONSE)
-            val value = response["value"] ?: throw SolanaRpcException(SolanaRpcException.Code.INVALID_TOKEN_ACCOUNTS_RESPONSE)
-            parseAccountFields(SolanaRpcException.Code.INVALID_TOKEN_ACCOUNTS_RESPONSE) {
-                SolanaRpcAccountParser.tokenAccounts(value, wallet, program)
+            jsonObject("commitment" to commitment.value, "encoding" to "jsonParsed")), rpcUrl, ownerQueryProviders) { result ->
+            tokenAccountRows(result) { SolanaRpcAccountParser.tokenAccounts(it, wallet, program) }
+        }
+    }
+
+    override suspend fun tokenAccountsAt(addresses: List<String>, commitment: SolanaRpcCommitment,
+        rpcUrl: String?): List<SolanaRpcTokenAccount?> {
+        val wanted = addresses.map(SolanaRpcRoutes::normalizePublicKey)
+        require(wanted.distinct().size == wanted.size)
+        if (wanted.isEmpty()) return emptyList()
+        return withVerifiedEndpoint(rpcUrl) { endpoint ->
+            wanted.chunked(SolanaRpcEndpoints.accountsPerRequest(endpoint)).flatMap { batch ->
+                val names = JsonArray().apply { batch.forEach(::add) }
+                post(endpoint, "getMultipleAccounts", jsonArray(names,
+                    jsonObject("commitment" to commitment.value, "encoding" to "jsonParsed"))) { result ->
+                    tokenAccountRows(result) { SolanaRpcAccountParser.tokenAccountsAt(it, batch) }
+                }
             }
         }
+    }
+
+    private fun <T> tokenAccountRows(result: JsonElement, parse: (JsonElement) -> T): T {
+        val code = SolanaRpcException.Code.INVALID_TOKEN_ACCOUNTS_RESPONSE
+        val response = result.asObjectOrThrow(code)
+        normalizeContext(response["context"], code)
+        val value = response["value"] ?: throw SolanaRpcException(code)
+        return parseAccountFields(code) { parse(value) }
     }
 
     override suspend fun blockHeight(commitment: SolanaRpcCommitment, rpcUrl: String?): Long = request(
@@ -149,7 +171,7 @@ class RetrofitSolanaRpcClient(
     }
 
     override suspend fun signatureStatus(signature: String, rpcUrl: String?): SolanaRpcSignatureStatus? = request(
-        "getSignatureStatuses", signatureStatusParams(signature), rpcUrl, ::normalizeSignatureStatus
+        "getSignatureStatuses", signatureStatusParams(signature), rpcUrl, normalize = ::normalizeSignatureStatus
     )
 
     /**
@@ -463,6 +485,7 @@ class RetrofitSolanaRpcClient(
         method: String,
         params: JsonArray,
         rpcUrl: String?,
+        pool: WalletProviderPool = providers,
         normalize: (JsonElement) -> T
     ): T {
         val id = nextId.getAndIncrement()
@@ -473,14 +496,14 @@ class RetrofitSolanaRpcClient(
         )
         body.add("params", params)
 
-        return withVerifiedEndpoint(rpcUrl) { endpoint ->
+        return withVerifiedEndpoint(rpcUrl, pool) { endpoint ->
             normalizeResponse(postJson(endpoint, body), id, normalize)
         }
     }
 
     /** Reads only: a broadcast has its own classified loop in [sendRawTransaction]. */
-    private suspend fun <T> withVerifiedEndpoint(rpcUrl: String?, action: suspend (String) -> T): T =
-        providers.execute(endpointsFor(rpcUrl), isTransient = ::isEndpointFailure, sticky = ::isSticky) { endpoint ->
+    private suspend fun <T> withVerifiedEndpoint(rpcUrl: String?, pool: WalletProviderPool = providers, action: suspend (String) -> T): T =
+        pool.execute(endpointsFor(rpcUrl), isTransient = ::isEndpointFailure, sticky = ::isSticky) { endpoint ->
             verifyGenesis(endpoint)
             action(endpoint)
         }

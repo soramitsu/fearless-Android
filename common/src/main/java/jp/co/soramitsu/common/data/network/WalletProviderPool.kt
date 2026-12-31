@@ -65,6 +65,9 @@ class WalletProviderPool(private val nowMillis: () -> Long = { System.nanoTime()
         throw lastFailure ?: WalletProviderUnavailableException()
     }
 
+    /** A pool with the same clock and nothing learned yet, for calls whose failures say nothing about other calls. */
+    fun separate(): WalletProviderPool = WalletProviderPool(nowMillis)
+
     private companion object {
         const val MAX_ENDPOINTS = 8
         const val MAX_TRACKED_ENDPOINTS = 64

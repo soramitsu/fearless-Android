@@ -3,9 +3,16 @@ package jp.co.soramitsu.common.data.network.solana
 import jp.co.soramitsu.common.data.network.solana.SolanaPaymentQuoteException.Code
 import java.math.BigInteger
 import jp.co.soramitsu.core.utils.toLongExact
+import kotlinx.coroutines.CancellationException
 
-/** RPC-only preflight and immutable messages for native SOL and standard SPL payments. */
-class SolanaPaymentPlanner(private val client: SolanaRpcClient) {
+/**
+ * RPC-only preflight and immutable messages for native SOL and token payments. [knownTokenAccounts] names accounts of a
+ * wallet and mint that were seen earlier; they are read from [client] before use, like every other account.
+ */
+class SolanaPaymentPlanner(
+    private val client: SolanaRpcClient,
+    private val knownTokenAccounts: (wallet: String, mint: String) -> List<String> = { _, _ -> emptyList() }
+) {
     /** Quotes native transfer or an exact sweep; account rent and fee are resolved before review. */
     suspend fun native(sender: String, recipient: String, amount: Long, rpcUrl: String? = null, sendMax: Boolean = false): SolanaPaymentQuote {
         SolanaAccountPreflight.requireWallet(sender, client.accountInfo(sender, rpcUrl = rpcUrl))
@@ -31,10 +38,11 @@ class SolanaPaymentPlanner(private val client: SolanaRpcClient) {
         val mintAccount = client.accountInfo(mint, rpcUrl = rpcUrl)
         val program = SolanaTokenProgram.entries.singleOrNull { it.programAddress == mintAccount?.ownerProgram }
             ?: throw SolanaAccountPreflightException(SolanaAccountPreflightException.Code.INVALID_TOKEN_MINT)
-        SolanaAccountPreflight.requireMint(mintAccount, decimals, program)
+        val terms = SolanaAccountPreflight.requireMint(mintAccount, decimals, program)
         SolanaAccountPreflight.requireWallet(sender, client.accountInfo(sender, rpcUrl = rpcUrl))
         SolanaAccountPreflight.requireWallet(recipient, client.accountInfo(recipient, rpcUrl = rpcUrl))
-        val accounts = client.tokenAccounts(sender, program.programAddress, rpcUrl = rpcUrl)
+        val (owned, listingFailure) = ownAccounts(sender, mint, program, rpcUrl)
+        val accounts = owned
             .filter { it.mint == mint && !it.frozen && it.amount.signum() > 0 }
             .sortedBy { it.address }
         require(accounts.map { it.address }.distinct().size == accounts.size)
@@ -43,6 +51,8 @@ class SolanaPaymentPlanner(private val client: SolanaRpcClient) {
         val available = accounts.fold(BigInteger.ZERO) { total, row -> total + row.amount }
         require(available <= MAX_U64)
         val requested = if (sendMax) available else amount
+        // Without a list there may be more in an account that was not found: that is a failed read, not a shortage.
+        if (listingFailure != null && (available < requested || available.signum() == 0)) throw listingFailure
         require(requested.signum() > 0 && requested <= MAX_U64)
         var remaining = requested
         val debits = mutableListOf<SolanaTokenDebit>()
@@ -61,7 +71,8 @@ class SolanaPaymentPlanner(private val client: SolanaRpcClient) {
         val destinationInfo = client.accountInfo(destination, rpcUrl = rpcUrl)
         if (destinationInfo != null) SolanaAccountPreflight.tokenBalance(destinationInfo, mint, recipient, program)
         val create = destinationInfo == null
-        val accountRent = if (create) client.minimumBalanceForRentExemption(SolanaAccountPreflight.associatedAccountSize(program), rpcUrl = rpcUrl) else 0L
+        if (create && terms.newAccountsFrozen) fail(Code.TOKEN_NEEDS_RECIPIENT_ACCOUNT)
+        val accountRent = if (create) client.minimumBalanceForRentExemption(terms.associatedAccountSize, rpcUrl = rpcUrl) else 0L
         val walletRent = client.minimumBalanceForRentExemption(0, rpcUrl = rpcUrl)
         val priority = SolanaPriorityFee.fromSamples(client.recentPrioritizationFees(rpcUrl), tokenTransfer = true)
         val blockhash = client.latestBlockhash(rpcUrl = rpcUrl).value
@@ -69,6 +80,21 @@ class SolanaPaymentPlanner(private val client: SolanaRpcClient) {
         val fee = fee(message, rpcUrl)
         SolanaAccountPreflight.requireTokenRent(client.balance(sender, rpcUrl = rpcUrl), fee, accountRent, walletRent)
         return SolanaPaymentQuote(sender, recipient, requested, mint, decimals, debits.toList(), destination, create, fee, accountRent, priority, blockhash, message, program)
+    }
+
+    /**
+     * The wallet's accounts of [mint]. Few public nodes list them, and a send must not depend on that: when the list is
+     * refused, the wallet's associated account and the accounts seen earlier are read by address, with the refusal.
+     */
+    private suspend fun ownAccounts(sender: String, mint: String, program: SolanaTokenProgram,
+        rpcUrl: String?): Pair<List<SolanaRpcTokenAccount>, Exception?> = try {
+        client.tokenAccounts(sender, program.programAddress, rpcUrl = rpcUrl) to null
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        val associated = SolanaTransferTransactionBuilder.deriveAssociatedTokenAccountAddress(sender, mint, program)
+        val addresses = (listOf(associated) + knownTokenAccounts(sender, mint)).distinct()
+        client.tokenAccountsAt(addresses, rpcUrl = rpcUrl).filterNotNull().filter { it.walletOwner == sender } to error
     }
 
     /** Rechecks the reviewed account/fee/creation decision and expiry without fetching a new blockhash. */
@@ -85,7 +111,7 @@ class SolanaPaymentPlanner(private val client: SolanaRpcClient) {
             SolanaAccountPreflight.requireNativeRent(balance, quote.amount.toLongExact(), quote.networkFeeLamports, walletRent, recipient?.lamports ?: 0L)
         } else {
             val program = quote.tokenProgram ?: fail(Code.REVIEW_CHANGED)
-            SolanaAccountPreflight.requireMint(client.accountInfo(quote.mint, rpcUrl = rpcUrl), quote.decimals, program)
+            val terms = SolanaAccountPreflight.requireMint(client.accountInfo(quote.mint, rpcUrl = rpcUrl), quote.decimals, program)
             val expected = SolanaTransferTransactionBuilder.deriveAssociatedTokenAccountAddress(quote.recipient, quote.mint, program)
             if (expected != quote.destinationTokenAccount) fail(Code.REVIEW_CHANGED)
             quote.tokenDebits.forEach { debit ->
@@ -95,7 +121,8 @@ class SolanaPaymentPlanner(private val client: SolanaRpcClient) {
             val destination = client.accountInfo(requireNotNull(quote.destinationTokenAccount), rpcUrl = rpcUrl)
             if ((destination == null) != quote.createsAssociatedAccount) fail(Code.REVIEW_CHANGED)
             if (destination != null) SolanaAccountPreflight.tokenBalance(destination, quote.mint, quote.recipient, program)
-            val rent = if (quote.createsAssociatedAccount) client.minimumBalanceForRentExemption(SolanaAccountPreflight.associatedAccountSize(program), rpcUrl = rpcUrl) else 0L
+            else if (terms.newAccountsFrozen) fail(Code.TOKEN_NEEDS_RECIPIENT_ACCOUNT)
+            val rent = if (quote.createsAssociatedAccount) client.minimumBalanceForRentExemption(terms.associatedAccountSize, rpcUrl = rpcUrl) else 0L
             if (rent != quote.accountRentLamports) fail(Code.REVIEW_CHANGED)
             SolanaAccountPreflight.requireTokenRent(balance, quote.networkFeeLamports, rent, walletRent)
         }

@@ -22,6 +22,13 @@ interface SolanaRpcClient {
     suspend fun tokenAccounts(address: String, programAddress: String, commitment: SolanaRpcCommitment = SolanaRpcCommitment.Confirmed,
         rpcUrl: String? = null): List<SolanaRpcTokenAccount> = error("RPC token balances are unavailable")
 
+    /**
+     * Reads the token account at each address, in order and all from one endpoint; null means that endpoint answered
+     * that there is no token account. An address proves nothing about its owner: check each row's wallet owner.
+     */
+    suspend fun tokenAccountsAt(addresses: List<String>, commitment: SolanaRpcCommitment = SolanaRpcCommitment.Confirmed,
+        rpcUrl: String? = null): List<SolanaRpcTokenAccount?> = error("RPC token accounts are unavailable")
+
     /** Returns the chain height used to evaluate a reviewed blockhash's validity. */
     suspend fun blockHeight(commitment: SolanaRpcCommitment = SolanaRpcCommitment.Confirmed, rpcUrl: String? = null): Long =
         error("RPC block height is unavailable")
