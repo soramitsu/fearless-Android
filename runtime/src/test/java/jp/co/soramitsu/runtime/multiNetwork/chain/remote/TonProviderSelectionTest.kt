@@ -5,13 +5,8 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.google.gson.reflect.TypeToken
 import java.io.File
-import java.math.BigDecimal
 import java.util.Collections
-import java.util.concurrent.ConcurrentHashMap
-import jp.co.soramitsu.common.data.network.coingecko.CoingeckoApi
-import jp.co.soramitsu.common.data.network.coingecko.FiatCurrency
 import jp.co.soramitsu.common.data.network.ton.SendBlockchainMessageRequest
-import jp.co.soramitsu.common.data.network.ton.TonApi
 import jp.co.soramitsu.common.data.network.ton.TonNetworkMismatchException
 import jp.co.soramitsu.common.data.network.ton.TonProviderUnavailableException
 import jp.co.soramitsu.common.domain.GetAvailableFiatCurrencies
@@ -20,22 +15,13 @@ import jp.co.soramitsu.runtime.multiNetwork.chain.remote.model.ChainRemote
 import jp.co.soramitsu.runtime.multiNetwork.chain.toChain
 import jp.co.soramitsu.runtime.multiNetwork.chain.tonWalletChains
 import kotlinx.coroutines.runBlocking
-import okhttp3.Interceptor
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Protocol
-import okhttp3.Response
-import okhttp3.ResponseBody.Companion.toResponseBody
-import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import retrofit2.Retrofit
-import retrofit2.converter.gson.GsonConverterFactory
-import retrofit2.converter.scalars.ScalarsConverterFactory
+import retrofit2.HttpException
 
 /**
  * AL-11. TonRemoteSource against a fake TON network at the HTTP layer, through the same Retrofit, Gson and scalars
@@ -48,6 +34,7 @@ class TonProviderSelectionTest {
 
     private val tonNetwork = FakeTonNetwork()
     private val logs = Collections.synchronizedList(mutableListOf<String>())
+    private val waits = Collections.synchronizedList(mutableListOf<Long>())
     private var clock = 1_800_000_000_000L
 
     private val captured: JsonObject = JsonParser.parseString(resource("/ton/ti-deployed-20261011.json")).asJsonObject
@@ -56,14 +43,19 @@ class TonProviderSelectionTest {
     private val shippedMainnet: Chain = shippedChain("-239")
     private val shippedTestnet: Chain = shippedChain("-3")
 
-    private fun source(registryNodeFallback: Boolean = true, tonIndexerUrl: String = TI) = TonRemoteSource(
-        tonApi = productionTonApi(tonNetwork),
+    private fun source(
+        registryNodeFallback: Boolean = true,
+        tonIndexerUrl: String = TI,
+        wait: suspend (Long) -> Unit = { waits += it }
+    ) = TonRemoteSource(
+        tonApi = tonNetwork.tonApi(),
         availableFiatCurrencies = GetAvailableFiatCurrencies(EmptyCoingeckoApi()),
         gson = Gson(),
         tonIndexerUrl = tonIndexerUrl,
         registryNodeFallback = registryNodeFallback,
         now = { clock },
-        log = { logs += it }
+        log = { logs += it },
+        wait = wait
     )
 
     @Test
@@ -406,7 +398,7 @@ class TonProviderSelectionTest {
     @Test
     fun `TI jetton entries that are not fully stated are left out, never guessed`() = runBlocking {
         tiProves(network = "mainnet")
-        val usdt = "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs"
+        val usdt = USDT_FRIENDLY
         val balances = deployed.body("balances").withNetwork("mainnet")
         val jettons = JsonParser.parseString(
             """[
@@ -423,10 +415,123 @@ class TonProviderSelectionTest {
 
         assertTrue(list.partial)
         val held = list.balances.single()
-        assertEquals(usdt, held.jetton.address)
+        // The form TonAPI and the wallet's asset ids use, or USDT would be a second token once TI serves mainnet.
+        assertEquals(USDT_RAW, held.jetton.address)
         assertEquals("EQAwallet", held.walletAddress.address)
         assertEquals(6, held.jetton.decimals)
         assertEquals("1500000", held.balance)
+    }
+
+    @Test
+    fun `jettons are read from the registry node as well, because TI lists only the ones it indexes`() = runBlocking {
+        tiProves(network = "mainnet")
+        val balances = deployed.body("balances").withNetwork("mainnet")
+        balances.getAsJsonArray("assets").add(JsonParser.parseString(tiJetton(USDT_FRIENDLY, "1500000")))
+        tonNetwork.get("$TI/api/indexer/v1/accounts/$address/balances", body = balances)
+        registryNodeServes(KEEPER, globalId = -239)
+        val notInTi = "0:" + "ab".repeat(32)
+        tonNetwork.get(
+            "$KEEPER/v2/accounts/$address/jettons",
+            body = """{"balances":[${tonApiJetton(USDT_RAW, "1500000")},${tonApiJetton(notInTi, "7", "graylist")}]}"""
+        )
+
+        val complete = source().loadJettonBalances(shippedMainnet, address)
+
+        assertFalse(complete.partial)
+        assertEquals(listOf(USDT_RAW, notInTi), complete.balances.map { it.jetton.address })
+
+        // The registry node is down: TI's jettons are used, and the list says that it is not complete.
+        tonNetwork.get("$KEEPER/v2/accounts/$address/jettons", status = 503, body = "{}")
+        val partial = source().loadJettonBalances(shippedMainnet, address)
+
+        assertTrue(partial.partial)
+        assertEquals(listOf(USDT_RAW), partial.balances.map { it.jetton.address })
+    }
+
+    @Test
+    fun `an account answer without a balance or for another account is a failure, never zero`() {
+        tiAsDeployedToday()
+        registryNodeServes(KEEPER, globalId = -239)
+        listOf(
+            """{"address":"$address","status":"active","last_activity":1}""",
+            """{"address":"$address","balance":null,"status":"active"}""",
+            """{"address":"0:${"cd".repeat(32)}","balance":5,"status":"active"}""",
+            """{"balance":5,"status":"active"}""",
+            "{}"
+        ).forEach { answer ->
+            tonNetwork.get("$KEEPER/v2/accounts/$address", body = answer)
+
+            assertThrows(answer, IllegalStateException::class.java) {
+                runBlocking { source().loadAccountData(shippedMainnet, address) }
+            }
+        }
+    }
+
+    @Test
+    fun `an empty account is a real zero`() = runBlocking {
+        tiAsDeployedToday()
+        registryNodeServes(KEEPER, globalId = -239)
+        tonNetwork.get("$KEEPER/v2/accounts/$address", body = """{"address":"$address","balance":0,"status":"nonexist"}""")
+
+        assertEquals(0L, source().loadAccountData(shippedMainnet, address).balance)
+    }
+
+    @Test
+    fun `a jetton answer without a list is a failure, never an account without jettons`() {
+        tiAsDeployedToday()
+        registryNodeServes(KEEPER, globalId = -239)
+        tonNetwork.get("$KEEPER/v2/accounts/$address/jettons", body = "{}")
+
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { source().loadJettonBalances(shippedMainnet, address) }
+        }
+    }
+
+    @Test
+    fun `a read refused for its rate waits 2, 4 and 8 seconds before it gives up`() = runBlocking {
+        tiAsDeployedToday()
+        registryNodeServes(KEEPER, globalId = -239)
+        tonNetwork.get("$KEEPER/v2/accounts/$address", body = tonApiAccount(balance = 12))
+        tonNetwork.refuse("$KEEPER/v2/accounts/$address", times = 3)
+
+        assertEquals(12L, source().loadAccountData(shippedMainnet, address).balance)
+        assertEquals(listOf(2_000L, 4_000L, 8_000L), waits.toList())
+
+        waits.clear()
+        tonNetwork.refuse("$KEEPER/v2/accounts/$address", times = 4)
+        val refused = assertThrows(HttpException::class.java) {
+            runBlocking { source().loadAccountData(shippedMainnet, address) }
+        }
+        assertEquals(429, refused.code())
+        assertEquals(3, waits.size)
+    }
+
+    @Test
+    fun `a refused network check does not lock the wallet out of the registry node`() = runBlocking {
+        tiAsDeployedToday()
+        registryNodeServes(KEEPER, globalId = -239)
+        tonNetwork.get("$KEEPER/v2/accounts/$address", body = tonApiAccount(balance = 12))
+        tonNetwork.refuse("$KEEPER/v2/blockchain/masterchain-head", times = 2)
+
+        val source = source(wait = { waits += it; clock += it })
+
+        assertEquals(12L, source.loadAccountData(shippedMainnet, address).balance)
+        assertEquals(listOf(2_000L, 4_000L), waits.toList())
+    }
+
+    @Test
+    fun `a refused broadcast is never repeated by the wallet`() {
+        tiAsDeployedToday()
+        registryNodeServes(KEEPER, globalId = -239)
+        tonNetwork.post("$KEEPER/v2/blockchain/message", body = "")
+        tonNetwork.refuse("$KEEPER/v2/blockchain/message", times = 1)
+
+        assertThrows(HttpException::class.java) {
+            runBlocking { source().sendBlockchainMessage(shippedMainnet, SendBlockchainMessageRequest(boc = "te6cckEBAQEAAgAAAEysuc0=")) }
+        }
+
+        assertEquals(1, tonNetwork.bodiesTo("$KEEPER/v2/blockchain/message").size)
+        assertTrue(waits.isEmpty())
     }
 
     private fun tiAsDeployedToday() {
@@ -476,6 +581,8 @@ class TonProviderSelectionTest {
         requireNotNull(javaClass.getResourceAsStream(path)) { "missing $path" }.bufferedReader().use { it.readText() }
 
     private companion object {
+        const val USDT_FRIENDLY = "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs"
+        const val USDT_RAW = "0:b113a994b5024a16719f69139328eb759596c38a25f59028b146fecdc3621dfe"
         const val TI = "https://ti.soramitsu.io"
         const val KEEPER = "https://keeper.tonapi.io"
         const val TON_API = "https://tonapi.io"
@@ -485,71 +592,15 @@ class TonProviderSelectionTest {
             """{"address":"0:83dfd552e63729b472fcbcc8c45ebcc6691702558b68ec7527e1ba403a0f31a8","balance":$balance,""" +
                 """"last_activity":1791533127,"status":"active","get_methods":["seqno"],"is_wallet":true}"""
 
+        fun tiJetton(master: String, amount: String) =
+            """{"kind":"jetton","symbol":"USDT","address":"$master","wallet":"EQAwallet","balance_raw":"$amount","decimals":6}"""
+
+        fun tonApiJetton(master: String, amount: String, verification: String = "whitelist") =
+            """{"balance":"$amount","wallet_address":{"address":"0:${"11".repeat(32)}","is_scam":false,"is_wallet":false},""" +
+                """"jetton":{"address":"$master","name":"Token","symbol":"TKN","decimals":6,"image":"","verification":"$verification"}}"""
+
         fun masterchainHead(globalId: Int) =
             """{"workchain_id":-1,"shard":"8000000000000000","seqno":51234567,"global_id":$globalId,"version":0,""" +
                 """"gen_utime":1791728944,"start_lt":"60800000000000","end_lt":"60800000000004"}"""
-
-        // The app's TonApi exactly as NetworkModule.provideTonApi builds it, on a fake network.
-        fun productionTonApi(network: FakeTonNetwork): TonApi = Retrofit.Builder()
-            .client(OkHttpClient.Builder().addInterceptor(network).build())
-            .baseUrl("https://tonapi.io/")
-            .addConverterFactory(ScalarsConverterFactory.create())
-            .addConverterFactory(GsonConverterFactory.create(Gson()))
-            .build()
-            .create(TonApi::class.java)
-    }
-
-    /** TI and TonAPI as a test sets them up. Anything not set up answers like TI's router: 404 "Route not found". */
-    private class FakeTonNetwork : Interceptor {
-        data class Call(val method: String, val url: String, val body: String?)
-
-        val calls: MutableList<Call> = Collections.synchronizedList(mutableListOf())
-        private val answers = ConcurrentHashMap<String, Pair<Int, String>>()
-
-        fun get(url: String, status: Int = 200, body: Any) {
-            answers["GET $url"] = status to body.toString()
-        }
-
-        fun post(url: String, status: Int = 200, body: String) {
-            answers["POST $url"] = status to body
-        }
-
-        fun urlsAt(baseUrl: String): List<String> = calls.filter { it.url.startsWith("$baseUrl/") }.map { it.url }
-
-        fun bodiesTo(url: String): List<String> = calls.filter { it.url == url }.mapNotNull { it.body }
-
-        override fun intercept(chain: Interceptor.Chain): Response {
-            val request = chain.request()
-            val url = request.url.newBuilder().query(null).build().toString()
-            val body = request.body?.let { Buffer().also(it::writeTo).readUtf8() }
-            calls += Call(request.method, url, body)
-
-            val (status, answer) = answers["${request.method} $url"] ?: (
-                404 to """{"message":"Route ${request.method}:${request.url.encodedPath} not found",""" +
-                    """"error":"Not Found","statusCode":404}"""
-                )
-            return Response.Builder()
-                .request(request)
-                .protocol(Protocol.HTTP_1_1)
-                .code(status)
-                .message(if (status == 200) "OK" else "Not Found")
-                .body(answer.toResponseBody("application/json".toMediaType()))
-                .build()
-        }
-    }
-
-    private class EmptyCoingeckoApi : CoingeckoApi {
-        override suspend fun getAssetPrice(
-            priceIds: String,
-            currency: String,
-            includeRateChange: Boolean
-        ): Map<String, Map<String, BigDecimal>> = emptyMap()
-
-        override suspend fun getSingleAssetPrice(priceIds: String, currency: String): Map<String, Map<String, Double>> =
-            emptyMap()
-
-        override suspend fun getSupportedCurrencies(): List<String> = emptyList()
-
-        override suspend fun getFiatConfig(): List<FiatCurrency> = emptyList()
     }
 }

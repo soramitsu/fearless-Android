@@ -41,8 +41,9 @@ data class AccountEvent (
 
 data class AccountEventAction (
 
+    /** Null for an action type this app does not know. TonAPI adds new ones. */
     @SerializedName("type")
-    val type: AccountEventAction.Type,
+    val type: AccountEventAction.Type?,
 
     @SerializedName("status")
     val status: AccountEventAction.Status,

@@ -1,5 +1,6 @@
 package jp.co.soramitsu.common.data.network.ton
 
+import com.google.gson.JsonObject
 import jp.co.soramitsu.common.BuildConfig
 import okhttp3.RequestBody
 import okhttp3.ResponseBody
@@ -11,7 +12,7 @@ import retrofit2.http.Url
 
 interface TonApi {
     @GET
-    suspend fun getAccountData(@Url url: String): TonAccountData
+    suspend fun getAccountData(@Url url: String): JsonObject
 
     @GET
     suspend fun getJettonBalances(@Url url: String, @Query("currencies") currencies: List<String>?): JettonsBalances

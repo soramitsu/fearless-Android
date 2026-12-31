@@ -102,7 +102,7 @@ class PricesSyncServiceCoverageTest {
             WalletTestModels.metaAccount(id = 1L, ton = tonKey),
             WalletTestModels.metaAccount(id = 2L, ton = null)
         )
-        coEvery { tonSync.getJettonBalances(tonChain, accountId) } returns JettonsBalances(
+        coEvery { tonSync.getJettonBalances(tonChain, accountId, TonSyncDataRepository.METADATA_MAX_AGE_MILLIS) } returns JettonsBalances(
             listOf(jetton("master-a", "whitelist", "2", "+1%"), jetton("master-b", "none", "9", "+3%"))
         )
         coEvery { tonSync.getTonCoinPrices() } returns TokenRate(
@@ -131,7 +131,7 @@ class PricesSyncServiceCoverageTest {
             listOf(withoutTon),
             listOf(WalletTestModels.metaAccount(ton = tonKey))
         )
-        coEvery { tonSync.getJettonBalances(any(), any()) } throws IllegalStateException("indexer down")
+        coEvery { tonSync.getJettonBalances(any(), any(), any()) } throws IllegalStateException("indexer down")
         coEvery { tonSync.getTonCoinPrices() } returns TokenRate(
             prices = mapOf("USD" to 5.0),
             diff24h = emptyMap(),

@@ -156,7 +156,11 @@ class TonBalanceLoader(
             if (jettonBalancesResult.isSuccess) {
                 // Only a complete list proves that a jetton it leaves out is zero.
                 val partialList = jettonBalancesResult.getOrNull()?.partial == true
-                availableAssets.filter { it.type == ChainAssetType.Jetton }.forEach { asset ->
+                val jettons = availableAssets.filter { it.type == ChainAssetType.Jetton }
+                if (partialList && jettons.any { it.id !in parsedJettonBalances }) {
+                    failures += IllegalStateException("The TON indexer did not list every known Jetton")
+                }
+                jettons.forEach { asset ->
                     val balance = parsedJettonBalances[asset.id]
                         ?: if (asset.id in parsedJettonBalances || partialList) return@forEach else BigInteger.ZERO
                     add(
@@ -205,8 +209,8 @@ class TonBalanceLoader(
         val verified = metadataTrust() == AssetMetadataTrust.Verified
         return Asset(
             id = jetton.address,
-            name = jetton.name.takeIf(String::isNotBlank),
-            symbol = jetton.symbol.takeIf(String::isNotBlank) ?: jetton.address,
+            name = jetton.name?.takeIf(String::isNotBlank),
+            symbol = jetton.symbol?.takeIf(String::isNotBlank) ?: jetton.address,
             iconUrl = jetton.image,
             chainId = chain.id,
             chainName = chain.name,

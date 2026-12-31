@@ -214,7 +214,8 @@ class TonSignRequestSummaries internal constructor(
                 val asset = chain.assets.firstOrNull { asset ->
                     master != null && runCatching { AddrStd.parse(asset.id).key() == master.key() }.getOrDefault(false)
                 }
-                wallet.key() to TonJetton(asset?.symbol ?: balance.jetton.symbol, asset?.precision ?: balance.jetton.decimals)
+                val symbol = asset?.symbol ?: balance.jetton.symbol?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+                wallet.key() to TonJetton(symbol, asset?.precision ?: balance.jetton.decimals)
             }.toMap()
         } catch (error: CancellationException) {
             throw error

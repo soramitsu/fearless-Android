@@ -1,5 +1,6 @@
 package jp.co.soramitsu.wallet.impl.data.network.blockchain.balance
 
+import com.google.gson.Gson
 import java.math.BigInteger
 import jp.co.soramitsu.account.api.domain.model.MetaAccount
 import jp.co.soramitsu.common.data.network.ton.AccountAddress
@@ -108,6 +109,54 @@ class TonBalanceLoaderTest {
 
         assertEquals(setOf("TON"), fromPartialList.map { it.id }.toSet())
         assertEquals(BigInteger.ZERO, fromCompleteList.single { it.id == "master-usdt" }.freeInPlanks)
+    }
+
+    @Test
+    fun `jettons a partial list leaves out are marked as not updated`() = runBlocking {
+        val chain = tonChain().copy(assets = listOf(nativeTonAsset(), jettonAsset("master-usdt")))
+        val account = tonAccount()
+        val repository = mock(TonSyncDataRepository::class.java)
+        val chainsRepository = mock(ChainsRepository::class.java)
+        val scanState = NetworkScanStateStore(InMemoryPreferences())
+        `when`(chainsRepository.getChain(chain.id)).thenReturn(chain)
+        `when`(repository.getAccountData(chain, account.tonAccountId())).thenReturn(accountData(90))
+        `when`(repository.getJettonBalances(chain, account.tonAccountId()))
+            .thenReturn(JettonsBalances(emptyList(), partial = true))
+        val loader = TonBalanceLoader(chain, repository, chainsRepository, scanStateStore = scanState)
+
+        loader.loadBalance(setOf(account))
+
+        val state = scanState.states.value.getValue(NetworkScanKey(account.id, chain.id))
+        assertEquals("The TON indexer did not list every known Jetton", state.errorMessage)
+    }
+
+    @Test
+    fun `labels and texts this app does not know never cost a balance`() = runBlocking {
+        val chain = tonChain()
+        val account = tonAccount()
+        val repository = mock(TonSyncDataRepository::class.java)
+        val chainsRepository = mock(ChainsRepository::class.java)
+        `when`(chainsRepository.getChain(chain.id)).thenReturn(chain)
+        `when`(repository.getAccountData(chain, account.tonAccountId())).thenReturn(accountData(90))
+        val answer = """{"balances":[
+            {"balance":"7","wallet_address":{"address":"w1","is_scam":false,"is_wallet":false},
+             "jetton":{"address":"master-gray","name":"Gray","symbol":"GRY","decimals":9,"image":"","verification":"graylist"}},
+            {"balance":"8","wallet_address":{"address":"w2","is_scam":false,"is_wallet":false},
+             "jetton":{"address":"master-bare","decimals":9}}
+        ]}"""
+        `when`(repository.getJettonBalances(chain, account.tonAccountId()))
+            .thenReturn(Gson().fromJson(answer, JettonsBalances::class.java))
+        val discovered = mutableListOf<Asset>()
+
+        val updates = TonBalanceLoader(chain, repository, chainsRepository, persistDiscoveredAssets = { discovered += it })
+            .loadBalance(setOf(account))
+
+        assertEquals(
+            mapOf("TON" to BigInteger.valueOf(90), "master-gray" to BigInteger.valueOf(7), "master-bare" to BigInteger.valueOf(8)),
+            updates.associate { it.id to it.freeInPlanks }
+        )
+        assertTrue(discovered.all { it.priceId == null })
+        assertEquals("master-bare", discovered.single { it.id == "master-bare" }.symbol)
     }
 
     @Test

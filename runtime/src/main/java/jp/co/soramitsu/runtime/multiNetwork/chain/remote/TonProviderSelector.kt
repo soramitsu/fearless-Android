@@ -1,5 +1,6 @@
 package jp.co.soramitsu.runtime.multiNetwork.chain.remote
 
+import java.io.IOException
 import jp.co.soramitsu.common.data.network.ton.TonApi
 import jp.co.soramitsu.common.data.network.ton.TonNetwork
 import jp.co.soramitsu.common.data.network.ton.TonProviderUnavailableException
@@ -7,6 +8,7 @@ import jp.co.soramitsu.common.data.network.ton.problemFor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import retrofit2.HttpException
 
 /** A TON endpoint that has proven which network it serves. */
 sealed interface TonProvider {
@@ -42,8 +44,8 @@ data class TonEndpoints(
  * [TonProviderUnavailableException], so callers show an error and never data from an unproven endpoint.
  *
  * Results are kept for [VERIFIED_TTL_MS] (so the wallet moves to TI within minutes of TI proving mainnet), failed
- * checks for [FAILED_TTL_MS], and a TI that failed or answered for another network is passed over for
- * [INDEXER_COOLDOWN_MS].
+ * checks for [FAILED_TTL_MS] ([UNANSWERED_TTL_MS] when a registry node gave no answer at all), and a TI that failed or
+ * answered for another network is passed over for [INDEXER_COOLDOWN_MS].
  */
 class TonProviderSelector(
     private val tonApi: TonApi,
@@ -51,7 +53,13 @@ class TonProviderSelector(
     private val now: () -> Long,
     private val log: (String) -> Unit
 ) {
-    private class Check<T : TonProvider>(val provider: T?, val problem: String?, val expiresAt: Long)
+    /** [failure] is set when the endpoint gave no answer at all, which says nothing about its network. */
+    private class Check<T : TonProvider>(
+        val provider: T?,
+        val problem: String?,
+        val expiresAt: Long,
+        val failure: Throwable? = null
+    )
 
     private data class Key(val baseUrl: String, val network: TonNetwork)
 
@@ -128,7 +136,8 @@ class TonProviderSelector(
             ?: checkRegistryNode(key).also { registryNodeChecks[key] = it }
 
         val provider = check.provider ?: throw TonProviderUnavailableException(
-            "TON ${endpoints.network.id}: $reason; registry node ${key.baseUrl}: ${check.problem}"
+            "TON ${endpoints.network.id}: $reason; registry node ${key.baseUrl}: ${check.problem}",
+            check.failure
         )
 
         logFallback(key, reason)
@@ -148,6 +157,13 @@ class TonProviderSelector(
             "it serves global id $globalId, not ${key.network.globalId}"
         } catch (error: CancellationException) {
             throw error
+        } catch (error: HttpException) {
+            val problem = "masterchain head: ${error.describe()}"
+            // A rate limit or an outage passes: keep it only as long as it takes the waiting requests to share it.
+            val passing = error.code() == HTTP_TOO_MANY_REQUESTS || error.code() in HTTP_SERVER_ERRORS
+            return Check(null, problem, now() + if (passing) UNANSWERED_TTL_MS else FAILED_TTL_MS, error)
+        } catch (error: IOException) {
+            return Check(null, "masterchain head: ${error.describe()}", now() + UNANSWERED_TTL_MS, error)
         } catch (error: Exception) {
             "masterchain head: ${error.describe()}"
         }
@@ -174,6 +190,9 @@ class TonProviderSelector(
     companion object {
         const val VERIFIED_TTL_MS = 5 * 60_000L
         const val FAILED_TTL_MS = 30_000L
+        const val UNANSWERED_TTL_MS = 1_000L
         const val INDEXER_COOLDOWN_MS = 2 * 60_000L
+        private const val HTTP_TOO_MANY_REQUESTS = 429
+        private val HTTP_SERVER_ERRORS = 500..599
     }
 }

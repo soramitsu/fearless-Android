@@ -11,8 +11,11 @@ enum class TonNetwork(val id: String, val chainId: String, val globalId: Int) {
     Testnet("testnet", "ton:testnet", -3)
 }
 
-/** No TON endpoint has proven that it serves the requested network, so nothing is read or sent. */
-class TonProviderUnavailableException(message: String) : IllegalStateException(message)
+/**
+ * No TON endpoint has proven that it serves the requested network, so nothing is read or sent. The [cause] is the
+ * failure that kept the last endpoint from answering, if it did not answer.
+ */
+class TonProviderUnavailableException(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
 
 /** An answer named another TON network (or none) than the one requested. Its data is never shown. */
 class TonNetworkMismatchException(

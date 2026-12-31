@@ -3,6 +3,7 @@ package jp.co.soramitsu.runtime.multiNetwork.chain.remote
 import android.util.Log
 import com.google.gson.JsonElement
 import com.google.gson.Gson
+import com.google.gson.JsonObject
 import java.math.BigInteger
 import java.net.URLEncoder
 import java.net.URI
@@ -49,6 +50,8 @@ import jp.co.soramitsu.common.model.UniversalWalletRegistry
 import jp.co.soramitsu.runtime.multiNetwork.chain.model.Chain
 import jp.co.soramitsu.runtime.multiNetwork.chain.ton.model.JettonTransferPayload
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import org.ton.block.AddrStd
 
 /**
  * TON reads and sends. TI (`https://ti.soramitsu.io`, the TONSWAP indexer) is used for a network only after its
@@ -65,7 +68,9 @@ class TonRemoteSource(
     private val tonIndexerUrl: String = BuildConfig.TON_INDEXER_URL,
     private val registryNodeFallback: Boolean = BuildConfig.TON_REGISTRY_NODE_FALLBACK,
     now: () -> Long = System::currentTimeMillis,
-    log: (String) -> Unit = { message -> Log.w(LOG_TAG, message) }
+    log: (String) -> Unit = { message -> Log.w(LOG_TAG, message) },
+    /** Waits before a read that was refused for its rate is asked again. */
+    private val wait: suspend (Long) -> Unit = { delay(it) }
 ) {
     companion object {
         private const val LOG_TAG = "TonRemoteSource"
@@ -88,7 +93,7 @@ class TonRemoteSource(
                 balances.toTonAccountData(state, accountId)
             },
             registryNode = { baseUrl ->
-                tonApi.getAccountData("$baseUrl/v2/accounts/$accountId")
+                tonApi.getAccountData("$baseUrl/v2/accounts/$accountId").toTonAccountData(accountId)
             }
         )
     }
@@ -100,13 +105,32 @@ class TonRemoteSource(
                 val encodedAccountId = encodePathSegment(accountId)
                 val balances = tonApi.getIndexerBalances("${indexer.baseUrl}/api/indexer/v1/accounts/$encodedAccountId/balances")
                 balances.network.requireNetworkOf(indexer)
-                balances.toJettonsBalances()
+                completeJettonBalances(chain, accountId) ?: balances.toJettonsBalances()
             },
-            registryNode = { baseUrl ->
-                val currencies = availableFiatCurrencies.invoke().joinToString(",") { it.id.uppercase() }
-                tonApi.getJettonBalances("$baseUrl/v2/accounts/$accountId/jettons", listOf(currencies))
-            }
+            registryNode = { baseUrl -> registryJettonBalances(baseUrl, accountId) }
         )
+    }
+
+    /**
+     * TI lists only the jettons it indexes. The registry node lists all of them, which a wallet needs to notice a new
+     * jetton and to send any jetton it holds. Null when that node cannot answer: TI's partial list is used then.
+     */
+    private suspend fun completeJettonBalances(chain: Chain, accountId: String): JettonsBalances? = try {
+        val node = providers.registryNode(endpointsOf(chain), "TI lists only the jettons it indexes")
+        registryJettonBalances(node.baseUrl, accountId)
+    } catch (exception: CancellationException) {
+        throw exception
+    } catch (_: Exception) {
+        null
+    }
+
+    private suspend fun registryJettonBalances(baseUrl: String, accountId: String): JettonsBalances {
+        val currencies = availableFiatCurrencies.invoke().joinToString(",") { it.id.uppercase() }
+        val answer = tonApi.getJettonBalances("$baseUrl/v2/accounts/$accountId/jettons", listOf(currencies))
+        // Gson leaves the list null when an answer has none. That is not an account without jettons.
+        @Suppress("SENSELESS_COMPARISON")
+        check(answer.balances != null) { "TonAPI answered without a jetton list" }
+        return answer
     }
 
     suspend fun getSeqno(chain: Chain, accountId: String): Int {
@@ -288,7 +312,7 @@ class TonRemoteSource(
 
     suspend fun getTonCoinPrices(): TokenRate {
         val currencies = availableFiatCurrencies.invoke().joinToString(",") { it.id.uppercase() }
-        return tonApi.getTonCoinPrice(listOf(currencies)).rates["TON"]!!
+        return TonRateLimit.retrying(wait) { tonApi.getTonCoinPrice(listOf(currencies)) }.rates["TON"]!!
     }
 
     private data class IndexerFeeEstimate(
@@ -474,6 +498,21 @@ class TonRemoteSource(
         return transactions.take(requestLimit)
     }
 
+    /**
+     * TonAPI's account, only when it states a balance and is about the account that was asked for. A missing balance
+     * would otherwise read as zero. [requested] may be a name such as `wallet.ton`, which the answer resolves.
+     */
+    private fun JsonObject.toTonAccountData(requested: String): TonAccountData {
+        check(get("balance")?.isJsonPrimitive == true) { "TonAPI answered without a balance" }
+        val account = gson.fromJson(this, TonAccountData::class.java)
+        val address = get("address")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
+        val expected = requested.toRawAddressOrNull()
+        check(address.isNotBlank() && (expected == null || address.toRawAddressOrNull() == expected)) {
+            "TonAPI answered for another account"
+        }
+        return account
+    }
+
     private fun TonIndexerBalancesResponse.toTonAccountData(
         state: TonIndexerStateResponse,
         fallbackAddress: String
@@ -502,6 +541,10 @@ class TonRemoteSource(
         )
     }
 
+    /** The form TonAPI and this wallet's asset ids use for a jetton master. TI writes the friendly form, `EQ...`. */
+    private fun String.toRawAddressOrNull(): String? =
+        runCatching { AddrStd.parse(trim()).toString(userFriendly = false).lowercase() }.getOrNull()
+
     private fun TonIndexerBalancesResponse.toJettonsBalances(): JettonsBalances {
         val balances = assets.mapNotNull { asset ->
             if (asset.kind != "jetton") return@mapNotNull null
@@ -509,11 +552,11 @@ class TonRemoteSource(
             // An entry TI cannot fully state is left out (the list is partial anyway), never guessed: without its
             // amount it would read as zero, without decimals it would be shown wrongly, and without its jetton
             // wallet a transfer would be addressed to the jetton master.
-            val jettonAddress = asset.address?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val jettonAddress = asset.address?.toRawAddressOrNull() ?: return@mapNotNull null
             val balanceRaw = asset.balanceRaw?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val walletAddress = asset.wallet?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val decimals = asset.decimals?.takeIf { it in 0..MAX_JETTON_DECIMALS } ?: return@mapNotNull null
-            val jettonSymbol = asset.symbol?.takeIf { it.isNotBlank() } ?: jettonAddress.take(6)
+            val jettonSymbol = asset.symbol?.takeIf { it.isNotBlank() } ?: asset.address.orEmpty().trim().take(6)
 
             JettonBalance(
                 balance = balanceRaw,
@@ -629,8 +672,9 @@ class TonRemoteSource(
         val sender = message?.source.orEmpty().ifBlank { inSource.orEmpty().ifBlank { fallbackAccountId } }
         val recipient = message?.destination.orEmpty().ifBlank { fallbackAccountId }
         val amount = transferDetail.amount.takeIfNotBlank() ?: "0"
-        val jettonAddress = transferDetail.asset!!.trim()
-        val symbol = jettonAddress.take(6)
+        val namedAddress = transferDetail.asset!!.trim()
+        val jettonAddress = namedAddress.toRawAddressOrNull() ?: namedAddress
+        val symbol = namedAddress.take(6)
 
         return JettonTransferAction(
             sendersWallet = sender,
@@ -851,16 +895,21 @@ class TonRemoteSource(
     /**
      * Runs [indexer] against TI when TI has proven the chain's network, else [registryNode] against the verified
      * registry node. A TI request that fails or answers for another network is not retried against TI for a while;
-     * it is answered by the verified registry node if the fallback is on, and fails otherwise.
+     * it is answered by the verified registry node if the fallback is on, and fails otherwise. For reads only: a
+     * registry node that refuses the request rate is asked again, see [TonRateLimit].
      */
     private suspend fun <T> withProvider(
         chain: Chain,
         indexer: suspend (TonProvider.Indexer) -> T,
         registryNode: suspend (baseUrl: String) -> T,
         registryNodeBaseUrl: String? = null
-    ): T {
-        val endpoints = endpointsOf(chain, registryNodeBaseUrl)
+    ): T = TonRateLimit.retrying(wait) { readOnce(endpointsOf(chain, registryNodeBaseUrl), indexer, registryNode) }
 
+    private suspend fun <T> readOnce(
+        endpoints: TonEndpoints,
+        indexer: suspend (TonProvider.Indexer) -> T,
+        registryNode: suspend (baseUrl: String) -> T
+    ): T {
         return when (val provider = providers.provider(endpoints)) {
             is TonProvider.RegistryNode -> registryNode(provider.baseUrl)
             is TonProvider.Indexer -> try {

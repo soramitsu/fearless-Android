@@ -94,7 +94,7 @@ class TonRemoteAssetsSyncService(
                             async {
                                 val accountId = publicKey.tonAccountId(chain.isTestNet)
                                 val jettonBalances = kotlin.runCatching {
-                                    tonSyncDataRepository.getJettonBalances(chain, accountId)
+                                    tonSyncDataRepository.getJettonBalances(chain, accountId, TonSyncDataRepository.METADATA_MAX_AGE_MILLIS)
                                 }.onFailure { Log.d(TAG, "Failed load jetton balances: $it") }.getOrNull() ?: return@async emptyList()
 
                                 yield()
@@ -130,9 +130,9 @@ internal fun JettonBalance.toChainAssetLocal(chainId: String): ChainAssetLocal {
     return ChainAssetLocal(
         id = masterAddress,
         name = jetton.name,
-        symbol = jetton.symbol,
+        symbol = jetton.symbol?.takeIf(String::isNotBlank) ?: masterAddress,
         chainId = chainId,
-        icon = jetton.image,
+        icon = jetton.image.orEmpty(),
         // TON prices are trusted only when both metadata and price identity are bound to the
         // canonical Jetton master address. Symbols never become identifiers.
         priceId = masterAddress.takeIf { verifiedMetadata && chainId != tonTestnetChainId },

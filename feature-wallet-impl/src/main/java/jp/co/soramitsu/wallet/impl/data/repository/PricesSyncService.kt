@@ -240,7 +240,8 @@ class TonPricesService(
                 runCatching {
                     tonSyncDataRepository.getJettonBalances(
                         chain,
-                        accountId
+                        accountId,
+                        TonSyncDataRepository.METADATA_MAX_AGE_MILLIS
                     ).balances
                 }.getOrNull() ?: emptyList()
             }

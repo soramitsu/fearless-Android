@@ -40,25 +40,26 @@ data class JettonBalance(
 
 )
 
+/** The texts come from the jetton's issuer and may be missing. That never makes the balance unreadable. */
 data class JettonPreview(
 
     @SerializedName("address")
     val address: String,
 
     @SerializedName("name")
-    val name: String,
+    val name: String?,
 
     @SerializedName("symbol")
-    val symbol: String,
+    val symbol: String?,
 
     @SerializedName("decimals")
     val decimals: Int,
 
     @SerializedName("image")
-    val image: String,
+    val image: String?,
 
     @SerializedName("verification")
-    val verification: String
+    val verification: String?
 
 )
 

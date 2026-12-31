@@ -1,6 +1,7 @@
 package jp.co.soramitsu.runtime.multiNetwork.chain.remote
 
 import com.google.gson.Gson
+import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import java.math.BigDecimal
 import java.math.BigInteger
@@ -710,9 +711,9 @@ class TonRemoteSourceTest {
         var runGetMethodResult: Result<TonIndexerRunGetMethodResponse> =
             Result.failure(IllegalStateException("not stubbed"))
 
-        override suspend fun getAccountData(url: String): TonAccountData {
+        override suspend fun getAccountData(url: String): JsonObject {
             lastAccountDataUrl = url
-            return accountDataResult.getOrThrow()
+            return Gson().toJsonTree(accountDataResult.getOrThrow()).asJsonObject
         }
 
         override suspend fun getJettonBalances(url: String, currencies: List<String>?): JettonsBalances {
