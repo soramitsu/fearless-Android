@@ -23,6 +23,9 @@ class BitcoinAccountHistoryTest {
     private val network = BitcoinIndexerRoutes.Network.Mainnet
     private val feeds = mutableMapOf<String, List<BitcoinEsploraTransaction>>()
     private val positions = mutableListOf<Pair<String, String?>>()
+
+    /** Confirmed payments on an address's first page: 25 at blockstream.info, 50 at mempool.space. Later pages hold 25. */
+    private var firstPage = 25
     private val sync = BitcoinTransactionHistorySync(object : BitcoinIndexerClient by mock(BitcoinIndexerClient::class.java) {
         override suspend fun address(address: String, network: BitcoinIndexerRoutes.Network, baseUrl: String?): BitcoinEsploraAddress {
             val empty = BitcoinEsploraStats(0, 0, 0, 0, 0)
@@ -41,7 +44,7 @@ class BitcoinAccountHistoryTest {
             val from = if (lastSeenTxid == null) 0 else items.indexOfFirst { it.txid == lastSeenTxid && it.status.confirmed } + 1
             require(lastSeenTxid == null || from > 0)
             val page = items.drop(from)
-            return page.takeWhile { !it.status.confirmed } + page.filter { it.status.confirmed }.take(25)
+            return page.takeWhile { !it.status.confirmed } + page.filter { it.status.confirmed }.take(if (lastSeenTxid == null) firstPage else 25)
         }
     })
 
@@ -90,6 +93,22 @@ class BitcoinAccountHistoryTest {
         val last = load(requireNotNull(first.nextLastSeenTxid))
         assertEquals(listOf(5L, 4L), last.entries.map { it.blockHeight })
         assertNull(last.nextLastSeenTxid)
+    }
+
+    @Test
+    fun readsEveryPaymentFromAnIndexerWithALongerFirstPage() = runBlocking {
+        firstPage = 50
+        for (count in listOf(30, 50, 62, 80)) {
+            feeds[primary] = (count downTo 1).map { tx(it, peer, listOf(primary to 9_850)) }
+            val heights = mutableListOf<Long?>()
+            var cursor: String? = null
+            do {
+                val page = load(cursor)
+                heights += page.entries.map { it.blockHeight }
+                cursor = page.nextLastSeenTxid
+            } while (cursor != null)
+            assertEquals((count.toLong() downTo 1L).toList(), heights)
+        }
     }
 
     @Test

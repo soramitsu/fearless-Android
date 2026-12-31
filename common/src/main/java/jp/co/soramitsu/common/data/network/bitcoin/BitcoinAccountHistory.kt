@@ -39,9 +39,9 @@ internal class BitcoinAccountHistory(
             val raw = client.transactions(address, network, baseUrl, lastSeenTxid = before)
             requireCurrent()
             val confirmed = raw.count { it.status.confirmed }
-            require(confirmed <= CHAIN_PAGE && raw.size - confirmed <= MEMPOOL_PAGE)
+            require(confirmed <= LONGEST_CHAIN_PAGE && raw.size - confirmed <= MEMPOOL_PAGE)
             require(before == null || confirmed == raw.size)
-            more[index] = confirmed == CHAIN_PAGE
+            more[index] = confirmed >= CHAIN_PAGE
             val seen = mutableSetOf<String>()
             var lastHeight = Long.MAX_VALUE
             val items = raw.map { item ->
@@ -93,7 +93,9 @@ internal class BitcoinAccountHistory(
         private const val FIRST = "-"
         private const val DONE = "~"
         private const val MAX_FEEDS = 201
+        // A page with fewer confirmed payments is the last one. mempool.space puts 50 on an address's first page.
         private const val CHAIN_PAGE = 25
+        private const val LONGEST_CHAIN_PAGE = 50
         private const val MEMPOOL_PAGE = 50
         private val POSITION = Regex("[cp][0-9a-f]{64}")
     }
