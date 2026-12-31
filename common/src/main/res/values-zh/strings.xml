@@ -1577,6 +1577,13 @@
     <string name="send_pending_network_unavailable">无法验证这笔已保存付款的原始网络。付款记录仍保留在此设备上，暂时无法查询状态或重试。</string>
     <string name="send_unsupported_account">此账户或代币无法使用此钱包发送。</string>
     <string name="send_solana_token2022_unsupported">暂不支持发送使用此 Token-2022 扩展的代币，仍可接收。</string>
+    <string name="send_solana_token_fee">此代币每次转账都会收取费用，Fearless 暂时无法发送此类代币，仍可接收。</string>
+    <string name="send_solana_token_hook">此代币每次转账都会运行自己的程序，Fearless 无法发送此类代币，仍可接收。</string>
+    <string name="send_solana_token_paused">发行方已暂停此代币的转账，没有发送任何内容。请稍后重试。</string>
+    <string name="send_solana_token_not_transferable">发行方不允许转移此代币。</string>
+    <string name="send_solana_token_scaled">此代币显示的数量与转账实际移动的数量不同，因此 Fearless 无法发送。</string>
+    <string name="send_solana_token_recipient_account">收款人还没有此代币的账户，而此代币的新账户在创建时处于冻结状态。请让收款人先开设账户。</string>
+    <string name="send_solana_token_memo">此转账中的一个账户只接受附带备注的此代币，Fearless 暂时无法添加备注。</string>
     <string name="send_storage_unavailable">无法验证已保留的付款。为防止重复付款，发送已被阻止。请保留此应用的数据并重试。</string>
     <string name="send_bitcoin_address_help">请使用此网络的比特币地址。支持传统地址、P2SH、原生隔离见证和 Taproot。</string>
     <string name="send_insufficient_spendable">可用余额不足以支付此金额及网络费用。待处理的 Bitcoin 资金必须先获得确认。</string>

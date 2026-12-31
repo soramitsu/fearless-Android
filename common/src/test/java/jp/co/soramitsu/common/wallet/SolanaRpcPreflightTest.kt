@@ -43,7 +43,7 @@ class SolanaRpcPreflightTest {
         assertTrue(status.isConfirmed)
         assertEquals(null, status.errorJson)
         assertTrue(calls.last()["params"].asJsonArray[1].asJsonObject["searchTransactionHistory"].asBoolean)
-        assertEquals(171, calls[1]["params"].asJsonArray[1].asJsonObject["dataSlice"].asJsonObject["length"].asInt)
+        assertEquals(4096, calls[1]["params"].asJsonArray[1].asJsonObject["dataSlice"].asJsonObject["length"].asInt)
         assertEquals(listOf(1L,3L,5L,7L,9L,11L), calls.map { it["id"].asLong })
     }
 
@@ -56,8 +56,10 @@ class SolanaRpcPreflightTest {
             return SolanaRpcAccountParser.account(JsonParser.parseString(row))
         }
         assertTrue(parse(170, 170) != null)
-        assertTrue(parse(171, 500) != null)
-        for ((size, space) in listOf(165 to 170, 170 to 174, 172 to 172, 82 to 83)) {
+        assertTrue(parse(866, 866) != null)
+        // Data longer than the probe arrives cut off at its length; the preflight then refuses it.
+        assertTrue(parse(4096, 5000) != null)
+        for ((size, space) in listOf(165 to 170, 170 to 174, 4097 to 4097, 82 to 83)) {
             org.junit.Assert.assertThrows(IllegalArgumentException::class.java) { parse(size, space) }
         }
     }

@@ -1618,6 +1618,13 @@
     <string name="send_pending_network_unavailable">Jaringan asal pembayaran tersimpan ini tidak dapat diverifikasi. Pembayaran tetap disimpan di perangkat ini. Pemeriksaan status dan pengiriman ulang tidak tersedia.</string>
     <string name="send_unsupported_account">Akun atau token ini tidak dapat mengirim dengan dompet ini.</string>
     <string name="send_solana_token2022_unsupported">Ekstensi Token-2022 ini belum didukung untuk pengiriman. Anda masih dapat menerima token ini.</string>
+    <string name="send_solana_token_fee">Token ini mengenakan biaya pada setiap transfer, dan Fearless belum dapat mengirim token seperti ini. Anda masih dapat menerimanya.</string>
+    <string name="send_solana_token_hook">Token ini menjalankan programnya sendiri pada setiap transfer, dan Fearless tidak dapat mengirim token seperti ini. Anda masih dapat menerimanya.</string>
+    <string name="send_solana_token_paused">Penerbit menghentikan sementara transfer token ini. Tidak ada yang dikirim. Coba lagi nanti.</string>
+    <string name="send_solana_token_not_transferable">Penerbit tidak mengizinkan token ini ditransfer.</string>
+    <string name="send_solana_token_scaled">Jumlah yang ditampilkan untuk token ini berbeda dari jumlah yang dipindahkan oleh transfer, jadi Fearless tidak dapat mengirimnya.</string>
+    <string name="send_solana_token_recipient_account">Penerima belum memiliki akun untuk token ini, dan akun baru token ini dimulai dalam keadaan beku. Minta penerima membukanya terlebih dahulu.</string>
+    <string name="send_solana_token_memo">Salah satu akun dalam transfer ini hanya menerima token ini dengan memo, yang belum dapat ditambahkan oleh Fearless.</string>
     <string name="send_storage_unavailable">Pembayaran tersimpan tidak dapat diverifikasi. Pengiriman diblokir untuk mencegah duplikasi. Simpan data aplikasi ini dan coba lagi.</string>
     <string name="send_bitcoin_address_help">Gunakan alamat Bitcoin untuk jaringan ini. Legacy, P2SH, SegWit asli, dan Taproot didukung.</string>
     <string name="send_insufficient_spendable">Saldo yang dapat dibelanjakan tidak cukup untuk jumlah ini dan biaya jaringan. Dana Bitcoin tertunda harus dikonfirmasi terlebih dahulu.</string>

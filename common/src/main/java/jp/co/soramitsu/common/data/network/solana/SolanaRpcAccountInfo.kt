@@ -8,7 +8,8 @@ data class SolanaRpcAccountInfo(
     val dataBase64: String
 ) {
     internal companion object {
-        // One byte beyond the largest accepted layout, so an extension can never be silently truncated.
-        const val PROBE_SIZE = 171
+        // Holds a mint with its metadata text. Data that fills the probe counts as cut off and is refused.
+        const val PROBE_SIZE = 4_096
+        const val MAX_BASE64_LENGTH = (PROBE_SIZE + 2) / 3 * 4
     }
 }

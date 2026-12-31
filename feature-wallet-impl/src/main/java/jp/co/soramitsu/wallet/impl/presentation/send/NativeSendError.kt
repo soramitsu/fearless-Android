@@ -63,6 +63,13 @@ object NativeSendError {
             SolanaPaymentQuoteException.Code.BLOCKHASH_EXPIRED, SolanaPaymentQuoteException.Code.REVIEW_CHANGED -> R.string.send_review_changed
             SolanaPaymentQuoteException.Code.INSUFFICIENT_TOKEN_BALANCE -> R.string.send_insufficient_spendable
             SolanaPaymentQuoteException.Code.UNSUPPORTED_TOKEN -> R.string.send_solana_token2022_unsupported
+            SolanaPaymentQuoteException.Code.TOKEN_CHARGES_FEE -> R.string.send_solana_token_fee
+            SolanaPaymentQuoteException.Code.TOKEN_HAS_TRANSFER_HOOK -> R.string.send_solana_token_hook
+            SolanaPaymentQuoteException.Code.TOKEN_PAUSED -> R.string.send_solana_token_paused
+            SolanaPaymentQuoteException.Code.TOKEN_NOT_TRANSFERABLE -> R.string.send_solana_token_not_transferable
+            SolanaPaymentQuoteException.Code.TOKEN_AMOUNT_SCALED -> R.string.send_solana_token_scaled
+            SolanaPaymentQuoteException.Code.TOKEN_NEEDS_RECIPIENT_ACCOUNT -> R.string.send_solana_token_recipient_account
+            SolanaPaymentQuoteException.Code.TOKEN_ACCOUNT_REQUIRES_MEMO -> R.string.send_solana_token_memo
             else -> R.string.fee_calculation_error
         }
         is SolanaAccountPreflightException -> when (error.code) {

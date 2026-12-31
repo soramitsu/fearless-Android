@@ -31,23 +31,29 @@ object SolanaAccountPreflight {
             account.dataBase64.isNotEmpty()) fail(Code.RECIPIENT_IS_NOT_WALLET)
     }
 
-    /** Checks an initialized, extension-free mint and binds its decimals to the reviewed asset. */
-    fun requireMint(account: SolanaRpcAccountInfo?, decimals: Int, program: SolanaTokenProgram = SolanaTokenProgram.SplToken) {
-        val bytes = tokenData(account, 82, Code.INVALID_TOKEN_MINT, program)
+    /**
+     * Checks an initialized mint, binds its decimals to the reviewed asset and returns what its extensions mean for a
+     * send. A Token-2022 mint that cannot be sent as reviewed is refused by [SolanaToken2022Policy].
+     */
+    internal fun requireMint(account: SolanaRpcAccountInfo?, decimals: Int,
+        program: SolanaTokenProgram = SolanaTokenProgram.SplToken): SolanaToken2022Policy.Terms {
+        val (bytes, extensions) = tokenData(account, MINT_LENGTH, Code.INVALID_TOKEN_MINT, program)
         if (decimals !in 0..255 || bytes[44].toInt() and 255 != decimals || bytes[45] != 1.toByte() ||
             !validOption(bytes, 0) || !validOption(bytes, 46)) fail(Code.INVALID_TOKEN_MINT)
+        return if (program == SolanaTokenProgram.Token2022) SolanaToken2022Policy.mintTerms(extensions) else SolanaToken2022Policy.PLAIN
     }
 
-    /** Binds a standard SPL account to its exact mint, wallet owner and initialized spendable state. */
+    /** Binds a token account to its exact mint, wallet owner and initialized spendable state. */
     fun tokenBalance(account: SolanaRpcAccountInfo?, mint: String, wallet: String,
         program: SolanaTokenProgram = SolanaTokenProgram.SplToken): BigInteger {
-        val bytes = tokenData(account, 165, Code.INVALID_TOKEN_ACCOUNT, program)
+        val (bytes, extensions) = tokenData(account, SolanaTokenExtension.BASE_LENGTH, Code.INVALID_TOKEN_ACCOUNT, program)
         val expectedMint = SolanaPublicKeyCodec.decode(mint)
         val expectedWallet = SolanaPublicKeyCodec.decode(wallet)
         if (!bytes.copyOfRange(0, 32).contentEquals(expectedMint) || !bytes.copyOfRange(32, 64).contentEquals(expectedWallet) ||
             !validOption(bytes, 72) || !validOption(bytes, 109) || !validOption(bytes, 129)) fail(Code.INVALID_TOKEN_ACCOUNT)
         if (bytes[108] == 2.toByte()) fail(Code.TOKEN_ACCOUNT_FROZEN)
         if (bytes[108] != 1.toByte()) fail(Code.INVALID_TOKEN_ACCOUNT)
+        SolanaToken2022Policy.requireAccount(extensions)
         return BigInteger(1, bytes.copyOfRange(64, 72).reversedArray())
     }
 
@@ -68,28 +74,23 @@ object SolanaAccountPreflight {
         if (remaining.signum() > 0 && remaining < BigInteger.valueOf(walletRent)) fail(Code.SENDER_BELOW_RENT)
     }
 
-    // The associated account program creates a Token-2022 account with the zero-length ImmutableOwner
-    // extension. The exact trailer is Account (2), type (7, LE), length (0, LE). No other TLVs are safe.
-    private val immutableOwner = byteArrayOf(2, 7, 0, 0, 0)
-
-    internal fun associatedAccountSize(program: SolanaTokenProgram): Int =
-        if (program == SolanaTokenProgram.Token2022) 165 + immutableOwner.size else 165
-
-    private fun tokenData(account: SolanaRpcAccountInfo?, length: Int, code: Code, program: SolanaTokenProgram): ByteArray {
-        if (account == null || account.executable || account.ownerProgram != program.programAddress ||
-            account.dataBase64.length > 228) fail(code)
+    /** The account's bytes and, for a Token-2022 account longer than its plain layout, every extension it carries. */
+    private fun tokenData(account: SolanaRpcAccountInfo?, length: Int, code: Code,
+        program: SolanaTokenProgram): Pair<ByteArray, Map<SolanaTokenExtension, ByteArray>> {
+        if (account == null || account.executable || account.ownerProgram != program.programAddress) fail(code)
         val bytes = try { Base64.getDecoder().decode(account.dataBase64) } catch (_: IllegalArgumentException) { fail(code) }
-        if (bytes.size == length) return bytes
-        if (program == SolanaTokenProgram.Token2022 && bytes.size > length) {
-            if (length == 165 && bytes.size == associatedAccountSize(program) &&
-                bytes.copyOfRange(length, bytes.size).contentEquals(immutableOwner)) return bytes
-            throw SolanaPaymentQuoteException(SolanaPaymentQuoteException.Code.UNSUPPORTED_TOKEN)
-        }
-        fail(code)
+        if (bytes.size == length) return bytes to emptyMap()
+        if (program != SolanaTokenProgram.Token2022 || bytes.size < length) fail(code)
+        // A list that fills the whole probe may go on past it, so its end was not seen.
+        val kind = if (length == MINT_LENGTH) SolanaTokenExtension.MINT_KIND else SolanaTokenExtension.ACCOUNT_KIND
+        val extensions = if (bytes.size < SolanaRpcAccountInfo.PROBE_SIZE) SolanaTokenExtension.parse(bytes, length, kind) else null
+        return bytes to (extensions ?: throw SolanaPaymentQuoteException(SolanaPaymentQuoteException.Code.UNSUPPORTED_TOKEN))
     }
 
     private fun validOption(bytes: ByteArray, offset: Int): Boolean = bytes[offset] in 0..1 &&
         bytes[offset + 1] == 0.toByte() && bytes[offset + 2] == 0.toByte() && bytes[offset + 3] == 0.toByte()
 
     private fun fail(code: Code): Nothing = throw SolanaAccountPreflightException(code)
+
+    private const val MINT_LENGTH = 82
 }

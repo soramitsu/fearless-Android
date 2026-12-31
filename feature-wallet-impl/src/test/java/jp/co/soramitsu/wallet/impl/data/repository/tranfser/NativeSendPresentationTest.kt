@@ -83,4 +83,19 @@ class NativeSendPresentationTest {
         SolanaAccountPreflightException.Code.entries.forEach { assertTrue(NativeSendError.message(SolanaAccountPreflightException(it)) != 0) }
         SolanaPaymentQuoteException.Code.entries.forEach { assertTrue(NativeSendError.message(SolanaPaymentQuoteException(it)) != 0) }
     }
+
+    @Test fun `each token that cannot be sent says why`() {
+        val reasons = mapOf(
+            SolanaPaymentQuoteException.Code.TOKEN_CHARGES_FEE to R.string.send_solana_token_fee,
+            SolanaPaymentQuoteException.Code.TOKEN_HAS_TRANSFER_HOOK to R.string.send_solana_token_hook,
+            SolanaPaymentQuoteException.Code.TOKEN_PAUSED to R.string.send_solana_token_paused,
+            SolanaPaymentQuoteException.Code.TOKEN_NOT_TRANSFERABLE to R.string.send_solana_token_not_transferable,
+            SolanaPaymentQuoteException.Code.TOKEN_AMOUNT_SCALED to R.string.send_solana_token_scaled,
+            SolanaPaymentQuoteException.Code.TOKEN_NEEDS_RECIPIENT_ACCOUNT to R.string.send_solana_token_recipient_account,
+            SolanaPaymentQuoteException.Code.TOKEN_ACCOUNT_REQUIRES_MEMO to R.string.send_solana_token_memo,
+            SolanaPaymentQuoteException.Code.UNSUPPORTED_TOKEN to R.string.send_solana_token2022_unsupported
+        )
+        reasons.forEach { (code, text) -> assertEquals(code.name, text, NativeSendError.message(SolanaPaymentQuoteException(code))) }
+        assertEquals(reasons.size, reasons.values.toSet().size)
+    }
 }

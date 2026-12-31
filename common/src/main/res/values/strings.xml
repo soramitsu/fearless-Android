@@ -1615,6 +1615,13 @@
     <string name="send_pending_network_unavailable">The original network for this saved payment cannot be verified. The payment is kept on this device. Status checks and retries are unavailable.</string>
     <string name="send_unsupported_account">This account or token cannot send with this wallet.</string>
     <string name="send_solana_token2022_unsupported">This Token-2022 extension is not supported for sending. You can still receive this token.</string>
+    <string name="send_solana_token_fee">This token takes a fee from every transfer, and Fearless cannot send such tokens yet. You can still receive it.</string>
+    <string name="send_solana_token_hook">This token runs its own program on every transfer, and Fearless cannot send such tokens. You can still receive it.</string>
+    <string name="send_solana_token_paused">The issuer has paused transfers of this token. Nothing was sent. Try again later.</string>
+    <string name="send_solana_token_not_transferable">The issuer does not allow this token to be transferred.</string>
+    <string name="send_solana_token_scaled">The amount shown for this token differs from the amount a transfer moves, so Fearless cannot send it.</string>
+    <string name="send_solana_token_recipient_account">The recipient has no account for this token yet, and new accounts of this token start frozen. Ask the recipient to open one first.</string>
+    <string name="send_solana_token_memo">An account in this transfer only accepts this token with a memo, which Fearless cannot add yet.</string>
     <string name="send_storage_unavailable">The retained payment could not be verified. Sending is blocked to prevent a duplicate. Keep this app data and try again.</string>
     <string name="send_bitcoin_address_help">Use a Bitcoin address for this network. Legacy, P2SH, native SegWit and Taproot are supported.</string>
     <string name="send_insufficient_spendable">The spendable balance is too low for this amount and its network fee. Pending Bitcoin funds must confirm first.</string>

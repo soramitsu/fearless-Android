@@ -1577,6 +1577,13 @@
     <string name="send_pending_network_unavailable">この保存済みの送金の元のネットワークを確認できません。送金の記録はこの端末に保持されます。状態の確認や再送はできません。</string>
     <string name="send_unsupported_account">このアカウントまたはトークンはこのウォレットから送金できません。</string>
     <string name="send_solana_token2022_unsupported">この Token-2022 拡張機能を使用するトークンの送金には対応していません。受け取りは可能です。</string>
+    <string name="send_solana_token_fee">このトークンは送金のたびに手数料がかかります。Fearlessはまだこの種類のトークンを送金できません。受け取りは可能です。</string>
+    <string name="send_solana_token_hook">このトークンは送金のたびに独自のプログラムを実行します。Fearlessはこの種類のトークンを送金できません。受け取りは可能です。</string>
+    <string name="send_solana_token_paused">発行者がこのトークンの送金を一時停止しています。何も送信されていません。しばらくしてからもう一度お試しください。</string>
+    <string name="send_solana_token_not_transferable">発行者がこのトークンの送金を許可していません。</string>
+    <string name="send_solana_token_scaled">このトークンは表示される数量と実際に送金される数量が異なるため、Fearlessでは送金できません。</string>
+    <string name="send_solana_token_recipient_account">受取人はこのトークンのアカウントをまだ持っておらず、このトークンの新しいアカウントは凍結された状態で作成されます。先にアカウントを開設するよう受取人に依頼してください。</string>
+    <string name="send_solana_token_memo">この送金に含まれるアカウントは、メモ付きの場合だけこのトークンを受け付けます。Fearlessはまだメモを追加できません。</string>
     <string name="send_storage_unavailable">保持された送金を検証できません。二重送金を防ぐため、送金は停止されています。アプリのデータを保持して、もう一度お試しください。</string>
     <string name="send_bitcoin_address_help">このネットワークの Bitcoin アドレスを入力してください。レガシー、P2SH、ネイティブ SegWit、Taproot に対応しています。</string>
     <string name="send_insufficient_spendable">利用可能残高が送金額とネットワーク手数料に足りません。保留中のBitcoinは先に承認される必要があります。</string>
