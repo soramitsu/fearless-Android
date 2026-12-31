@@ -37,6 +37,10 @@ class BitcoinIndexerRoutesTest {
             BitcoinIndexerRoutes.transactionsUrl(MAINNET_ADDRESS, baseUrl = "https://bitcoin.example/api/", mempool = true)
         )
         assertEquals(
+            "https://bitcoin.example/api/address/$MAINNET_ADDRESS/txs/chain",
+            BitcoinIndexerRoutes.confirmedTransactionsUrl(MAINNET_ADDRESS, baseUrl = "https://bitcoin.example/api/")
+        )
+        assertEquals(
             "https://blockstream.info/api/fee-estimates",
             BitcoinIndexerRoutes.feeEstimatesUrl()
         )

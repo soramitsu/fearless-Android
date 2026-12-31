@@ -21,6 +21,13 @@ interface BitcoinIndexerClient {
         mempool: Boolean = false
     ): List<BitcoinEsploraTransaction>
 
+    /** The newest confirmed payments without pending ones. [transactions] after the last of them does not overlap. */
+    suspend fun confirmedTransactions(
+        address: String,
+        network: BitcoinIndexerRoutes.Network = BitcoinIndexerRoutes.Network.Mainnet,
+        baseUrl: String? = null
+    ): List<BitcoinEsploraTransaction> = throw UnsupportedOperationException()
+
     suspend fun feeEstimates(
         network: BitcoinIndexerRoutes.Network = BitcoinIndexerRoutes.Network.Mainnet,
         baseUrl: String? = null

@@ -9,6 +9,7 @@ import jp.co.soramitsu.common.data.network.bitcoin.BitcoinEsploraTransactionOutp
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinEsploraTxStatus
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinIndexerClient
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinIndexerRoutes
+import jp.co.soramitsu.common.data.network.bitcoin.BitcoinTransactionHistoryEntry
 import jp.co.soramitsu.common.data.network.bitcoin.BitcoinTransactionHistorySync
 import jp.co.soramitsu.common.utils.BitcoinKeyDerivation
 import kotlinx.coroutines.runBlocking
@@ -26,6 +27,10 @@ class BitcoinAccountHistoryTest {
 
     /** Confirmed payments on an address's first page: 25 at blockstream.info, 50 at mempool.space. Later pages hold 25. */
     private var firstPage = 25
+
+    /** mempool.space's first page also counts pending payments: 50 rows in all. */
+    private var firstPageInAll = Int.MAX_VALUE
+    private var beforeChainRead: () -> Unit = {}
     private val sync = BitcoinTransactionHistorySync(object : BitcoinIndexerClient by mock(BitcoinIndexerClient::class.java) {
         override suspend fun address(address: String, network: BitcoinIndexerRoutes.Network, baseUrl: String?): BitcoinEsploraAddress {
             val empty = BitcoinEsploraStats(0, 0, 0, 0, 0)
@@ -44,7 +49,13 @@ class BitcoinAccountHistoryTest {
             val from = if (lastSeenTxid == null) 0 else items.indexOfFirst { it.txid == lastSeenTxid && it.status.confirmed } + 1
             require(lastSeenTxid == null || from > 0)
             val page = items.drop(from)
-            return page.takeWhile { !it.status.confirmed } + page.filter { it.status.confirmed }.take(if (lastSeenTxid == null) firstPage else 25)
+            if (lastSeenTxid != null) return page.take(25)
+            return (page.takeWhile { !it.status.confirmed }.take(50) + page.filter { it.status.confirmed }.take(firstPage)).take(firstPageInAll)
+        }
+
+        override suspend fun confirmedTransactions(address: String, network: BitcoinIndexerRoutes.Network, baseUrl: String?): List<BitcoinEsploraTransaction> {
+            beforeChainRead()
+            return feeds[address].orEmpty().filter { it.status.confirmed }.take(25)
         }
     })
 
@@ -112,6 +123,34 @@ class BitcoinAccountHistoryTest {
     }
 
     @Test
+    fun pendingPaymentsThatFillTheFirstPageDoNotEndTheHistory() = runBlocking {
+        for ((perPage, inAll) in listOf(50 to 50, 25 to Int.MAX_VALUE)) {
+            firstPage = perPage
+            firstPageInAll = inAll
+            for (waiting in listOf(0, 1, 25, 26, 30, 49, 50)) for (confirmed in listOf(0, 1, 24, 25, 60)) {
+                feeds[primary] = (1..waiting).map(::pending) + (confirmed downTo 1).map { tx(it, peer, listOf(primary to 9_850)) }
+                val expected = feeds.getValue(primary).map { it.txid }
+                for (limit in listOf(7, 25, 50, 100)) {
+                    assertEquals("$waiting pending, $confirmed confirmed, $limit a page", expected, loadAll(limit).map { it.txid })
+                }
+            }
+        }
+    }
+
+    @Test
+    fun aPaymentThatConfirmsBetweenTheTwoReadsIsListedOnce() = runBlocking {
+        firstPage = 50
+        firstPageInAll = 50
+        val older = (60 downTo 1).map { tx(it, peer, listOf(primary to 9_850)) }
+        feeds[primary] = (1..50).map(::pending) + older
+        val confirmedNow = tx(61, peer, listOf(primary to 9_850)).copy(txid = pending(50).txid)
+        beforeChainRead = { feeds[primary] = (1..49).map(::pending) + confirmedNow + older }
+        val entries = loadAll(100)
+        assertEquals(feeds.getValue(primary).map { it.txid }, entries.map { it.txid })
+        assertEquals(49, entries.count { !it.confirmed })
+    }
+
+    @Test
     fun rejectsConflictingCopiesWrongWalletCursorAndOwnerChanges() = runBlocking {
         val shared = tx(8, receive, listOf(peer to 6_000, change to 3_850))
         feeds[receive] = listOf(shared)
@@ -158,6 +197,20 @@ class BitcoinAccountHistoryTest {
         assertFalse(different.outgoing)
         assertEquals(1_850L, different.amountSats)
     }
+
+    /** Every page of the primary address alone. */
+    private suspend fun loadAll(limit: Int): List<BitcoinTransactionHistoryEntry> {
+        val entries = mutableListOf<BitcoinTransactionHistoryEntry>()
+        var cursor: String? = null
+        do {
+            val page = sync.accountHistory(primary, null, network, null, cursor, limit) {}
+            entries += page.entries
+            cursor = page.nextLastSeenTxid
+        } while (cursor != null)
+        return entries
+    }
+
+    private fun pending(number: Int) = tx(0, peer, listOf(primary to 9_850)).copy(txid = "f" + number.toString().padStart(63, '0'))
 
     private suspend fun load(cursor: String? = null, limit: Int = 100) = sync.accountHistory(
         primary, sync.discovery.discoverAccount(words, gapLimit = 2), network, null, cursor, limit

@@ -40,6 +40,9 @@ object BitcoinIndexerRoutes {
         }
     }
 
+    fun confirmedTransactionsUrl(address: String, network: Network = Network.Mainnet, baseUrl: String = baseUrl(network)): String =
+        "${transactionsUrl(address, network, baseUrl)}/chain"
+
     fun feeEstimatesUrl(
         network: Network = Network.Mainnet,
         baseUrl: String = baseUrl(network)

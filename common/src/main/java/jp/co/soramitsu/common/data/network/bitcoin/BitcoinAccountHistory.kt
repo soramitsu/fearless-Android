@@ -36,7 +36,7 @@ internal class BitcoinAccountHistory(
             if (position == DONE) return@mapIndexed ArrayDeque<BitcoinEsploraTransaction>()
             requireCurrent()
             val before = position.takeIf { it.startsWith('c') }?.drop(1)
-            val raw = client.transactions(address, network, baseUrl, lastSeenTxid = before)
+            val raw = read(address, before)
             requireCurrent()
             val confirmed = raw.count { it.status.confirmed }
             require(confirmed <= LONGEST_CHAIN_PAGE && raw.size - confirmed <= MEMPOOL_PAGE)
@@ -88,15 +88,32 @@ internal class BitcoinAccountHistory(
         return BitcoinTransactionHistoryPage(primary, network, entries, continuation)
     }
 
+    /**
+     * One page. mempool.space's first page holds 50 rows in all, so pending payments push confirmed ones off it: a full
+     * page with few or none of them says nothing about older ones, and those are read from the chain instead.
+     */
+    private suspend fun read(address: String, before: String?): List<BitcoinEsploraTransaction> {
+        val page = client.transactions(address, network, baseUrl, lastSeenTxid = before)
+        val crowdedOut = before == null && page.size >= FULL_FIRST_PAGE && page.count { it.status.confirmed } < CHAIN_PAGE
+        if (!crowdedOut) return page
+        requireCurrent()
+        val chain = client.confirmedTransactions(address, network, baseUrl)
+        require(chain.all { it.status.confirmed })
+        // A payment that confirmed between the two reads is listed once, as confirmed.
+        val nowConfirmed = chain.mapTo(mutableSetOf()) { BitcoinIndexerRoutes.normalizeTxid(it.txid) }
+        return page.filter { !it.status.confirmed && BitcoinIndexerRoutes.normalizeTxid(it.txid) !in nowConfirmed } + chain
+    }
+
     companion object {
         const val PREFIX = "btc84:"
         private const val FIRST = "-"
         private const val DONE = "~"
         private const val MAX_FEEDS = 201
-        // A page with fewer confirmed payments is the last one. mempool.space puts 50 on an address's first page.
+        // A page with fewer confirmed payments is the last one. mempool.space puts up to 50 on an address's first page.
         private const val CHAIN_PAGE = 25
         private const val LONGEST_CHAIN_PAGE = 50
         private const val MEMPOOL_PAGE = 50
+        private const val FULL_FIRST_PAGE = 50
         private val POSITION = Regex("[cp][0-9a-f]{64}")
     }
 }

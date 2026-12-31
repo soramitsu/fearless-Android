@@ -174,6 +174,9 @@ class BitcoinIndexerClientTest {
 
         client.transactions(MAINNET_ADDRESS, mempool = true)
         assertEquals("https://blockstream.info/api/address/$MAINNET_ADDRESS/txs/mempool", api.lastUrl)
+
+        client.confirmedTransactions(MAINNET_ADDRESS)
+        assertEquals("https://blockstream.info/api/address/$MAINNET_ADDRESS/txs/chain", api.lastUrl)
     }
 
     @Test

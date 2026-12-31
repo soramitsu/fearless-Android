@@ -30,6 +30,14 @@ class RetrofitBitcoinIndexerClient(
         api.getTransactions(BitcoinIndexerRoutes.transactionsUrl(address, network, it, lastSeenTxid, mempool))
     }
 
+    override suspend fun confirmedTransactions(
+        address: String,
+        network: BitcoinIndexerRoutes.Network,
+        baseUrl: String?
+    ): List<BitcoinEsploraTransaction> = read(network, baseUrl) {
+        api.getTransactions(BitcoinIndexerRoutes.confirmedTransactionsUrl(address, network, it))
+    }
+
     override suspend fun feeEstimates(network: BitcoinIndexerRoutes.Network, baseUrl: String?): Map<String, Double> =
         read(network, baseUrl) { api.getFeeEstimates(BitcoinIndexerRoutes.feeEstimatesUrl(network, it)) }
 
