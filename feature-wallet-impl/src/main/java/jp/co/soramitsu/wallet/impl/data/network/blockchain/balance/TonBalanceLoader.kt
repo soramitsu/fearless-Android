@@ -211,7 +211,7 @@ class TonBalanceLoader(
             id = jetton.address,
             name = jetton.name?.takeIf(String::isNotBlank),
             symbol = jetton.symbol?.takeIf(String::isNotBlank) ?: jetton.address,
-            iconUrl = jetton.image,
+            iconUrl = jetton.image.orEmpty(),
             chainId = chain.id,
             chainName = chain.name,
             chainIcon = chain.icon,

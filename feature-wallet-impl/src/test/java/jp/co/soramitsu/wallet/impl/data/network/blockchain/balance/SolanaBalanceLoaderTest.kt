@@ -1,6 +1,7 @@
 package jp.co.soramitsu.wallet.impl.data.network.blockchain.balance
 
 import org.mockito.Mockito.`when`
+import jp.co.soramitsu.coredb.model.cache.CachedAssetRead
 import jp.co.soramitsu.coredb.model.cache.CachedNumericState
 import jp.co.soramitsu.coredb.dao.AssetDao
 import jp.co.soramitsu.common.data.network.solana.SolanaBalanceSyncResult
