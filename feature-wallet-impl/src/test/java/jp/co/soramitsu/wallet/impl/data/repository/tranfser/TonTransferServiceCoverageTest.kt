@@ -21,6 +21,7 @@ import jp.co.soramitsu.common.data.network.ton.SendBlockchainMessageRequest
 import jp.co.soramitsu.common.data.network.ton.TonAccountData
 import jp.co.soramitsu.common.data.network.ton.Trace
 import jp.co.soramitsu.common.data.network.ton.Transaction
+import jp.co.soramitsu.common.utils.parseCell
 import jp.co.soramitsu.common.utils.tonAccountId
 import jp.co.soramitsu.common.utils.v4r2tonAddress
 import jp.co.soramitsu.core.extrinsic.keypair_provider.KeypairProvider
@@ -41,6 +42,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.ton.block.Coins
+import org.ton.tlb.loadTlb
 
 /** Fee emulation and submission of [TonTransferService] with local TON indexer doubles; no network is used. */
 class TonTransferServiceCoverageTest {
@@ -179,6 +182,39 @@ class TonTransferServiceCoverageTest {
         coVerify(exactly = 1) { keys.getKeypairFor(chain, publicKey) }
     }
 
+    @Test
+    fun `a jetton transfer carries 0_064 TON of gas whatever the jetton precision is`(): Unit = runBlocking {
+        val gas = listOf(6, 9, 18).map { decimals ->
+            val token = mockk<Asset>(relaxed = true) {
+                every { id } returns JETTON_MASTER
+                every { name } returns "Fixture jetton"
+                every { chainId } returns CHAIN_ID
+                every { type } returns ChainAssetType.Jetton
+                every { precision } returns decimals
+            }
+            val chain = chain(utility, token)
+            coEvery { remote.getSeqno(chain, senderAccountId) } returns 5
+            coEvery { remote.loadJettonBalances(chain, any()) } returns jettonWallets(JETTON_MASTER)
+            coEvery { keys.getKeypairFor(chain, publicKey) } returns BaseKeypair(ByteArray(32) { 7 }, publicKey)
+            val sent = slot<SendBlockchainMessageRequest>()
+            coEvery { remote.sendBlockchainMessage(chain, capture(sent)) } returns "accepted"
+
+            service(chain).transfer(transfer(token))
+
+            decimals to attachedNanoton(requireNotNull(sent.captured.boc))
+        }
+
+        assertEquals(listOf(6, 9, 18).map { it to BigInteger.valueOf(64_000_000) }, gas)
+    }
+
+    /** The coins of the one internal message in a signed V4R2 external message, read from its raw bits. */
+    private fun attachedNanoton(boc: String): BigInteger {
+        val signedBody = boc.parseCell().refs.last()
+        val message = signedBody.refs.single().beginParse()
+        message.skipBits(INTERNAL_MESSAGE_FLAG_BITS + EMPTY_ADDRESS_BITS + STANDARD_ADDRESS_BITS)
+        return message.loadTlb(Coins).amount.value
+    }
+
     private fun service(chain: Chain) = TonTransferService(chain, keys, accounts, remote, dao)
 
     private fun chain(vararg assets: Asset): Chain = mockk {
@@ -234,5 +270,8 @@ class TonTransferServiceCoverageTest {
     private companion object {
         const val CHAIN_ID = "ton-fixture"
         const val JETTON_MASTER = "jetton-fixture"
+        const val INTERNAL_MESSAGE_FLAG_BITS = 4
+        const val EMPTY_ADDRESS_BITS = 2
+        const val STANDARD_ADDRESS_BITS = 267
     }
 }

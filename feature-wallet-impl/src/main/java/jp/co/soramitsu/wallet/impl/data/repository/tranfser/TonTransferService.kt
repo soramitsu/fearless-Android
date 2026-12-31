@@ -414,7 +414,8 @@ class TonTransferService(
 
             this.sendMode = sendMode
             if (transfer.chainAsset.type == ChainAssetType.Jetton) {
-                val baseForwardAmountInPlanks = transfer.chainAsset.planksFromAmount(TON_BASE_FORWARD_AMOUNT)
+                // Gas is paid in Toncoin: the jetton's own precision (6 for USD₮) must not scale it.
+                val baseForwardAmountInPlanks = requireNotNull(chain.utilityAsset).planksFromAmount(TON_BASE_FORWARD_AMOUNT)
                 val jettonWalletAddress = getJettonWalletAddress(senderSmartContract, transfer)
                 this.coins = Coins.ofNano(baseForwardAmountInPlanks)
                 this.destination = AddrStd.parse(jettonWalletAddress.address)
