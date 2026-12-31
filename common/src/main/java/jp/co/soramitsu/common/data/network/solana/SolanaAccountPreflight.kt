@@ -43,9 +43,9 @@ object SolanaAccountPreflight {
         return if (program == SolanaTokenProgram.Token2022) SolanaToken2022Policy.mintTerms(extensions) else SolanaToken2022Policy.PLAIN
     }
 
-    /** Binds a token account to its exact mint, wallet owner and initialized spendable state. */
+    /** Binds a token account to its exact mint, wallet owner and initialized state; one that [receives] must accept a plain transfer. */
     fun tokenBalance(account: SolanaRpcAccountInfo?, mint: String, wallet: String,
-        program: SolanaTokenProgram = SolanaTokenProgram.SplToken): BigInteger {
+        program: SolanaTokenProgram = SolanaTokenProgram.SplToken, receives: Boolean = false): BigInteger {
         val (bytes, extensions) = tokenData(account, SolanaTokenExtension.BASE_LENGTH, Code.INVALID_TOKEN_ACCOUNT, program)
         val expectedMint = SolanaPublicKeyCodec.decode(mint)
         val expectedWallet = SolanaPublicKeyCodec.decode(wallet)
@@ -53,7 +53,7 @@ object SolanaAccountPreflight {
             !validOption(bytes, 72) || !validOption(bytes, 109) || !validOption(bytes, 129)) fail(Code.INVALID_TOKEN_ACCOUNT)
         if (bytes[108] == 2.toByte()) fail(Code.TOKEN_ACCOUNT_FROZEN)
         if (bytes[108] != 1.toByte()) fail(Code.INVALID_TOKEN_ACCOUNT)
-        SolanaToken2022Policy.requireAccount(extensions)
+        SolanaToken2022Policy.requireAccount(extensions, receives)
         return BigInteger(1, bytes.copyOfRange(64, 72).reversedArray())
     }
 

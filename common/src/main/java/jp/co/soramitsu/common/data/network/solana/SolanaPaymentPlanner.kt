@@ -69,7 +69,7 @@ class SolanaPaymentPlanner(
         if (remaining.signum() > 0) fail(Code.INSUFFICIENT_TOKEN_BALANCE)
         val destination = SolanaTransferTransactionBuilder.deriveAssociatedTokenAccountAddress(recipient, mint, program)
         val destinationInfo = client.accountInfo(destination, rpcUrl = rpcUrl)
-        if (destinationInfo != null) SolanaAccountPreflight.tokenBalance(destinationInfo, mint, recipient, program)
+        if (destinationInfo != null) SolanaAccountPreflight.tokenBalance(destinationInfo, mint, recipient, program, receives = true)
         val create = destinationInfo == null
         if (create && terms.newAccountsFrozen) fail(Code.TOKEN_NEEDS_RECIPIENT_ACCOUNT)
         val accountRent = if (create) client.minimumBalanceForRentExemption(terms.associatedAccountSize, rpcUrl = rpcUrl) else 0L
@@ -120,7 +120,7 @@ class SolanaPaymentPlanner(
             }
             val destination = client.accountInfo(requireNotNull(quote.destinationTokenAccount), rpcUrl = rpcUrl)
             if ((destination == null) != quote.createsAssociatedAccount) fail(Code.REVIEW_CHANGED)
-            if (destination != null) SolanaAccountPreflight.tokenBalance(destination, quote.mint, quote.recipient, program)
+            if (destination != null) SolanaAccountPreflight.tokenBalance(destination, quote.mint, quote.recipient, program, receives = true)
             else if (terms.newAccountsFrozen) fail(Code.TOKEN_NEEDS_RECIPIENT_ACCOUNT)
             val rent = if (quote.createsAssociatedAccount) client.minimumBalanceForRentExemption(terms.associatedAccountSize, rpcUrl = rpcUrl) else 0L
             if (rent != quote.accountRentLamports) fail(Code.REVIEW_CHANGED)

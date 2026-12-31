@@ -70,6 +70,7 @@ object NativeSendError {
             SolanaPaymentQuoteException.Code.TOKEN_AMOUNT_SCALED -> R.string.send_solana_token_scaled
             SolanaPaymentQuoteException.Code.TOKEN_NEEDS_RECIPIENT_ACCOUNT -> R.string.send_solana_token_recipient_account
             SolanaPaymentQuoteException.Code.TOKEN_ACCOUNT_REQUIRES_MEMO -> R.string.send_solana_token_memo
+            SolanaPaymentQuoteException.Code.TOKEN_ACCOUNT_CONFIDENTIAL_ONLY -> R.string.send_solana_token_confidential_only
             else -> R.string.fee_calculation_error
         }
         is SolanaAccountPreflightException -> when (error.code) {

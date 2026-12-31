@@ -259,6 +259,28 @@ class SolanaPaymentPlannerTest {
         assertEquals(12, message[message.size - 10].toInt())
     }
 
+    @Test
+    fun `a recipient account that refuses plain transfers stops the review and the signing while the sender's own does not`() = runBlocking<Unit> {
+        val confidentialOnly = SolanaTokenFixtures.extension(5, ByteArray(295) { if (it == 262) 0 else 1 })
+        val memoNeeded = SolanaTokenFixtures.extension(8, byteArrayOf(1))
+        // Both of the sender's accounts carry the two rules.
+        val rpc = Client().apply { mintProgram = TOKEN2022; trailer = IMMUTABLE_OWNER + confidentialOnly + memoNeeded }
+        val planner = SolanaPaymentPlanner(rpc)
+        fun recipientWith(extensions: ByteArray) = info(tokenData(MINT, RECIPIENT, BigInteger.ZERO) + IMMUTABLE_OWNER + extensions, TOKEN2022)
+        rpc.destination = recipientWith(byteArrayOf())
+        val quote = planner.token(SENDER, RECIPIENT, MINT, 6, BigInteger.ONE)
+        planner.revalidate(quote)
+
+        for ((extensions, code) in listOf(confidentialOnly to SolanaPaymentQuoteException.Code.TOKEN_ACCOUNT_CONFIDENTIAL_ONLY,
+            memoNeeded to SolanaPaymentQuoteException.Code.TOKEN_ACCOUNT_REQUIRES_MEMO)) {
+            rpc.destination = recipientWith(extensions)
+            assertEquals(code, assertThrows(SolanaPaymentQuoteException::class.java) {
+                runBlocking { planner.token(SENDER, RECIPIENT, MINT, 6, BigInteger.ONE) }
+            }.code)
+            assertEquals(code, assertThrows(SolanaPaymentQuoteException::class.java) { runBlocking { planner.revalidate(quote) } }.code)
+        }
+    }
+
     private class Client : SolanaRpcClient by mock(SolanaRpcClient::class.java) {
         var mintSize = 82
         var mintExtensions = byteArrayOf()

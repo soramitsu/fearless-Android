@@ -21,6 +21,9 @@ class SolanaPaymentQuoteException(val code: Code) : IllegalStateException(code.n
 
         /** A new account of this token starts frozen, and the recipient has none yet. */
         TOKEN_NEEDS_RECIPIENT_ACCOUNT,
-        TOKEN_ACCOUNT_REQUIRES_MEMO
+        TOKEN_ACCOUNT_REQUIRES_MEMO,
+
+        /** The recipient's account takes confidential transfers only. */
+        TOKEN_ACCOUNT_CONFIDENTIAL_ONLY
     }
 }

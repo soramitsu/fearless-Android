@@ -1543,6 +1543,7 @@
     <string name="send_solana_token_scaled">Số lượng hiển thị của token này khác với số lượng mà giao dịch chuyển đi, nên Fearless không thể gửi nó.</string>
     <string name="send_solana_token_recipient_account">Người nhận chưa có tài khoản cho token này và tài khoản mới của token này bị đóng băng khi tạo. Hãy yêu cầu người nhận mở tài khoản trước.</string>
     <string name="send_solana_token_memo">Một tài khoản trong giao dịch này chỉ nhận token này khi có ghi chú, điều mà Fearless chưa thể thêm.</string>
+    <string name="send_solana_token_confidential_only">Tài khoản của người nhận chỉ chấp nhận giao dịch bảo mật của token này, điều mà Fearless không hỗ trợ.</string>
     <string name="send_ton_memo_required">Địa chỉ này cần ghi chú để ghi nhận thanh toán của bạn. Hãy nhập ghi chú mà người nhận đã cung cấp vào phần tin nhắn.</string>
     <string name="send_ton_link_unsupported">Liên kết thanh toán này yêu cầu điều mà Fearless không thể gửi. Hãy tự nhập địa chỉ, số lượng và ghi chú.</string>
     <string name="send_storage_unavailable">Không thể xác minh thanh toán đã lưu. Tạm chặn gửi để tránh trùng lặp. Giữ nguyên dữ liệu ứng dụng và thử lại.</string>

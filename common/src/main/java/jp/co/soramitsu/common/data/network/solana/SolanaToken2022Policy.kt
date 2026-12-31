@@ -37,12 +37,17 @@ internal object SolanaToken2022Policy {
         return Terms(newAccountSize(extensions.keys), extensions[SolanaTokenExtension.DefaultAccountState]?.get(0) == ACCOUNT_FROZEN)
     }
 
-    /** Extensions of a sender's or recipient's token account that leave a plain transfer as it is. */
-    fun requireAccount(extensions: Map<SolanaTokenExtension, ByteArray>) = extensions.forEach { (extension, value) ->
+    /**
+     * Extensions of a token account that leave a plain transfer as it is. Its rules for incoming transfers count only
+     * when it [receives]: the sender's own account can have them and still send.
+     */
+    fun requireAccount(extensions: Map<SolanaTokenExtension, ByteArray>, receives: Boolean) = extensions.forEach { (extension, value) ->
         when (extension) {
             SolanaTokenExtension.ImmutableOwner, SolanaTokenExtension.TransferFeeAmount, SolanaTokenExtension.TransferHookAccount,
-            SolanaTokenExtension.PausableAccount, SolanaTokenExtension.CpiGuard, SolanaTokenExtension.ConfidentialTransferAccount -> Unit
-            SolanaTokenExtension.MemoTransfer -> if (value[0] != ZERO) refuse(Code.TOKEN_ACCOUNT_REQUIRES_MEMO)
+            SolanaTokenExtension.PausableAccount, SolanaTokenExtension.CpiGuard -> Unit
+            SolanaTokenExtension.ConfidentialTransferAccount ->
+                if (receives && value[ALLOWS_PLAIN_CREDITS_OFFSET] == ZERO) refuse(Code.TOKEN_ACCOUNT_CONFIDENTIAL_ONLY)
+            SolanaTokenExtension.MemoTransfer -> if (receives && value[0] != ZERO) refuse(Code.TOKEN_ACCOUNT_REQUIRES_MEMO)
             SolanaTokenExtension.NonTransferableAccount -> refuse(Code.TOKEN_NOT_TRANSFERABLE)
             else -> refuse(Code.UNSUPPORTED_TOKEN)
         }
@@ -80,4 +85,7 @@ internal object SolanaToken2022Policy {
     private const val ACCOUNT_FROZEN: Byte = 2
     // Two authorities (64) and the withheld amount (8) come first, then the older and the newer fee (18 each).
     private val FEE_OFFSETS = listOf(72, 90)
+    // allow_non_confidential_credits follows approved (1), a key (32), three ciphertexts (64 each), the decryptable
+    // balance (36) and allow_confidential_credits (1).
+    private const val ALLOWS_PLAIN_CREDITS_OFFSET = 262
 }

@@ -129,13 +129,24 @@ class SolanaToken2022PolicyTest {
             "confidentialTransferAccount" to extension(5, ByteArray(295) { 1 }),
             "memoTransfer off" to extension(8, byteArrayOf(0))
         )
-        for ((name, extensions) in allowed) assertEquals(name, BigInteger.valueOf(77), tokenBalance(extensions))
-        assertEquals(BigInteger.valueOf(77), tokenBalance(allowed.values.reduce(ByteArray::plus)))
+        for (receives in listOf(false, true)) {
+            for ((name, extensions) in allowed) assertEquals(name, BigInteger.valueOf(77), tokenBalance(extensions, receives))
+            assertEquals(BigInteger.valueOf(77), tokenBalance(allowed.values.reduce(ByteArray::plus), receives))
+        }
     }
 
     @Test
     fun `an account that needs a memo or carries anything else is refused by name`() {
-        assertRefused(Code.TOKEN_ACCOUNT_REQUIRES_MEMO) { tokenBalance(extension(7, ByteArray(0)) + extension(8, byteArrayOf(1))) }
+        // Rules for incoming transfers: the sender's own account can have them and still send.
+        val memo = extension(7, ByteArray(0)) + extension(8, byteArrayOf(1))
+        assertRefused(Code.TOKEN_ACCOUNT_REQUIRES_MEMO) { tokenBalance(memo, receives = true) }
+        assertEquals(BigInteger.valueOf(77), tokenBalance(memo))
+        val confidentialOnly = extension(5, ByteArray(295) { if (it == 262) 0 else 1 })
+        assertRefused(Code.TOKEN_ACCOUNT_CONFIDENTIAL_ONLY) { tokenBalance(confidentialOnly, receives = true) }
+        assertEquals(BigInteger.valueOf(77), tokenBalance(confidentialOnly))
+        // Every other byte of that extension, such as an account not yet approved, leaves a plain transfer alone.
+        val plainOnly = extension(5, ByteArray(295) { if (it == 262) 1 else 0 })
+        assertEquals(BigInteger.valueOf(77), tokenBalance(plainOnly, receives = true))
         assertRefused(Code.TOKEN_NOT_TRANSFERABLE) { tokenBalance(extension(13, ByteArray(0))) }
         assertRefused(Code.UNSUPPORTED_TOKEN) { tokenBalance(extension(17, ByteArray(64))) }
         assertRefused(Code.UNSUPPORTED_TOKEN) { tokenBalance(extension(18, ByteArray(64))) }
@@ -147,14 +158,14 @@ class SolanaToken2022PolicyTest {
     private fun requireMintBytes(bytes: ByteArray, decimals: Int = 6) =
         SolanaAccountPreflight.requireMint(info(bytes), decimals, SolanaTokenProgram.Token2022)
 
-    private fun tokenBalance(extensions: ByteArray): BigInteger {
+    private fun tokenBalance(extensions: ByteArray, receives: Boolean = false): BigInteger {
         val account = ByteArray(165).also {
             SolanaPublicKeyCodec.decode(MINT).copyInto(it)
             SolanaPublicKeyCodec.decode(WALLET).copyInto(it, 32)
             it[64] = 77
             it[108] = 1
         }
-        return SolanaAccountPreflight.tokenBalance(info(account + 2 + extensions), MINT, WALLET, SolanaTokenProgram.Token2022)
+        return SolanaAccountPreflight.tokenBalance(info(account + 2 + extensions), MINT, WALLET, SolanaTokenProgram.Token2022, receives)
     }
 
     private fun assertRefused(code: Code, extensions: ByteArray) = assertRefused(code) { requireMint(extensions) }

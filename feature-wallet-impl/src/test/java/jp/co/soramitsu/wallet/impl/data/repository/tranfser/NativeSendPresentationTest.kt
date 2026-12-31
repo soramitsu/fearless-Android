@@ -93,6 +93,7 @@ class NativeSendPresentationTest {
             SolanaPaymentQuoteException.Code.TOKEN_AMOUNT_SCALED to R.string.send_solana_token_scaled,
             SolanaPaymentQuoteException.Code.TOKEN_NEEDS_RECIPIENT_ACCOUNT to R.string.send_solana_token_recipient_account,
             SolanaPaymentQuoteException.Code.TOKEN_ACCOUNT_REQUIRES_MEMO to R.string.send_solana_token_memo,
+            SolanaPaymentQuoteException.Code.TOKEN_ACCOUNT_CONFIDENTIAL_ONLY to R.string.send_solana_token_confidential_only,
             SolanaPaymentQuoteException.Code.UNSUPPORTED_TOKEN to R.string.send_solana_token2022_unsupported
         )
         reasons.forEach { (code, text) -> assertEquals(code.name, text, NativeSendError.message(SolanaPaymentQuoteException(code))) }
