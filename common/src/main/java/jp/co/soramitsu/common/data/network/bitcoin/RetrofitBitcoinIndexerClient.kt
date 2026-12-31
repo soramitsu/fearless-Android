@@ -1,5 +1,6 @@
 package jp.co.soramitsu.common.data.network.bitcoin
 
+import com.google.gson.JsonParseException
 import java.io.IOException
 import jp.co.soramitsu.common.data.network.WalletProviderPool
 import jp.co.soramitsu.common.data.network.neverConnected
@@ -14,10 +15,10 @@ class RetrofitBitcoinIndexerClient(
     private val providers: WalletProviderPool = WalletProviderPool()
 ) : BitcoinIndexerClient {
     override suspend fun address(address: String, network: BitcoinIndexerRoutes.Network, baseUrl: String?): BitcoinEsploraAddress =
-        providers.execute(endpoints(network, baseUrl)) { api.getAddress(BitcoinIndexerRoutes.addressUrl(address, network, it)) }
+        read(network, baseUrl) { api.getAddress(BitcoinIndexerRoutes.addressUrl(address, network, it)) }
 
     override suspend fun utxos(address: String, network: BitcoinIndexerRoutes.Network, baseUrl: String?): List<BitcoinEsploraUtxo> =
-        providers.execute(endpoints(network, baseUrl)) { api.getUtxos(BitcoinIndexerRoutes.utxosUrl(address, network, it)) }
+        read(network, baseUrl) { api.getUtxos(BitcoinIndexerRoutes.utxosUrl(address, network, it)) }
 
     override suspend fun transactions(
         address: String,
@@ -25,12 +26,20 @@ class RetrofitBitcoinIndexerClient(
         baseUrl: String?,
         lastSeenTxid: String?,
         mempool: Boolean
-    ): List<BitcoinEsploraTransaction> = providers.execute(endpoints(network, baseUrl)) {
+    ): List<BitcoinEsploraTransaction> = read(network, baseUrl) {
         api.getTransactions(BitcoinIndexerRoutes.transactionsUrl(address, network, it, lastSeenTxid, mempool))
     }
 
     override suspend fun feeEstimates(network: BitcoinIndexerRoutes.Network, baseUrl: String?): Map<String, Double> =
-        providers.execute(endpoints(network, baseUrl)) { api.getFeeEstimates(BitcoinIndexerRoutes.feeEstimatesUrl(network, it)) }
+        read(network, baseUrl) { api.getFeeEstimates(BitcoinIndexerRoutes.feeEstimatesUrl(network, it)) }
+
+    /** A service that refuses a read, or answers with something else than Esplora's JSON, leaves it to the next one. */
+    private suspend fun <T> read(network: BitcoinIndexerRoutes.Network, baseUrl: String?, request: suspend (String) -> T): T =
+        providers.execute(
+            endpoints(network, baseUrl),
+            isTransient = { it is HttpException || it is JsonParseException },
+            operation = request
+        )
 
     override suspend fun lookUpTransaction(txid: String, network: BitcoinIndexerRoutes.Network, baseUrl: String?): BitcoinTransactionLook {
         require(BitcoinIndexerRoutes.normalizeTxid(txid) == txid)
@@ -65,7 +74,7 @@ class RetrofitBitcoinIndexerClient(
 
     override suspend fun outspend(txid: String, vout: Long, network: BitcoinIndexerRoutes.Network, baseUrl: String?): BitcoinEsploraOutspend {
         require(BitcoinIndexerRoutes.normalizeTxid(txid) == txid && vout >= 0)
-        return providers.execute(endpoints(network, baseUrl)) { endpoint ->
+        return read(network, baseUrl) { endpoint ->
             api.getOutspend("$endpoint/tx/$txid/outspend/$vout").also { outspend ->
                 require(!outspend.spent || BitcoinIndexerRoutes.normalizeTxid(requireNotNull(outspend.txid)) == outspend.txid)
                 require(outspend.status?.confirmed != true || outspend.status.namesItsBlock())

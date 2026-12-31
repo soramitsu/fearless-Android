@@ -87,6 +87,32 @@ class BitcoinIndexerClientTest {
     }
 
     @Test
+    fun `a service that refuses a read or answers nonsense leaves it to the next one`() = runBlocking {
+        fun http(code: Int): Exception = HttpException(Response.error<String>(code, "refused".toResponseBody(null)))
+        val address = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"
+        for (failure in listOf(http(400), http(403), http(404), http(429), http(503), com.google.gson.JsonSyntaxException("<html>"))) {
+            val calls = mutableListOf<String>()
+            val api = object : BitcoinIndexerApi by FakeBitcoinIndexerApi() {
+                override suspend fun getUtxos(url: String): List<BitcoinEsploraUtxo> {
+                    calls += url
+                    if ("blockstream" in url) throw failure
+                    return emptyList()
+                }
+            }
+
+            assertEquals(emptyList<BitcoinEsploraUtxo>(), RetrofitBitcoinIndexerClient(api).utxos(address))
+
+            assertEquals(listOf("https://blockstream.info/api/address/$address/utxo", "https://mempool.space/api/address/$address/utxo"), calls)
+        }
+        // With both refusing, the refusal is reported and never an empty answer.
+        val refusing = object : BitcoinIndexerApi by FakeBitcoinIndexerApi() {
+            override suspend fun getUtxos(url: String): List<BitcoinEsploraUtxo> = throw http(403)
+        }
+        val refused = assertThrows(HttpException::class.java) { runBlocking { RetrofitBitcoinIndexerClient(refusing).utxos(address) } }
+        assertEquals(403, refused.code())
+    }
+
+    @Test
     fun `ambiguous broadcast fallback preserves bytes and private validator never reaches a public endpoint`() = runBlocking {
         val payloads = mutableListOf<String>()
         val calls = mutableListOf<String>()
